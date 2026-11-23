@@ -1,0 +1,82 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-navy: #0a2540;
+  --brand-teal: #0f766e;
+  --brand-mist: #e8eef5;
+  --brand-paper: #f3f6fa;
+  --shell-sidebar: 16rem;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: 'IBM Plex Sans', ui-sans-serif, sans-serif;
+  color: #0b1f33;
+  background:
+    radial-gradient(1200px 600px at 10% -10%, rgba(20, 184, 166, 0.12), transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, rgba(10, 37, 64, 0.10), transparent 50%),
+    linear-gradient(165deg, #eef3f8 0%, #f7f9fc 45%, #e8eef5 100%);
+  background-attachment: fixed;
+}
+
+.app-shell-locked {
+  overflow: hidden;
+}
+
+.surface-app {
+  background: transparent;
+}
+
+.dx-datagrid {
+  font-family: 'IBM Plex Sans', ui-sans-serif, sans-serif;
+}
+
+.dx-datagrid-headers {
+  background: #e8eef5 !important;
+}
+
+.ledger-login-bg {
+  background:
+    linear-gradient(135deg, rgba(10, 37, 64, 0.92), rgba(15, 118, 110, 0.78)),
+    radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.18), transparent 40%),
+    radial-gradient(circle at 80% 80%, rgba(20, 184, 166, 0.25), transparent 45%),
+    #0a2540;
+}
+
+@keyframes ledger-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: ledger-fade-up 0.55s ease-out both;
+}
+
+@keyframes ledger-sheen {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 100% 50%;
+  }
+}
+
+.brand-mark {
+  background: linear-gradient(120deg, #14b8a6, #0f766e, #0a2540, #14b8a6);
+  background-size: 220% 220%;
+  animation: ledger-sheen 8s ease infinite;
+}

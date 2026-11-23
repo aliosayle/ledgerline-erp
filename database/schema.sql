@@ -1,0 +1,108 @@
+-- Ledgerline ERP — schema + seed
+CREATE DATABASE IF NOT EXISTS ledgerline_erp
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE ledgerline_erp;
+
+SET NAMES utf8mb4;
+
+CREATE TABLE IF NOT EXISTS users (
+  id VARCHAR(36) PRIMARY KEY,
+  username VARCHAR(100) NOT NULL UNIQUE,
+  email VARCHAR(255) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  first_name VARCHAR(100) NULL,
+  last_name VARCHAR(100) NULL,
+  role VARCHAR(50) DEFAULT 'user',
+  is_active BOOLEAN DEFAULT TRUE,
+  department VARCHAR(100) NULL,
+  phone_number VARCHAR(50) NULL,
+  avatar VARCHAR(500) NULL,
+  last_login TIMESTAMP NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_username (username),
+  INDEX idx_email (email),
+  INDEX idx_role (role)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS permissions (
+  id VARCHAR(36) PRIMARY KEY,
+  name VARCHAR(100) NOT NULL UNIQUE,
+  description TEXT,
+  resource VARCHAR(100) NOT NULL,
+  action VARCHAR(100) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_resource_action (resource, action)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS user_permissions (
+  user_id VARCHAR(36) NOT NULL,
+  permission_id VARCHAR(36) NOT NULL,
+  granted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  granted_by VARCHAR(36) NULL,
+  PRIMARY KEY (user_id, permission_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (permission_id) REFERENCES permissions(id) ON DELETE CASCADE,
+  FOREIGN KEY (granted_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id VARCHAR(36) PRIMARY KEY,
+  user_id VARCHAR(36) NULL,
+  username VARCHAR(255) NULL,
+  action VARCHAR(50) NOT NULL,
+  action_category VARCHAR(50) NULL,
+  entity_type VARCHAR(100) NULL,
+  entity_id VARCHAR(36) NULL,
+  entity_reference VARCHAR(255) NULL,
+  page VARCHAR(255) NULL,
+  route VARCHAR(255) NULL,
+  previous_value JSON NULL,
+  new_value JSON NULL,
+  changes JSON NULL,
+  ip_address VARCHAR(45) NULL,
+  user_agent TEXT NULL,
+  status VARCHAR(20) DEFAULT 'success',
+  error_message TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_audit_user_id (user_id),
+  INDEX idx_audit_action (action),
+  INDEX idx_audit_entity (entity_type, entity_id),
+  INDEX idx_audit_created_at (created_at),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS currencies (
+  id VARCHAR(36) PRIMARY KEY,
+  code VARCHAR(10) NOT NULL UNIQUE,
+  name VARCHAR(100) NOT NULL,
+  symbol VARCHAR(10) NULL,
+  decimal_places INT NOT NULL DEFAULT 2,
+  is_base BOOLEAN NOT NULL DEFAULT FALSE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  exchange_rate DECIMAL(18, 8) NOT NULL DEFAULT 1,
+  notes TEXT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_currency_code (code),
+  INDEX idx_currency_active (is_active)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS accounts (
+  id VARCHAR(36) PRIMARY KEY,
+  code VARCHAR(32) NOT NULL UNIQUE,
+  name VARCHAR(255) NOT NULL,
+  account_type ENUM('asset','liability','equity','revenue','expense') NOT NULL,
+  parent_id VARCHAR(36) NULL,
+  currency_id VARCHAR(36) NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  description TEXT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_account_code (code),
+  INDEX idx_account_type (account_type),
+  INDEX idx_account_parent (parent_id),
+  FOREIGN KEY (parent_id) REFERENCES accounts(id) ON DELETE SET NULL,
+  FOREIGN KEY (currency_id) REFERENCES currencies(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,0 +1,75 @@
+import fs from 'fs';
+import path from 'path';
+import dotenv from 'dotenv';
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import morgan from 'morgan';
+
+const envPath = path.join(__dirname, '..', '.env');
+if (fs.existsSync(envPath)) dotenv.config({ path: envPath });
+else dotenv.config();
+
+import { testConnection } from './database/connection';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import authRoutes from './routes/auth';
+import userRoutes from './routes/users';
+import auditLogRoutes from './routes/auditLogs';
+import currencyRoutes from './routes/currencies';
+import accountRoutes from './routes/accounts';
+
+const app = express();
+const PORT = Number(process.env.PORT || 3010);
+const API_PREFIX = process.env.API_PREFIX || '/api/v1';
+
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(
+  cors({
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      try {
+        const host = new URL(origin).hostname;
+        if (
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          /^192\.168\.\d+\.\d+$/.test(host) ||
+          /^10\.\d+\.\d+\.\d+$/.test(host)
+        ) {
+          return cb(null, true);
+        }
+      } catch {
+        /* ignore */
+      }
+      const allowed = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim());
+      cb(null, allowed.includes(origin));
+    },
+    credentials: true,
+  })
+);
+app.use(morgan('dev'));
+app.use(express.json({ limit: '2mb' }));
+
+app.get('/health', (_req, res) => {
+  res.json({ ok: true, app: 'ledgerline-erp', time: new Date().toISOString() });
+});
+
+app.use(`${API_PREFIX}/auth`, authRoutes);
+app.use(`${API_PREFIX}/users`, userRoutes);
+app.use(`${API_PREFIX}/audit-logs`, auditLogRoutes);
+app.use(`${API_PREFIX}/currencies`, currencyRoutes);
+app.use(`${API_PREFIX}/accounts`, accountRoutes);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+async function start() {
+  await testConnection();
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Ledgerline API listening on http://localhost:${PORT}${API_PREFIX}`);
+  });
+}
+
+start().catch((err) => {
+  console.error('Failed to start:', err);
+  process.exit(1);
+});
