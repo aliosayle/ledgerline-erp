@@ -1,17 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
-import DataGrid, {
-  Column,
-  Editing,
-  Toolbar,
-  Item,
-} from 'devextreme-react/data-grid';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import DataGrid, { Column, Editing, Toolbar, Item } from 'devextreme-react/data-grid';
+import type { DataGridRef } from 'devextreme-react/data-grid';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { User } from '../../types';
-import { ErpGridChrome, erpGridProps, onErpGridExporting } from '../../lib/erpDataGrid';
+import {
+  ErpActionsColumn,
+  ErpGridChrome,
+  erpGridProps,
+  onErpGridExporting,
+  pinActionsToolbarOptions,
+  useActionsColumnPin,
+} from '../../lib/erpDataGrid';
+
+const STORAGE_KEY = 'ledgerline-users-grid';
 
 export function UsersPage() {
   const [rows, setRows] = useState<User[]>([]);
+  const gridRef = useRef<DataGridRef>(null);
+  const { pinned, togglePinned, applyPinToGrid } = useActionsColumnPin(STORAGE_KEY);
 
   const load = useCallback(async () => {
     try {
@@ -26,14 +33,20 @@ export function UsersPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    applyPinToGrid(gridRef.current?.instance());
+  }, [pinned, applyPinToGrid, rows]);
+
   return (
-    <div className="h-full">
+    <div className="h-full erp-grid-host">
       <DataGrid
+        ref={gridRef}
         {...erpGridProps}
         dataSource={rows}
         keyExpr="id"
-        height="calc(100vh - 120px)"
+        height="100%"
         onExporting={(e) => void onErpGridExporting(e, 'users')}
+        onContentReady={() => applyPinToGrid(gridRef.current?.instance())}
         onRowUpdating={async (e) => {
           try {
             await apiService.updateUser(e.key, { ...e.oldData, ...e.newData });
@@ -66,37 +79,30 @@ export function UsersPage() {
           }
         }}
       >
-        <ErpGridChrome storageKey="ledgerline-users-grid" />
-        <Editing mode="popup" allowAdding allowUpdating useIcons />
+        <ErpGridChrome storageKey={STORAGE_KEY} />
+        <Editing mode="popup" allowAdding allowUpdating />
         <Toolbar>
           <Item name="searchPanel" />
           <Item name="addRowButton" />
           <Item name="exportButton" />
           <Item name="columnChooserButton" />
+          <Item widget="dxButton" location="after" options={pinActionsToolbarOptions(pinned, togglePinned)} />
           <Item
             widget="dxButton"
-            options={{ icon: 'refresh', hint: 'Refresh', onClick: () => void load() }}
             location="after"
+            options={{ icon: 'refresh', hint: 'Refresh', onClick: () => void load() }}
           />
         </Toolbar>
-        <Column dataField="username" caption="Username" validationRules={[{ type: 'required' }]} />
-        <Column
-          dataField="email"
-          caption="Email"
-          validationRules={[{ type: 'required' }, { type: 'email' }]}
-        />
+        <Column dataField="username" caption="Username" fixed fixedPosition="left" validationRules={[{ type: 'required' }]} />
+        <Column dataField="email" caption="Email" validationRules={[{ type: 'required' }, { type: 'email' }]} />
         <Column dataField="firstName" caption="First name" />
         <Column dataField="lastName" caption="Last name" />
         <Column dataField="role" caption="Role" />
         <Column dataField="department" caption="Department" />
         <Column dataField="isActive" caption="Active" dataType="boolean" />
         <Column dataField="lastLogin" caption="Last login" dataType="datetime" allowEditing={false} />
-        <Column
-          dataField="password"
-          caption="Password (new only)"
-          visible={false}
-          formItem={{ visible: true }}
-        />
+        <Column dataField="password" caption="Password (new only)" visible={false} formItem={{ visible: true }} />
+        <ErpActionsColumn pinned={pinned} allowDelete={false} />
       </DataGrid>
     </div>
   );

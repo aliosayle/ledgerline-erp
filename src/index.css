@@ -43,6 +43,22 @@ body {
   background: #e8eef5 !important;
 }
 
+.erp-grid-host {
+  height: 100%;
+  min-height: 0;
+}
+
+.erp-grid-host .dx-datagrid-header-panel {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #fff;
+}
+
+.erp-grid-host .dx-datagrid-headers {
+  z-index: 2;
+}
+
 /* Hide DX accessibility live-region chrome ("Data grid with N rows and M columns") */
 .dx-gridbase-a11y-status-container {
   display: none !important;

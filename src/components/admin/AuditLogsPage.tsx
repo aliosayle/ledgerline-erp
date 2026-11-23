@@ -22,15 +22,19 @@ export function AuditLogsPage() {
   }, [load]);
 
   return (
-    <div className="h-full">
+    <div className="h-full erp-grid-host">
       <DataGrid
         {...erpGridProps}
         dataSource={rows}
         keyExpr="id"
-        height="calc(100vh - 120px)"
+        height="100%"
         onExporting={(e) => void onErpGridExporting(e, 'audit-logs')}
       >
-        <ErpGridChrome storageKey="ledgerline-audit-logs-grid" defaultPageSize={50} pageSizes={[25, 50, 100, 200]} />
+        <ErpGridChrome
+          storageKey="ledgerline-audit-logs-grid"
+          defaultPageSize={50}
+          pageSizes={[25, 50, 100, 200]}
+        />
         <Toolbar>
           <Item name="searchPanel" />
           <Item name="exportButton" />
@@ -41,7 +45,7 @@ export function AuditLogsPage() {
             options={{ icon: 'refresh', onClick: () => void load() }}
           />
         </Toolbar>
-        <Column dataField="createdAt" caption="When" dataType="datetime" width={170} sortOrder="desc" />
+        <Column dataField="createdAt" caption="When" dataType="datetime" width={170} sortOrder="desc" fixed fixedPosition="left" />
         <Column dataField="username" caption="User" width={120} />
         <Column dataField="action" caption="Action" width={120} />
         <Column dataField="actionCategory" caption="Category" width={120} />

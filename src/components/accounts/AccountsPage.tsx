@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import DataGrid, {
   Column,
   Editing,
@@ -6,11 +6,20 @@ import DataGrid, {
   Toolbar,
   Item,
 } from 'devextreme-react/data-grid';
+import type { DataGridRef } from 'devextreme-react/data-grid';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
-import { ErpGridChrome, erpGridProps, onErpGridExporting } from '../../lib/erpDataGrid';
+import {
+  ErpActionsColumn,
+  ErpGridChrome,
+  erpGridProps,
+  onErpGridExporting,
+  pinActionsToolbarOptions,
+  useActionsColumnPin,
+} from '../../lib/erpDataGrid';
 
+const STORAGE_KEY = 'ledgerline-accounts-grid';
 const ACCOUNT_TYPES = [
   { value: 'asset', text: 'Asset' },
   { value: 'liability', text: 'Liability' },
@@ -22,6 +31,8 @@ const ACCOUNT_TYPES = [
 export function AccountsPage() {
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const gridRef = useRef<DataGridRef>(null);
+  const { pinned, togglePinned, applyPinToGrid } = useActionsColumnPin(STORAGE_KEY);
 
   const load = useCallback(async () => {
     try {
@@ -37,14 +48,20 @@ export function AccountsPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    applyPinToGrid(gridRef.current?.instance());
+  }, [pinned, applyPinToGrid, rows]);
+
   return (
-    <div className="h-full">
+    <div className="h-full erp-grid-host">
       <DataGrid
+        ref={gridRef}
         {...erpGridProps}
         dataSource={rows}
         keyExpr="id"
-        height="calc(100vh - 120px)"
+        height="100%"
         onExporting={(e) => void onErpGridExporting(e, 'chart-of-accounts')}
+        onContentReady={() => applyPinToGrid(gridRef.current?.instance())}
         onRowInserting={async (e) => {
           try {
             await apiService.createAccount(e.data);
@@ -76,25 +93,26 @@ export function AccountsPage() {
           }
         }}
       >
-        <ErpGridChrome storageKey="ledgerline-accounts-grid" defaultPageSize={50} pageSizes={[25, 50, 100, 200]} />
-        <Editing mode="popup" allowAdding allowUpdating allowDeleting useIcons />
+        <ErpGridChrome storageKey={STORAGE_KEY} defaultPageSize={50} pageSizes={[25, 50, 100, 200]} />
+        <Editing mode="popup" allowAdding allowUpdating allowDeleting />
         <Toolbar>
           <Item name="searchPanel" />
           <Item name="addRowButton" />
           <Item name="exportButton" />
           <Item name="columnChooserButton" />
+          <Item widget="dxButton" location="after" options={pinActionsToolbarOptions(pinned, togglePinned)} />
           <Item
             widget="dxButton"
             location="after"
             options={{ icon: 'refresh', onClick: () => void load() }}
           />
         </Toolbar>
-        <Column dataField="code" caption="Code" width={110} validationRules={[{ type: 'required' }]} />
+        <Column dataField="code" caption="Code" width={110} fixed fixedPosition="left" validationRules={[{ type: 'required' }]} />
         <Column dataField="name" caption="Name" validationRules={[{ type: 'required' }]} />
         <Column dataField="accountType" caption="Type" width={120}>
           <Lookup dataSource={ACCOUNT_TYPES} valueExpr="value" displayExpr="text" />
         </Column>
-        <Column dataField="parentId" caption="Parent" width={160}>
+        <Column dataField="parentId" caption="Parent" width={200}>
           <Lookup
             dataSource={rows}
             valueExpr="id"
@@ -108,7 +126,8 @@ export function AccountsPage() {
         <Column dataField="currencyCode" caption="CCY" width={80} allowEditing={false} />
         <Column dataField="sortOrder" caption="Sort" dataType="number" width={80} />
         <Column dataField="isActive" caption="Active" dataType="boolean" width={90} />
-        <Column dataField="description" caption="Description" />
+        <Column dataField="description" caption="Description" width={220} />
+        <ErpActionsColumn pinned={pinned} />
       </DataGrid>
     </div>
   );

@@ -22,12 +22,12 @@ export function PermissionsPage() {
   }, [load]);
 
   return (
-    <div className="h-full">
+    <div className="h-full erp-grid-host">
       <DataGrid
         {...erpGridProps}
         dataSource={rows}
         keyExpr="id"
-        height="calc(100vh - 120px)"
+        height="100%"
         onExporting={(e) => void onErpGridExporting(e, 'permissions')}
       >
         <ErpGridChrome storageKey="ledgerline-permissions-grid" defaultPageSize={40} />
@@ -41,7 +41,7 @@ export function PermissionsPage() {
             options={{ icon: 'refresh', onClick: () => void load() }}
           />
         </Toolbar>
-        <Column dataField="name" caption="Permission" />
+        <Column dataField="name" caption="Permission" fixed fixedPosition="left" />
         <Column dataField="resource" caption="Resource" width={140} />
         <Column dataField="action" caption="Action" width={120} />
         <Column dataField="description" caption="Description" />
