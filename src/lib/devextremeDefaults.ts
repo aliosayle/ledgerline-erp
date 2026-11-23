@@ -1,6 +1,6 @@
 import DataGrid from 'devextreme/ui/data_grid';
 
-/** App-wide DevExtreme DataGrid defaults — mirrors TON pattern. */
+/** App-wide DevExtreme DataGrid defaults — corporate ERP density. */
 DataGrid.defaultOptions({
   options: {
     scrolling: { useNative: true },
@@ -8,6 +8,10 @@ DataGrid.defaultOptions({
     rowAlternationEnabled: true,
     columnAutoWidth: true,
     allowColumnResizing: true,
+    allowColumnReordering: true,
+    columnResizingMode: 'widget',
     hoverStateEnabled: true,
+    showColumnLines: true,
+    showRowLines: true,
   },
 });

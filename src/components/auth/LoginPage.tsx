@@ -37,7 +37,6 @@ export function LoginPage() {
           <h1 className="font-display text-3xl font-semibold text-brand-navy tracking-tight">
             Ledgerline
           </h1>
-          <p className="mt-2 text-sm text-brand-slate">Corporate ERP skeleton — sign in to continue</p>
         </div>
         <form onSubmit={handleSubmit} className="px-8 pb-8 space-y-4">
           <div className="space-y-1.5">

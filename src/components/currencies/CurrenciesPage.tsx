@@ -2,16 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import DataGrid, {
   Column,
   Editing,
-  FilterRow,
-  HeaderFilter,
-  Paging,
-  SearchPanel,
   Toolbar,
   Item,
 } from 'devextreme-react/data-grid';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Currency } from '../../types';
+import { ErpGridChrome, erpGridProps, onErpGridExporting } from '../../lib/erpDataGrid';
 
 export function CurrenciesPage() {
   const [rows, setRows] = useState<Currency[]>([]);
@@ -32,10 +29,11 @@ export function CurrenciesPage() {
   return (
     <div className="h-full">
       <DataGrid
+        {...erpGridProps}
         dataSource={rows}
         keyExpr="id"
-        showBorders
-        height="calc(100vh - 160px)"
+        height="calc(100vh - 120px)"
+        onExporting={(e) => void onErpGridExporting(e, 'currencies')}
         onRowInserting={async (e) => {
           try {
             await apiService.createCurrency(e.data);
@@ -66,14 +64,13 @@ export function CurrenciesPage() {
           }
         }}
       >
-        <SearchPanel visible width={240} />
-        <FilterRow visible />
-        <HeaderFilter visible />
-        <Paging defaultPageSize={25} />
+        <ErpGridChrome storageKey="ledgerline-currencies-grid" />
         <Editing mode="popup" allowAdding allowUpdating allowDeleting useIcons />
         <Toolbar>
           <Item name="searchPanel" />
           <Item name="addRowButton" />
+          <Item name="exportButton" />
+          <Item name="columnChooserButton" />
           <Item
             widget="dxButton"
             location="after"

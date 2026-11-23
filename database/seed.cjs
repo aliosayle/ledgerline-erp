@@ -256,37 +256,196 @@ async function main() {
   const eur = idsByCode.EUR;
   console.log(`Seeded ${byCode.size} currencies`);
 
-  const cash = randomUUID();
-  const bank = randomUUID();
-  const ar = randomUUID();
-  const ap = randomUUID();
-  const equity = randomUUID();
-  const sales = randomUUID();
-  const cogs = randomUUID();
-  const opex = randomUUID();
+  // Hierarchical chart of accounts — parents first, then children (100+).
+  const idOf = {};
+  const accountRows = [];
+  let sort = 0;
+  const add = (code, name, type, parentCode = null, currencyId = usd) => {
+    const id = randomUUID();
+    idOf[code] = id;
+    sort += 10;
+    accountRows.push({
+      id,
+      code,
+      name,
+      type,
+      parentId: parentCode ? idOf[parentCode] : null,
+      currencyId,
+      sort,
+    });
+  };
 
-  const accounts = [
-    [cash, '1000', 'Cash', 'asset', null, usd, 10],
-    [bank, '1100', 'Bank Accounts', 'asset', null, usd, 20],
-    [ar, '1200', 'Accounts Receivable', 'asset', null, usd, 30],
-    [ap, '2000', 'Accounts Payable', 'liability', null, usd, 40],
-    [equity, '3000', 'Owner Equity', 'equity', null, usd, 50],
-    [sales, '4000', 'Sales Revenue', 'revenue', null, usd, 60],
-    [cogs, '5000', 'Cost of Goods Sold', 'expense', null, usd, 70],
-    [opex, '6000', 'Operating Expenses', 'expense', null, usd, 80],
-    [randomUUID(), '1101', 'Operating Bank — USD', 'asset', bank, usd, 21],
-    [randomUUID(), '1102', 'Operating Bank — EUR', 'asset', bank, eur, 22],
-    [randomUUID(), '6001', 'Salaries & Wages', 'expense', opex, usd, 81],
-    [randomUUID(), '6002', 'Office Rent', 'expense', opex, usd, 82],
-  ];
+  // Assets
+  add('1000', 'Current Assets', 'asset');
+  add('1100', 'Cash & Cash Equivalents', 'asset', '1000');
+  add('1110', 'Petty Cash', 'asset', '1100');
+  add('1120', 'Cash on Hand — HQ', 'asset', '1100');
+  add('1130', 'Cash on Hand — Branch', 'asset', '1100');
+  add('1200', 'Bank Accounts', 'asset', '1000');
+  add('1210', 'Operating Bank — USD', 'asset', '1200', usd);
+  add('1220', 'Operating Bank — EUR', 'asset', '1200', eur);
+  add('1230', 'Operating Bank — CDF', 'asset', '1200', idsByCode.CDF || usd);
+  add('1240', 'Payroll Bank — USD', 'asset', '1200', usd);
+  add('1250', 'Savings / Reserve', 'asset', '1200', usd);
+  add('1300', 'Accounts Receivable', 'asset', '1000');
+  add('1310', 'Trade Receivables — Domestic', 'asset', '1300');
+  add('1320', 'Trade Receivables — Export', 'asset', '1300');
+  add('1330', 'Intercompany Receivables', 'asset', '1300');
+  add('1340', 'Allowance for Doubtful Accounts', 'asset', '1300');
+  add('1400', 'Inventory', 'asset', '1000');
+  add('1410', 'Raw Materials', 'asset', '1400');
+  add('1420', 'Work in Progress', 'asset', '1400');
+  add('1430', 'Finished Goods', 'asset', '1400');
+  add('1440', 'Goods in Transit', 'asset', '1400');
+  add('1450', 'Inventory Adjustments', 'asset', '1400');
+  add('1500', 'Other Current Assets', 'asset', '1000');
+  add('1510', 'Prepaid Expenses', 'asset', '1500');
+  add('1520', 'Prepaid Insurance', 'asset', '1500');
+  add('1530', 'Prepaid Rent', 'asset', '1500');
+  add('1540', 'VAT Recoverable', 'asset', '1500');
+  add('1550', 'Employee Advances', 'asset', '1500');
+  add('1560', 'Short-term Deposits', 'asset', '1500');
+  add('1600', 'Non-Current Assets', 'asset');
+  add('1610', 'Property, Plant & Equipment', 'asset', '1600');
+  add('1611', 'Land', 'asset', '1610');
+  add('1612', 'Buildings', 'asset', '1610');
+  add('1613', 'Machinery & Equipment', 'asset', '1610');
+  add('1614', 'Vehicles', 'asset', '1610');
+  add('1615', 'Office Furniture & Fixtures', 'asset', '1610');
+  add('1616', 'IT Equipment', 'asset', '1610');
+  add('1620', 'Accumulated Depreciation', 'asset', '1600');
+  add('1621', 'Accum. Dep. — Buildings', 'asset', '1620');
+  add('1622', 'Accum. Dep. — Machinery', 'asset', '1620');
+  add('1623', 'Accum. Dep. — Vehicles', 'asset', '1620');
+  add('1624', 'Accum. Dep. — Furniture', 'asset', '1620');
+  add('1625', 'Accum. Dep. — IT', 'asset', '1620');
+  add('1630', 'Intangible Assets', 'asset', '1600');
+  add('1631', 'Software Licenses', 'asset', '1630');
+  add('1632', 'Goodwill', 'asset', '1630');
+  add('1640', 'Long-term Investments', 'asset', '1600');
+  add('1650', 'Security Deposits', 'asset', '1600');
 
-  for (const [id, code, name, type, parentId, currencyId, sort] of accounts) {
+  // Liabilities
+  add('2000', 'Current Liabilities', 'liability');
+  add('2100', 'Accounts Payable', 'liability', '2000');
+  add('2110', 'Trade Payables — Domestic', 'liability', '2100');
+  add('2120', 'Trade Payables — Import', 'liability', '2100');
+  add('2130', 'Intercompany Payables', 'liability', '2100');
+  add('2200', 'Accrued Liabilities', 'liability', '2000');
+  add('2210', 'Accrued Salaries', 'liability', '2200');
+  add('2220', 'Accrued Bonuses', 'liability', '2200');
+  add('2230', 'Accrued Interest', 'liability', '2200');
+  add('2240', 'Accrued Utilities', 'liability', '2200');
+  add('2300', 'Taxes Payable', 'liability', '2000');
+  add('2310', 'VAT Payable', 'liability', '2300');
+  add('2320', 'Corporate Tax Payable', 'liability', '2300');
+  add('2330', 'Payroll Tax Payable', 'liability', '2300');
+  add('2340', 'Withholding Tax Payable', 'liability', '2300');
+  add('2400', 'Short-term Debt', 'liability', '2000');
+  add('2410', 'Bank Overdraft', 'liability', '2400');
+  add('2420', 'Short-term Loans', 'liability', '2400');
+  add('2430', 'Current Portion of LTD', 'liability', '2400');
+  add('2500', 'Other Current Liabilities', 'liability', '2000');
+  add('2510', 'Customer Deposits', 'liability', '2500');
+  add('2520', 'Deferred Revenue', 'liability', '2500');
+  add('2600', 'Non-Current Liabilities', 'liability');
+  add('2610', 'Long-term Loans', 'liability', '2600');
+  add('2620', 'Lease Liabilities', 'liability', '2600');
+  add('2630', 'Deferred Tax Liabilities', 'liability', '2600');
+
+  // Equity
+  add('3000', 'Equity', 'equity');
+  add('3100', 'Share Capital', 'equity', '3000');
+  add('3110', 'Ordinary Shares', 'equity', '3100');
+  add('3120', 'Preferred Shares', 'equity', '3100');
+  add('3200', 'Share Premium', 'equity', '3000');
+  add('3300', 'Retained Earnings', 'equity', '3000');
+  add('3310', 'Retained Earnings — Prior Years', 'equity', '3300');
+  add('3320', 'Current Year Earnings', 'equity', '3300');
+  add('3400', 'Other Reserves', 'equity', '3000');
+  add('3410', 'Revaluation Reserve', 'equity', '3400');
+  add('3420', 'Foreign Currency Translation Reserve', 'equity', '3400');
+  add('3500', 'Owner Drawings', 'equity', '3000');
+
+  // Revenue
+  add('4000', 'Revenue', 'revenue');
+  add('4100', 'Product Sales', 'revenue', '4000');
+  add('4110', 'Domestic Sales', 'revenue', '4100');
+  add('4120', 'Export Sales', 'revenue', '4100');
+  add('4130', 'Intercompany Sales', 'revenue', '4100');
+  add('4200', 'Service Revenue', 'revenue', '4000');
+  add('4210', 'Consulting Fees', 'revenue', '4200');
+  add('4220', 'Maintenance Contracts', 'revenue', '4200');
+  add('4230', 'Freight / Logistics Income', 'revenue', '4200');
+  add('4300', 'Other Income', 'revenue', '4000');
+  add('4310', 'Interest Income', 'revenue', '4300');
+  add('4320', 'FX Gains', 'revenue', '4300');
+  add('4330', 'Rental Income', 'revenue', '4300');
+  add('4340', 'Scrap / Disposal Income', 'revenue', '4300');
+  add('4400', 'Sales Returns & Allowances', 'revenue', '4000');
+  add('4410', 'Sales Returns', 'revenue', '4400');
+  add('4420', 'Sales Discounts', 'revenue', '4400');
+
+  // Expenses / COGS
+  add('5000', 'Cost of Goods Sold', 'expense');
+  add('5100', 'Cost of Materials', 'expense', '5000');
+  add('5110', 'Purchases — Local', 'expense', '5100');
+  add('5120', 'Purchases — Import', 'expense', '5100');
+  add('5130', 'Freight In', 'expense', '5100');
+  add('5140', 'Customs & Duties', 'expense', '5100');
+  add('5200', 'Direct Labor', 'expense', '5000');
+  add('5210', 'Production Wages', 'expense', '5200');
+  add('5220', 'Production Overtime', 'expense', '5200');
+  add('5300', 'Manufacturing Overhead', 'expense', '5000');
+  add('5310', 'Factory Utilities', 'expense', '5300');
+  add('5320', 'Factory Supplies', 'expense', '5300');
+  add('5330', 'Factory Depreciation', 'expense', '5300');
+  add('6000', 'Operating Expenses', 'expense');
+  add('6100', 'Personnel Expenses', 'expense', '6000');
+  add('6110', 'Salaries & Wages', 'expense', '6100');
+  add('6120', 'Employee Benefits', 'expense', '6100');
+  add('6130', 'Payroll Taxes', 'expense', '6100');
+  add('6140', 'Training & Development', 'expense', '6100');
+  add('6150', 'Recruitment', 'expense', '6100');
+  add('6200', 'Facilities', 'expense', '6000');
+  add('6210', 'Office Rent', 'expense', '6200');
+  add('6220', 'Warehouse Rent', 'expense', '6200');
+  add('6230', 'Utilities — Office', 'expense', '6200');
+  add('6240', 'Repairs & Maintenance', 'expense', '6200');
+  add('6250', 'Security', 'expense', '6200');
+  add('6300', 'Selling Expenses', 'expense', '6000');
+  add('6310', 'Advertising & Marketing', 'expense', '6300');
+  add('6320', 'Sales Commissions', 'expense', '6300');
+  add('6330', 'Travel — Sales', 'expense', '6300');
+  add('6340', 'Customer Entertainment', 'expense', '6300');
+  add('6400', 'Administrative Expenses', 'expense', '6000');
+  add('6410', 'Office Supplies', 'expense', '6400');
+  add('6420', 'IT Subscriptions & SaaS', 'expense', '6400');
+  add('6430', 'Professional Fees', 'expense', '6400');
+  add('6440', 'Legal Fees', 'expense', '6400');
+  add('6450', 'Audit & Accounting Fees', 'expense', '6400');
+  add('6460', 'Insurance — General', 'expense', '6400');
+  add('6470', 'Insurance — Marine / Cargo', 'expense', '6400');
+  add('6480', 'Bank Charges', 'expense', '6400');
+  add('6490', 'Telecommunications', 'expense', '6400');
+  add('6500', 'Depreciation & Amortization', 'expense', '6000');
+  add('6510', 'Depreciation Expense', 'expense', '6500');
+  add('6520', 'Amortization Expense', 'expense', '6500');
+  add('6600', 'Other Expenses', 'expense', '6000');
+  add('6610', 'FX Losses', 'expense', '6600');
+  add('6620', 'Bad Debt Expense', 'expense', '6600');
+  add('6630', 'Interest Expense', 'expense', '6600');
+  add('6640', 'Penalties & Fines', 'expense', '6600');
+  add('6650', 'Miscellaneous Expense', 'expense', '6600');
+
+  for (const row of accountRows) {
     await conn.execute(
       `INSERT INTO accounts (id, code, name, account_type, parent_id, currency_id, is_active, sort_order, description)
        VALUES (?, ?, ?, ?, ?, ?, TRUE, ?, ?)`,
-      [id, code, name, type, parentId, currencyId, sort, `${name} (seed)`]
+      [row.id, row.code, row.name, row.type, row.parentId, row.currencyId, row.sort, row.name]
     );
   }
+  console.log(`Seeded ${accountRows.length} accounts`);
 
   await conn.execute(
     `INSERT INTO audit_logs (id, user_id, username, action, action_category, entity_type, entity_reference, page, status)

@@ -13,4 +13,7 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  optimizeDeps: {
+    include: ['exceljs', 'file-saver', 'devextreme/excel_exporter'],
+  },
 });

@@ -1,17 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import DataGrid, {
-  Column,
-  FilterRow,
-  HeaderFilter,
-  Paging,
-  SearchPanel,
-  Toolbar,
-  Item,
-} from 'devextreme-react/data-grid';
+import DataGrid, { Column, Toolbar, Item } from 'devextreme-react/data-grid';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { AuditLog } from '../../types';
-import { PageHeader } from '../common/PageHeader';
+import { ErpGridChrome, erpGridProps, onErpGridExporting } from '../../lib/erpDataGrid';
 
 export function AuditLogsPage() {
   const [rows, setRows] = useState<AuditLog[]>([]);
@@ -30,15 +22,19 @@ export function AuditLogsPage() {
   }, [load]);
 
   return (
-    <div>
-      <PageHeader title="Audit Logs" subtitle="Security and data-change trail" />
-      <DataGrid dataSource={rows} keyExpr="id" showBorders height="calc(100vh - 220px)">
-        <SearchPanel visible width={240} />
-        <FilterRow visible />
-        <HeaderFilter visible />
-        <Paging defaultPageSize={50} />
+    <div className="h-full">
+      <DataGrid
+        {...erpGridProps}
+        dataSource={rows}
+        keyExpr="id"
+        height="calc(100vh - 120px)"
+        onExporting={(e) => void onErpGridExporting(e, 'audit-logs')}
+      >
+        <ErpGridChrome storageKey="ledgerline-audit-logs-grid" defaultPageSize={50} pageSizes={[25, 50, 100, 200]} />
         <Toolbar>
           <Item name="searchPanel" />
+          <Item name="exportButton" />
+          <Item name="columnChooserButton" />
           <Item
             widget="dxButton"
             location="after"

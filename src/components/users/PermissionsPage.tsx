@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import DataGrid, { Column, FilterRow, HeaderFilter, Paging, SearchPanel } from 'devextreme-react/data-grid';
+import DataGrid, { Column, Toolbar, Item } from 'devextreme-react/data-grid';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { PermissionRow } from '../../types';
-import { PageHeader } from '../common/PageHeader';
+import { ErpGridChrome, erpGridProps, onErpGridExporting } from '../../lib/erpDataGrid';
 
 export function PermissionsPage() {
   const [rows, setRows] = useState<PermissionRow[]>([]);
@@ -22,13 +22,25 @@ export function PermissionsPage() {
   }, [load]);
 
   return (
-    <div>
-      <PageHeader title="Permissions" subtitle="Catalog of grantable permissions" />
-      <DataGrid dataSource={rows} keyExpr="id" showBorders height="calc(100vh - 220px)">
-        <SearchPanel visible width={240} />
-        <FilterRow visible />
-        <HeaderFilter visible />
-        <Paging defaultPageSize={40} />
+    <div className="h-full">
+      <DataGrid
+        {...erpGridProps}
+        dataSource={rows}
+        keyExpr="id"
+        height="calc(100vh - 120px)"
+        onExporting={(e) => void onErpGridExporting(e, 'permissions')}
+      >
+        <ErpGridChrome storageKey="ledgerline-permissions-grid" defaultPageSize={40} />
+        <Toolbar>
+          <Item name="searchPanel" />
+          <Item name="exportButton" />
+          <Item name="columnChooserButton" />
+          <Item
+            widget="dxButton"
+            location="after"
+            options={{ icon: 'refresh', onClick: () => void load() }}
+          />
+        </Toolbar>
         <Column dataField="name" caption="Permission" />
         <Column dataField="resource" caption="Resource" width={140} />
         <Column dataField="action" caption="Action" width={120} />

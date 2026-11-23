@@ -39,14 +39,13 @@ export function Sidebar() {
         isCollapsed ? 'w-16' : 'w-64'
       )}
     >
-      <div className={cn('flex items-center gap-3 px-4 py-5 border-b border-white/10', isCollapsed && 'justify-center px-2')}>
-        <div className="h-9 w-9 shrink-0 rounded-lg brand-mark flex items-center justify-center shadow">
-          <span className="font-display font-bold">L</span>
+      <div className={cn('flex items-center gap-3 px-3 py-3 border-b border-white/10', isCollapsed && 'justify-center px-2')}>
+        <div className="h-8 w-8 shrink-0 rounded-md brand-mark flex items-center justify-center shadow">
+          <span className="font-display font-bold text-sm">L</span>
         </div>
         {!isCollapsed && (
-          <div className="min-w-0 animate-fade-up">
-            <div className="font-display font-semibold tracking-tight truncate">Ledgerline</div>
-            <div className="text-[11px] text-teal-100/80 truncate">ERP Template</div>
+          <div className="min-w-0">
+            <div className="font-display font-semibold tracking-tight truncate text-sm">Ledgerline</div>
           </div>
         )}
       </div>
@@ -60,9 +59,9 @@ export function Sidebar() {
               onClick={() => open(item)}
               title={item.label}
               className={cn(
-                'w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition',
+                'w-full flex items-center gap-3 rounded-md px-3 py-2 text-sm transition',
                 isActive(item.path)
-                  ? 'bg-white/15 text-white shadow-inner'
+                  ? 'bg-white/15 text-white'
                   : 'text-slate-200 hover:bg-white/10 hover:text-white',
                 isCollapsed && 'justify-center px-2'
               )}
@@ -73,11 +72,11 @@ export function Sidebar() {
           );
         })}
 
-        <div className="pt-3">
+        <div className="pt-2">
           <button
             onClick={() => setSettingsOpen((v) => !v)}
             className={cn(
-              'w-full flex items-center gap-2 rounded-lg px-3 py-2 text-xs uppercase tracking-wide text-teal-100/70',
+              'w-full flex items-center gap-2 rounded-md px-3 py-1.5 text-[11px] uppercase tracking-wide text-teal-100/60',
               isCollapsed && 'justify-center'
             )}
           >
@@ -97,7 +96,7 @@ export function Sidebar() {
                   onClick={() => open(item)}
                   title={item.label}
                   className={cn(
-                    'w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition',
+                    'w-full flex items-center gap-3 rounded-md px-3 py-2 text-sm transition',
                     isActive(item.path)
                       ? 'bg-white/15 text-white'
                       : 'text-slate-200 hover:bg-white/10',

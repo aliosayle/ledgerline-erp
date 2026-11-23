@@ -2,18 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import DataGrid, {
   Column,
   Editing,
-  FilterRow,
-  HeaderFilter,
   Lookup,
-  Paging,
-  SearchPanel,
   Toolbar,
   Item,
 } from 'devextreme-react/data-grid';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
-import { PageHeader } from '../common/PageHeader';
+import { ErpGridChrome, erpGridProps, onErpGridExporting } from '../../lib/erpDataGrid';
 
 const ACCOUNT_TYPES = [
   { value: 'asset', text: 'Asset' },
@@ -42,13 +38,13 @@ export function AccountsPage() {
   }, [load]);
 
   return (
-    <div>
-      <PageHeader title="Chart of Accounts" subtitle="Foundational GL accounts with parent hierarchy" />
+    <div className="h-full">
       <DataGrid
+        {...erpGridProps}
         dataSource={rows}
         keyExpr="id"
-        showBorders
-        height="calc(100vh - 220px)"
+        height="calc(100vh - 120px)"
+        onExporting={(e) => void onErpGridExporting(e, 'chart-of-accounts')}
         onRowInserting={async (e) => {
           try {
             await apiService.createAccount(e.data);
@@ -80,14 +76,13 @@ export function AccountsPage() {
           }
         }}
       >
-        <SearchPanel visible width={240} />
-        <FilterRow visible />
-        <HeaderFilter visible />
-        <Paging defaultPageSize={40} />
+        <ErpGridChrome storageKey="ledgerline-accounts-grid" defaultPageSize={50} pageSizes={[25, 50, 100, 200]} />
         <Editing mode="popup" allowAdding allowUpdating allowDeleting useIcons />
         <Toolbar>
           <Item name="searchPanel" />
           <Item name="addRowButton" />
+          <Item name="exportButton" />
+          <Item name="columnChooserButton" />
           <Item
             widget="dxButton"
             location="after"
@@ -100,7 +95,12 @@ export function AccountsPage() {
           <Lookup dataSource={ACCOUNT_TYPES} valueExpr="value" displayExpr="text" />
         </Column>
         <Column dataField="parentId" caption="Parent" width={160}>
-          <Lookup dataSource={rows} valueExpr="id" displayExpr="code" allowClearing />
+          <Lookup
+            dataSource={rows}
+            valueExpr="id"
+            displayExpr={(item: Account) => (item ? `${item.code} — ${item.name}` : '')}
+            allowClearing
+          />
         </Column>
         <Column dataField="currencyId" caption="Currency" width={120}>
           <Lookup dataSource={currencies} valueExpr="id" displayExpr="code" allowClearing />

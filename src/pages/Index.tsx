@@ -41,7 +41,7 @@ function AppContent() {
         )}
       >
         <Header />
-        <main className="flex flex-1 flex-col min-h-0 overflow-hidden w-full pt-16">
+        <main className="flex flex-1 flex-col min-h-0 overflow-hidden w-full pt-12">
           <TabContainer />
         </main>
       </div>
