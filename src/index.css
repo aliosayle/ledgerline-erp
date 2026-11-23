@@ -43,6 +43,18 @@ body {
   background: #e8eef5 !important;
 }
 
+/* Hide DX accessibility live-region chrome ("Data grid with N rows and M columns") */
+.dx-gridbase-a11y-status-container {
+  display: none !important;
+  visibility: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  width: 0 !important;
+  height: 0 !important;
+  overflow: hidden !important;
+  position: absolute !important;
+  left: -9999px !important;
+}
+
 .ledger-login-bg {
   background:
     linear-gradient(135deg, rgba(10, 37, 64, 0.92), rgba(15, 118, 110, 0.78)),

@@ -63,7 +63,7 @@ Get-Content database\schema.sql -Raw | mysql -u root -p
 - Users (DX grid CRUD)  
 - Permissions catalog  
 - Audit logs  
-- Currencies  
+- Currencies (~150 seeded rows; grid-only page chrome)  
 - Chart of Accounts  
 
 ## Database

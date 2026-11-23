@@ -12,7 +12,6 @@ import DataGrid, {
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Currency } from '../../types';
-import { PageHeader } from '../common/PageHeader';
 
 export function CurrenciesPage() {
   const [rows, setRows] = useState<Currency[]>([]);
@@ -31,13 +30,12 @@ export function CurrenciesPage() {
   }, [load]);
 
   return (
-    <div>
-      <PageHeader title="Currencies" subtitle="Exchange-rate catalog (seeded USD / EUR / CDF / AED)" />
+    <div className="h-full">
       <DataGrid
         dataSource={rows}
         keyExpr="id"
         showBorders
-        height="calc(100vh - 220px)"
+        height="calc(100vh - 160px)"
         onRowInserting={async (e) => {
           try {
             await apiService.createCurrency(e.data);
