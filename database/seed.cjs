@@ -260,7 +260,7 @@ async function main() {
   const idOf = {};
   const accountRows = [];
   let sort = 0;
-  const add = (code, name, type, parentCode = null, currencyId = usd) => {
+  const add = (code, name, _typeIgnored = null, parentCode = null, currencyId = usd) => {
     const id = randomUUID();
     idOf[code] = id;
     sort += 10;
@@ -268,7 +268,6 @@ async function main() {
       id,
       code,
       name,
-      type,
       parentId: parentCode ? idOf[parentCode] : null,
       currencyId,
       sort,
@@ -440,9 +439,9 @@ async function main() {
 
   for (const row of accountRows) {
     await conn.execute(
-      `INSERT INTO accounts (id, code, name, account_type, parent_id, currency_id, is_active, sort_order, description)
-       VALUES (?, ?, ?, ?, ?, ?, TRUE, ?, ?)`,
-      [row.id, row.code, row.name, row.type, row.parentId, row.currencyId, row.sort, row.name]
+      `INSERT INTO accounts (id, code, name, parent_id, currency_id, is_active, sort_order, description)
+       VALUES (?, ?, ?, ?, ?, TRUE, ?, ?)`,
+      [row.id, row.code, row.name, row.parentId, row.currencyId, row.sort, row.name]
     );
   }
   console.log(`Seeded ${accountRows.length} accounts`);

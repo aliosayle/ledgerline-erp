@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, {
   Column,
   Editing,
+  Form,
   Lookup,
+  Popup,
   Toolbar,
-  Item,
+  Item as GridItem,
 } from 'devextreme-react/data-grid';
+import { Item as FormItem, Label, RequiredRule } from 'devextreme-react/form';
 import type { DataGridRef } from 'devextreme-react/data-grid';
+import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
@@ -16,23 +20,40 @@ import {
   erpGridProps,
   onErpGridExporting,
   pinActionsToolbarOptions,
-  useActionsColumnPin,
+  useErpGridLayout,
 } from '../../lib/erpDataGrid';
 
-const STORAGE_KEY = 'ledgerline-accounts-grid';
-const ACCOUNT_TYPES = [
-  { value: 'asset', text: 'Asset' },
-  { value: 'liability', text: 'Liability' },
-  { value: 'equity', text: 'Equity' },
-  { value: 'revenue', text: 'Revenue' },
-  { value: 'expense', text: 'Expense' },
+const STORAGE_KEY = 'ledgerline-accounts-grid-v6';
+const FORCE_VISIBLE = ['code'];
+const CONTROL_TYPES = [
+  { value: 'receivable', text: 'Receivable' },
+  { value: 'payable', text: 'Payable' },
 ];
+
+function parentDisplay(item: Account | null | undefined) {
+  if (!item) return '';
+  return `${item.code} — ${item.name}`;
+}
+
+function parentLabel(row: Account) {
+  if (!row?.parentCode) return '';
+  return row.parentName ? `${row.parentCode} — ${row.parentName}` : row.parentCode;
+}
 
 export function AccountsPage() {
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const editingRowIdRef = useRef<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
-  const { pinned, togglePinned, applyPinToGrid } = useActionsColumnPin(STORAGE_KEY);
+  const {
+    layoutReady,
+    pinned,
+    togglePinned,
+    applyPinToGrid,
+    stateStoringProps,
+    saveToolbarOptions,
+    resetToolbarOptions,
+  } = useErpGridLayout(STORAGE_KEY, gridRef, true, { forceVisibleFields: FORCE_VISIBLE });
 
   const load = useCallback(async () => {
     try {
@@ -52,8 +73,64 @@ export function AccountsPage() {
     applyPinToGrid(gridRef.current?.instance());
   }, [pinned, applyPinToGrid, rows]);
 
+  const parentStore = useMemo(
+    () =>
+      new CustomStore({
+        key: 'id',
+        useDefaultSearch: false,
+        byKey: async (key: string) => {
+          const res = await apiService.getAccount(String(key));
+          return res.data;
+        },
+        load: async (loadOptions) => {
+          const q = String(loadOptions.searchValue ?? '').trim();
+          const res = await apiService.searchAccounts(q, {
+            limit: 40,
+            excludeId: editingRowIdRef.current,
+          });
+          return res.data;
+        },
+      }),
+    []
+  );
+
+  const parentEditorOptions = useMemo(
+    () => ({
+      dataSource: parentStore,
+      valueExpr: 'id',
+      displayExpr: parentDisplay,
+      searchEnabled: true,
+      searchTimeout: 200,
+      minSearchLength: 0,
+      showDataBeforeSearch: true,
+      showClearButton: true,
+      wrapItemText: true,
+      placeholder: 'Search parent by code or name…',
+      noDataText: 'No accounts found',
+      dropDownOptions: { width: 460, maxHeight: 300 },
+    }),
+    [parentStore]
+  );
+
+  const currencyEditorOptions = useMemo(
+    () => ({
+      dataSource: currencies,
+      valueExpr: 'id',
+      displayExpr: (c: Currency) => (c ? `${c.code} — ${c.name}` : ''),
+      searchEnabled: true,
+      searchExpr: ['code', 'name', 'sourceCode'],
+      showClearButton: true,
+      placeholder: 'Currency',
+    }),
+    [currencies]
+  );
+
+  if (!layoutReady) {
+    return <div className="h-full erp-grid-host" />;
+  }
+
   return (
-    <div className="h-full erp-grid-host">
+    <div className="h-full erp-grid-host accounts-form-compact">
       <DataGrid
         ref={gridRef}
         {...erpGridProps}
@@ -61,10 +138,38 @@ export function AccountsPage() {
         keyExpr="id"
         height="100%"
         onExporting={(e) => void onErpGridExporting(e, 'chart-of-accounts')}
-        onContentReady={() => applyPinToGrid(gridRef.current?.instance())}
+        onContentReady={(e) => {
+          applyPinToGrid(e.component);
+          // Never let a saved layout hide Account code
+          try {
+            e.component.columnOption('code', { visible: true });
+            e.component.columnOption('id', { visible: false, showInColumnChooser: false });
+            e.component.columnOption('parentId', { visible: false, showInColumnChooser: false });
+            e.component.columnOption('currencyId', { visible: false, showInColumnChooser: false });
+          } catch {
+            /* ignore */
+          }
+        }}
+        onEditingStart={(e) => {
+          editingRowIdRef.current = (e.data as Account | undefined)?.id ?? null;
+        }}
+        onInitNewRow={(e) => {
+          editingRowIdRef.current = null;
+          e.data.isActive = true;
+          e.data.isHeader = false;
+          e.data.level = 1;
+          e.data.sortOrder = 0;
+        }}
+        onEditCanceled={() => {
+          editingRowIdRef.current = null;
+        }}
+        onSaved={() => {
+          editingRowIdRef.current = null;
+        }}
         onRowInserting={async (e) => {
           try {
-            await apiService.createAccount(e.data);
+            const { parentCode: _pc, currencyCode: _cc, ...payload } = e.data as any;
+            await apiService.createAccount(payload);
             toast.success('Account created');
             await load();
           } catch (err: any) {
@@ -74,7 +179,8 @@ export function AccountsPage() {
         }}
         onRowUpdating={async (e) => {
           try {
-            await apiService.updateAccount(e.key, e.newData);
+            const { parentCode: _pc, currencyCode: _cc, ...payload } = e.newData as any;
+            await apiService.updateAccount(e.key, payload);
             toast.success('Account updated');
             await load();
           } catch (err: any) {
@@ -93,40 +199,152 @@ export function AccountsPage() {
           }
         }}
       >
-        <ErpGridChrome storageKey={STORAGE_KEY} defaultPageSize={50} pageSizes={[25, 50, 100, 200]} />
-        <Editing mode="popup" allowAdding allowUpdating allowDeleting />
+        <ErpGridChrome
+          storageKey={STORAGE_KEY}
+          defaultPageSize={50}
+          pageSizes={[25, 50, 100, 200, 500]}
+          searchPlaceholder="Search code or name…"
+          stateStoringProps={stateStoringProps}
+        />
+        <Editing mode="popup" allowAdding allowUpdating allowDeleting useIcons>
+          <Popup
+            title="Account"
+            showTitle
+            width={780}
+            height="auto"
+            maxHeight={480}
+            dragEnabled
+            showCloseButton
+            wrapperAttr={{ class: 'ledgerline-account-popup' }}
+          />
+          <Form
+            colCount={2}
+            labelLocation="left"
+            labelMode="outside"
+            showRequiredMark
+            showColonAfterLabel={false}
+            alignItemLabels
+          >
+            <FormItem dataField="code" isRequired editorOptions={{ maxLength: 32, placeholder: 'e.g. 4110001' }}>
+              <Label text="Code" />
+              <RequiredRule message="Required" />
+            </FormItem>
+            <FormItem dataField="name" isRequired editorOptions={{ maxLength: 255, placeholder: 'Account name' }}>
+              <Label text="Name" />
+              <RequiredRule message="Required" />
+            </FormItem>
+            <FormItem
+              dataField="parentId"
+              editorType="dxSelectBox"
+              editorOptions={parentEditorOptions}
+              colSpan={2}
+            >
+              <Label text="Parent" />
+            </FormItem>
+            <FormItem dataField="currencyId" editorType="dxSelectBox" editorOptions={currencyEditorOptions}>
+              <Label text="Currency" />
+            </FormItem>
+            <FormItem
+              dataField="level"
+              editorType="dxNumberBox"
+              editorOptions={{ min: 1, max: 20, showSpinButtons: true, width: '100%' }}
+            >
+              <Label text="Level" />
+            </FormItem>
+            <FormItem dataField="isHeader" editorType="dxCheckBox">
+              <Label text="Header" />
+            </FormItem>
+            <FormItem dataField="isActive" editorType="dxCheckBox">
+              <Label text="Active" />
+            </FormItem>
+            <FormItem
+              dataField="description"
+              editorType="dxTextBox"
+              colSpan={2}
+              editorOptions={{ maxLength: 2000, placeholder: 'Notes (optional)' }}
+            >
+              <Label text="Notes" />
+            </FormItem>
+          </Form>
+        </Editing>
         <Toolbar>
-          <Item name="searchPanel" />
-          <Item name="addRowButton" />
-          <Item name="exportButton" />
-          <Item name="columnChooserButton" />
-          <Item widget="dxButton" location="after" options={pinActionsToolbarOptions(pinned, togglePinned)} />
-          <Item
+          <GridItem name="searchPanel" />
+          <GridItem name="addRowButton" />
+          <GridItem name="exportButton" />
+          <GridItem name="columnChooserButton" />
+          <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
+          <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
+          <GridItem widget="dxButton" location="after" options={pinActionsToolbarOptions(pinned, togglePinned)} />
+          <GridItem
             widget="dxButton"
             location="after"
-            options={{ icon: 'refresh', onClick: () => void load() }}
+            options={{ icon: 'refresh', hint: 'Refresh', onClick: () => void load() }}
           />
         </Toolbar>
-        <Column dataField="code" caption="Code" width={110} fixed fixedPosition="left" validationRules={[{ type: 'required' }]} />
-        <Column dataField="name" caption="Name" validationRules={[{ type: 'required' }]} />
-        <Column dataField="accountType" caption="Type" width={120}>
-          <Lookup dataSource={ACCOUNT_TYPES} valueExpr="value" displayExpr="text" />
-        </Column>
-        <Column dataField="parentId" caption="Parent" width={200}>
-          <Lookup
-            dataSource={rows}
-            valueExpr="id"
-            displayExpr={(item: Account) => (item ? `${item.code} — ${item.name}` : '')}
-            allowClearing
-          />
-        </Column>
-        <Column dataField="currencyId" caption="Currency" width={120}>
+        <Column
+          dataField="code"
+          caption="Account code"
+          width={130}
+          fixed
+          fixedPosition="left"
+          allowHeaderFiltering
+          allowSearch
+          allowHiding={false}
+          showInColumnChooser
+        />
+        <Column dataField="name" caption="Account name" allowHeaderFiltering allowSearch />
+        <Column
+          dataField="parentCode"
+          caption="Parent code"
+          width={120}
+          allowEditing={false}
+          allowHeaderFiltering
+          allowSearch
+        />
+        <Column
+          caption="Parent"
+          width={220}
+          allowEditing={false}
+          allowSorting={false}
+          allowFiltering={false}
+          allowHeaderFiltering={false}
+          calculateCellValue={parentLabel}
+          allowExporting
+        />
+        <Column dataField="currencyCode" caption="Currency" width={90} allowEditing={false} allowSearch />
+        {/* Internal FK fields — form-only via Editing Form; never shown/exported/chooser */}
+        <Column
+          dataField="parentId"
+          visible={false}
+          showInColumnChooser={false}
+          allowExporting={false}
+          allowSearch={false}
+          allowEditing
+        />
+        <Column
+          dataField="currencyId"
+          visible={false}
+          showInColumnChooser={false}
+          allowExporting={false}
+          allowSearch={false}
+          allowEditing
+        >
           <Lookup dataSource={currencies} valueExpr="id" displayExpr="code" allowClearing />
         </Column>
-        <Column dataField="currencyCode" caption="CCY" width={80} allowEditing={false} />
-        <Column dataField="sortOrder" caption="Sort" dataType="number" width={80} />
-        <Column dataField="isActive" caption="Active" dataType="boolean" width={90} />
-        <Column dataField="description" caption="Description" width={220} />
+        <Column dataField="id" visible={false} showInColumnChooser={false} allowExporting={false} allowSearch={false} />
+        <Column dataField="level" caption="Level" dataType="number" width={70} visible={false} />
+        <Column dataField="isHeader" caption="Header" dataType="boolean" width={80} />
+        <Column dataField="isActive" caption="Active" dataType="boolean" width={80} />
+        <Column dataField="controlType" caption="Control" width={110} visible={false}>
+          <Lookup dataSource={CONTROL_TYPES} valueExpr="value" displayExpr="text" allowClearing />
+        </Column>
+        <Column dataField="category" caption="Category" visible={false} />
+        <Column dataField="contact" caption="Contact" visible={false} allowSearch={false} />
+        <Column dataField="phone" caption="Phone" visible={false} allowSearch={false} />
+        <Column dataField="email" caption="Email" visible={false} allowSearch={false} />
+        <Column dataField="address" caption="Address" visible={false} allowSearch={false} />
+        <Column dataField="sortOrder" caption="Sort" dataType="number" visible={false} allowSearch={false} allowExporting={false} />
+        <Column dataField="description" caption="Notes" visible={false} />
         <ErpActionsColumn pinned={pinned} />
       </DataGrid>
     </div>

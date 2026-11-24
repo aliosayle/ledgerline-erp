@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import DataGrid, { Editing, Toolbar, Item } from 'devextreme-react/data-grid';
+import DataGrid, { Editing, Toolbar, Item, Column } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
-import { Column } from 'devextreme-react/data-grid';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Currency } from '../../types';
@@ -11,15 +10,23 @@ import {
   erpGridProps,
   onErpGridExporting,
   pinActionsToolbarOptions,
-  useActionsColumnPin,
+  useErpGridLayout,
 } from '../../lib/erpDataGrid';
 
-const STORAGE_KEY = 'ledgerline-currencies-grid';
+const STORAGE_KEY = 'ledgerline-currencies-grid-v2';
 
 export function CurrenciesPage() {
   const [rows, setRows] = useState<Currency[]>([]);
   const gridRef = useRef<DataGridRef>(null);
-  const { pinned, togglePinned, applyPinToGrid } = useActionsColumnPin(STORAGE_KEY);
+  const {
+    layoutReady,
+    pinned,
+    togglePinned,
+    applyPinToGrid,
+    stateStoringProps,
+    saveToolbarOptions,
+    resetToolbarOptions,
+  } = useErpGridLayout(STORAGE_KEY, gridRef);
 
   const load = useCallback(async () => {
     try {
@@ -37,6 +44,10 @@ export function CurrenciesPage() {
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
   }, [pinned, applyPinToGrid, rows]);
+
+  if (!layoutReady) {
+    return <div className="h-full erp-grid-host" />;
+  }
 
   return (
     <div className="h-full erp-grid-host">
@@ -72,31 +83,36 @@ export function CurrenciesPage() {
           try {
             await apiService.deleteCurrency(e.key);
             toast.success('Currency deleted');
+            await load();
           } catch (err: any) {
             e.cancel = true;
             toast.error(err.message || 'Delete failed');
           }
         }}
       >
-        <ErpGridChrome storageKey={STORAGE_KEY} />
+        <ErpGridChrome storageKey={STORAGE_KEY} stateStoringProps={stateStoringProps} />
         <Editing mode="popup" allowAdding allowUpdating allowDeleting />
         <Toolbar>
           <Item name="searchPanel" />
           <Item name="addRowButton" />
           <Item name="exportButton" />
           <Item name="columnChooserButton" />
+          <Item widget="dxButton" location="after" options={saveToolbarOptions} />
+          <Item widget="dxButton" location="after" options={resetToolbarOptions} />
           <Item widget="dxButton" location="after" options={pinActionsToolbarOptions(pinned, togglePinned)} />
           <Item
             widget="dxButton"
             location="after"
-            options={{ icon: 'refresh', onClick: () => void load() }}
+            options={{ icon: 'refresh', hint: 'Refresh', onClick: () => void load() }}
           />
         </Toolbar>
-        <Column dataField="code" caption="Code" width={90} fixed fixedPosition="left" validationRules={[{ type: 'required' }]} />
-        <Column dataField="name" caption="Name" validationRules={[{ type: 'required' }]} />
+        <Column dataField="code" caption="Currency code" width={110} fixed fixedPosition="left" validationRules={[{ type: 'required' }]} />
+        <Column dataField="name" caption="Currency name" validationRules={[{ type: 'required' }]} />
         <Column dataField="symbol" caption="Symbol" width={90} />
+        <Column dataField="sourceCode" caption="Source code" width={110} />
         <Column dataField="decimalPlaces" caption="Decimals" dataType="number" width={100} />
         <Column dataField="exchangeRate" caption="Rate vs base" dataType="number" format="#,##0.########" />
+        <Column dataField="secondaryRate" caption="Secondary rate" dataType="number" format="#,##0.########" width={130} />
         <Column dataField="isBase" caption="Base" dataType="boolean" width={90} />
         <Column dataField="isActive" caption="Active" dataType="boolean" width={90} />
         <Column dataField="notes" caption="Notes" width={220} />

@@ -1,4 +1,19 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3010/api/v1';
+/** Prefer same-origin `/api/v1` (Vite proxies to Express) so LAN hosts work. */
+function resolveApiBase(): string {
+  const env = import.meta.env.VITE_API_BASE_URL as string | undefined;
+  if (env && env.trim()) return env.replace(/\/$/, '');
+  if (typeof window !== 'undefined' && window.location?.hostname) {
+    const { protocol, hostname } = window.location;
+    // Dev: talk to API on same host, port 3010 (works for localhost and LAN IPs)
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return `${protocol}//${hostname}:3010/api/v1`;
+    }
+    return `${protocol}//${hostname}:3010/api/v1`;
+  }
+  return '/api/v1';
+}
+
+const API_BASE = resolveApiBase();
 
 class ApiService {
   private token: string | null = localStorage.getItem('ledgerline_token');
@@ -91,6 +106,19 @@ class ApiService {
     return this.request<{ success: boolean; data: any[] }>('/accounts');
   }
 
+  getAccount(id: string) {
+    return this.request<{ success: boolean; data: any }>(`/accounts/${encodeURIComponent(id)}`);
+  }
+
+  searchAccounts(q: string, opts?: { limit?: number; excludeId?: string | null }) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    if (opts?.excludeId) params.set('excludeId', opts.excludeId);
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(`/accounts/search${qs ? `?${qs}` : ''}`);
+  }
+
   createAccount(body: any) {
     return this.request<{ success: boolean; data: any }>('/accounts', {
       method: 'POST',
@@ -107,6 +135,26 @@ class ApiService {
 
   deleteAccount(id: string) {
     return this.request<{ success: boolean }>(`/accounts/${id}`, { method: 'DELETE' });
+  }
+
+  getGridLayout(gridKey: string) {
+    return this.request<{ success: boolean; data: any | null }>(
+      `/grid-layouts/${encodeURIComponent(gridKey)}`
+    );
+  }
+
+  saveGridLayout(gridKey: string, layout: Record<string, unknown>) {
+    return this.request<{ success: boolean; data: any }>(
+      `/grid-layouts/${encodeURIComponent(gridKey)}`,
+      { method: 'PUT', body: JSON.stringify(layout) }
+    );
+  }
+
+  deleteGridLayout(gridKey: string) {
+    return this.request<{ success: boolean }>(
+      `/grid-layouts/${encodeURIComponent(gridKey)}`,
+      { method: 'DELETE' }
+    );
   }
 }
 

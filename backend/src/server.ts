@@ -17,6 +17,8 @@ import userRoutes from './routes/users';
 import auditLogRoutes from './routes/auditLogs';
 import currencyRoutes from './routes/currencies';
 import accountRoutes from './routes/accounts';
+import gridLayoutRoutes from './routes/gridLayouts';
+import { ensureGridLayoutsTable } from './services/gridLayoutService';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3010);
@@ -58,14 +60,16 @@ app.use(`${API_PREFIX}/users`, userRoutes);
 app.use(`${API_PREFIX}/audit-logs`, auditLogRoutes);
 app.use(`${API_PREFIX}/currencies`, currencyRoutes);
 app.use(`${API_PREFIX}/accounts`, accountRoutes);
+app.use(`${API_PREFIX}/grid-layouts`, gridLayoutRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
 
 async function start() {
   await testConnection();
+  await ensureGridLayoutsTable();
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Ledgerline API listening on http://localhost:${PORT}${API_PREFIX}`);
+    console.log(`Ledgerline API listening on 0.0.0.0:${PORT}${API_PREFIX}`);
   });
 }
 

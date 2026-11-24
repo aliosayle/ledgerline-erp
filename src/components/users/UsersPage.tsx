@@ -10,7 +10,7 @@ import {
   erpGridProps,
   onErpGridExporting,
   pinActionsToolbarOptions,
-  useActionsColumnPin,
+  useErpGridLayout,
 } from '../../lib/erpDataGrid';
 
 const STORAGE_KEY = 'ledgerline-users-grid';
@@ -18,7 +18,15 @@ const STORAGE_KEY = 'ledgerline-users-grid';
 export function UsersPage() {
   const [rows, setRows] = useState<User[]>([]);
   const gridRef = useRef<DataGridRef>(null);
-  const { pinned, togglePinned, applyPinToGrid } = useActionsColumnPin(STORAGE_KEY);
+  const {
+    layoutReady,
+    pinned,
+    togglePinned,
+    applyPinToGrid,
+    stateStoringProps,
+    saveToolbarOptions,
+    resetToolbarOptions,
+  } = useErpGridLayout(STORAGE_KEY, gridRef);
 
   const load = useCallback(async () => {
     try {
@@ -36,6 +44,10 @@ export function UsersPage() {
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
   }, [pinned, applyPinToGrid, rows]);
+
+  if (!layoutReady) {
+    return <div className="h-full erp-grid-host" />;
+  }
 
   return (
     <div className="h-full erp-grid-host">
@@ -79,13 +91,15 @@ export function UsersPage() {
           }
         }}
       >
-        <ErpGridChrome storageKey={STORAGE_KEY} />
+        <ErpGridChrome storageKey={STORAGE_KEY} stateStoringProps={stateStoringProps} />
         <Editing mode="popup" allowAdding allowUpdating />
         <Toolbar>
           <Item name="searchPanel" />
           <Item name="addRowButton" />
           <Item name="exportButton" />
           <Item name="columnChooserButton" />
+          <Item widget="dxButton" location="after" options={saveToolbarOptions} />
+          <Item widget="dxButton" location="after" options={resetToolbarOptions} />
           <Item widget="dxButton" location="after" options={pinActionsToolbarOptions(pinned, togglePinned)} />
           <Item
             widget="dxButton"
@@ -99,9 +113,9 @@ export function UsersPage() {
         <Column dataField="lastName" caption="Last name" />
         <Column dataField="role" caption="Role" />
         <Column dataField="department" caption="Department" />
-        <Column dataField="isActive" caption="Active" dataType="boolean" />
+        <Column dataField="isActive" caption="Active" dataType="boolean" width={90} />
         <Column dataField="lastLogin" caption="Last login" dataType="datetime" allowEditing={false} />
-        <Column dataField="password" caption="Password (new only)" visible={false} formItem={{ visible: true }} />
+        <Column dataField="password" caption="Password" visible={false} />
         <ErpActionsColumn pinned={pinned} allowDelete={false} />
       </DataGrid>
     </div>

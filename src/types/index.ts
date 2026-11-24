@@ -37,6 +37,8 @@ export interface Currency {
   isBase: boolean;
   isActive: boolean;
   exchangeRate: number;
+  secondaryRate?: number | null;
+  sourceCode?: string | null;
   notes?: string | null;
 }
 
@@ -44,11 +46,20 @@ export interface Account {
   id: string;
   code: string;
   name: string;
-  accountType: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense' | string;
   parentId?: string | null;
+  parentCode?: string | null;
+  parentName?: string | null;
   currencyId?: string | null;
   currencyCode?: string | null;
+  level: number;
+  isHeader: boolean;
   isActive: boolean;
+  controlType?: string | null;
+  contact?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  category?: string | null;
   description?: string | null;
   sortOrder: number;
 }

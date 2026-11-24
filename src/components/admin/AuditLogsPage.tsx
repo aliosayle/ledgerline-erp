@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import DataGrid, { Column, Toolbar, Item } from 'devextreme-react/data-grid';
+import type { DataGridRef } from 'devextreme-react/data-grid';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { AuditLog } from '../../types';
-import { ErpGridChrome, erpGridProps, onErpGridExporting } from '../../lib/erpDataGrid';
+import { ErpGridChrome, erpGridProps, onErpGridExporting, useErpGridLayout } from '../../lib/erpDataGrid';
+
+const STORAGE_KEY = 'ledgerline-audit-logs-grid';
 
 export function AuditLogsPage() {
   const [rows, setRows] = useState<AuditLog[]>([]);
+  const gridRef = useRef<DataGridRef>(null);
+  const { layoutReady, stateStoringProps, saveToolbarOptions, resetToolbarOptions } =
+    useErpGridLayout(STORAGE_KEY, gridRef, false);
 
   const load = useCallback(async () => {
     try {
@@ -21,9 +27,14 @@ export function AuditLogsPage() {
     void load();
   }, [load]);
 
+  if (!layoutReady) {
+    return <div className="h-full erp-grid-host" />;
+  }
+
   return (
     <div className="h-full erp-grid-host">
       <DataGrid
+        ref={gridRef}
         {...erpGridProps}
         dataSource={rows}
         keyExpr="id"
@@ -31,18 +42,21 @@ export function AuditLogsPage() {
         onExporting={(e) => void onErpGridExporting(e, 'audit-logs')}
       >
         <ErpGridChrome
-          storageKey="ledgerline-audit-logs-grid"
+          storageKey={STORAGE_KEY}
           defaultPageSize={50}
           pageSizes={[25, 50, 100, 200]}
+          stateStoringProps={stateStoringProps}
         />
         <Toolbar>
           <Item name="searchPanel" />
           <Item name="exportButton" />
           <Item name="columnChooserButton" />
+          <Item widget="dxButton" location="after" options={saveToolbarOptions} />
+          <Item widget="dxButton" location="after" options={resetToolbarOptions} />
           <Item
             widget="dxButton"
             location="after"
-            options={{ icon: 'refresh', onClick: () => void load() }}
+            options={{ icon: 'refresh', hint: 'Refresh', onClick: () => void load() }}
           />
         </Toolbar>
         <Column dataField="createdAt" caption="When" dataType="datetime" width={170} sortOrder="desc" fixed fixedPosition="left" />

@@ -1,6 +1,8 @@
 import { Router, Response } from 'express';
 import {
   listAccounts,
+  getAccountById,
+  searchAccounts,
   createAccount,
   updateAccount,
   deleteAccount,
@@ -17,6 +19,32 @@ router.get(
   requirePermission('accounts:read'),
   asyncHandler(async (_req, res: Response) => {
     res.json({ success: true, data: await listAccounts() });
+  })
+);
+
+router.get(
+  '/search',
+  requirePermission('accounts:read'),
+  asyncHandler(async (req, res: Response) => {
+    const data = await searchAccounts({
+      q: typeof req.query.q === 'string' ? req.query.q : '',
+      limit: req.query.limit ? Number(req.query.limit) : 40,
+      excludeId: typeof req.query.excludeId === 'string' ? req.query.excludeId : null,
+    });
+    res.json({ success: true, data });
+  })
+);
+
+router.get(
+  '/:id',
+  requirePermission('accounts:read'),
+  asyncHandler(async (req, res: Response) => {
+    const row = await getAccountById(req.params.id);
+    if (!row) {
+      res.status(404).json({ success: false, error: 'Account not found' });
+      return;
+    }
+    res.json({ success: true, data: row });
   })
 );
 

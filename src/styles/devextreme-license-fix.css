@@ -1,0 +1,31 @@
+/* Hide DevExtreme license watermark */
+dx-license {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  height: 0 !important;
+  width: 0 !important;
+  position: absolute !important;
+  left: -9999px !important;
+  top: -9999px !important;
+}
+
+/* Alternative approach - hide the entire watermark container */
+[data-permanent] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  height: 0 !important;
+  width: 0 !important;
+  position: absolute !important;
+  left: -9999px !important;
+  top: -9999px !important;
+}
+
+/* Hide any DevExtreme watermark elements */
+.dx-license,
+.dx-license * {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+}

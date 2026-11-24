@@ -11,6 +11,8 @@ function map(row: any) {
     isBase: Boolean(row.is_base),
     isActive: Boolean(row.is_active),
     exchangeRate: Number(row.exchange_rate),
+    secondaryRate: row.secondary_rate != null ? Number(row.secondary_rate) : null,
+    sourceCode: row.source_code || null,
     notes: row.notes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -30,6 +32,8 @@ export async function createCurrency(data: {
   isBase?: boolean;
   isActive?: boolean;
   exchangeRate?: number;
+  secondaryRate?: number | null;
+  sourceCode?: string | null;
   notes?: string;
 }) {
   const id = uuidv4();
@@ -37,8 +41,9 @@ export async function createCurrency(data: {
     await executeQuery(`UPDATE currencies SET is_base = FALSE`);
   }
   await executeQuery(
-    `INSERT INTO currencies (id, code, name, symbol, decimal_places, is_base, is_active, exchange_rate, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO currencies
+      (id, code, name, symbol, decimal_places, is_base, is_active, exchange_rate, secondary_rate, source_code, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       data.code.toUpperCase(),
@@ -48,6 +53,8 @@ export async function createCurrency(data: {
       data.isBase ?? false,
       data.isActive ?? true,
       data.exchangeRate ?? 1,
+      data.secondaryRate ?? null,
+      data.sourceCode || null,
       data.notes || null,
     ]
   );
@@ -65,6 +72,8 @@ export async function updateCurrency(
     isBase: boolean;
     isActive: boolean;
     exchangeRate: number;
+    secondaryRate: number | null;
+    sourceCode: string | null;
     notes: string;
   }>
 ) {
@@ -81,6 +90,8 @@ export async function updateCurrency(
     isBase: 'is_base',
     isActive: 'is_active',
     exchangeRate: 'exchange_rate',
+    secondaryRate: 'secondary_rate',
+    sourceCode: 'source_code',
     notes: 'notes',
   };
   for (const [k, col] of Object.entries(mapField)) {

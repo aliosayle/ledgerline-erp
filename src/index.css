@@ -108,3 +108,28 @@ body {
   background-size: 220% 220%;
   animation: ledger-sheen 8s ease infinite;
 }
+
+/* Compact Account create/edit popup — wider, still tight vertically */
+.ledgerline-account-popup .dx-popup-content {
+  padding: 10px 16px 6px !important;
+  min-width: 740px;
+}
+.ledgerline-account-popup .dx-form-group-content,
+.ledgerline-account-popup .dx-layout-manager {
+  padding: 0 !important;
+}
+.ledgerline-account-popup .dx-field-item {
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+.ledgerline-account-popup .dx-field-item-label-text {
+  font-size: 12px;
+}
+.ledgerline-account-popup .dx-field-item-label-location-left {
+  width: 88px;
+  min-width: 88px;
+  padding-right: 10px;
+}
+.ledgerline-account-popup .dx-toolbar.dx-widget {
+  padding: 6px 10px !important;
+}
