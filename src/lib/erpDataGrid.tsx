@@ -5,6 +5,8 @@ import {
   Button as GridButton,
   Column,
   ColumnChooser,
+  ColumnChooserSearch,
+  ColumnChooserSelection,
   Export,
   FilterBuilder,
   FilterPanel,
@@ -402,7 +404,14 @@ export function ErpGridChrome({
       />
       <FilterPanel visible />
       <FilterBuilder />
-      <ColumnChooser enabled mode="select" />
+      <ColumnChooser enabled mode="select" height={360} title="Columns">
+        <ColumnChooserSearch
+          enabled
+          timeout={200}
+          editorOptions={{ placeholder: 'Search columns…', mode: 'text' }}
+        />
+        <ColumnChooserSelection allowSelectAll selectByClick />
+      </ColumnChooser>
       <Paging defaultPageSize={defaultPageSize} />
       <Pager
         visible

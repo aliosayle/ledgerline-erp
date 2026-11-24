@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, PanelLeftClose, PanelLeft } from 'lucide-react';
+import { ChevronDown, ChevronRight, PanelLeftClose, PanelLeft, Search, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTabs } from '../../contexts/TabContext';
 import { useSidebar } from '../../contexts/SidebarContext';
@@ -11,14 +11,24 @@ export function Sidebar() {
   const { addTab, activeTabId, tabs } = useTabs();
   const { isCollapsed, toggleSidebar } = useSidebar();
   const [settingsOpen, setSettingsOpen] = useState(true);
+  const [navQuery, setNavQuery] = useState('');
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
+  const q = navQuery.trim().toLowerCase();
+  const searching = q.length > 0;
 
   const visible = (item: NavItem) => {
     if (item.adminOnly && !isAdmin()) return false;
     if (!item.requiredPermissions?.length) return true;
     return hasAnyPermission(item.requiredPermissions) || isAdmin();
   };
+
+  const matchesQuery = (item: NavItem) =>
+    !searching || item.label.toLowerCase().includes(q) || item.path.toLowerCase().includes(q);
+
+  const mainItems = mainNavItems.filter((item) => visible(item) && matchesQuery(item));
+  const adminItems = settingsNavItems.filter((item) => visible(item) && matchesQuery(item));
+  const showAdminSection = searching ? adminItems.length > 0 : true;
 
   const open = (item: NavItem) => {
     addTab({
@@ -50,8 +60,35 @@ export function Sidebar() {
         )}
       </div>
 
+      {!isCollapsed && (
+        <div className="px-2 pt-2 pb-1">
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-teal-100/50" />
+            <input
+              type="search"
+              value={navQuery}
+              onChange={(e) => setNavQuery(e.target.value)}
+              placeholder="Search menu…"
+              className="w-full rounded-md border border-white/10 bg-white/5 py-1.5 pl-8 pr-8 text-sm text-white placeholder:text-teal-100/40 outline-none focus:border-white/25 focus:bg-white/10"
+              aria-label="Search sidebar menu"
+            />
+            {searching && (
+              <button
+                type="button"
+                onClick={() => setNavQuery('')}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-teal-100/60 hover:bg-white/10 hover:text-white"
+                title="Clear search"
+                aria-label="Clear search"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </label>
+        </div>
+      )}
+
       <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
-        {mainNavItems.filter(visible).map((item) => {
+        {mainItems.map((item) => {
           const Icon = item.icon;
           return (
             <button
@@ -72,6 +109,7 @@ export function Sidebar() {
           );
         })}
 
+        {showAdminSection && (
         <div className="pt-2">
           <button
             onClick={() => setSettingsOpen((v) => !v)}
@@ -82,13 +120,13 @@ export function Sidebar() {
           >
             {!isCollapsed && (
               <>
-                {settingsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                {(searching || settingsOpen) ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                 Administration
               </>
             )}
           </button>
-          {settingsOpen &&
-            settingsNavItems.filter(visible).map((item) => {
+          {(searching || settingsOpen) &&
+            adminItems.map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -109,6 +147,11 @@ export function Sidebar() {
               );
             })}
         </div>
+        )}
+
+        {!isCollapsed && searching && mainItems.length === 0 && adminItems.length === 0 && (
+          <div className="px-3 py-4 text-xs text-teal-100/50">No menu items match.</div>
+        )}
       </nav>
 
       <div className="border-t border-white/10 p-3 space-y-2">
