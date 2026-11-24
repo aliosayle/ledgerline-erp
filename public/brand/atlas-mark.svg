@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ATLAS ERP">
+  <rect width="512" height="512" rx="32" fill="#141820"/>
+  <path fill="#F2F4F7" d="M256 72 L72 430 H154 L256 174 L358 430 H440 Z"/>
+  <path fill="#141820" d="M256 205 L194 368 H318 Z"/>
+  <rect x="138" y="256" width="236" height="38" fill="#3A6D9B"/>
+  <g stroke="#788494" stroke-width="7" stroke-linecap="square">
+    <line x1="184" y1="338" x2="328" y2="338"/>
+    <line x1="184" y1="378" x2="328" y2="378"/>
+  </g>
+</svg>

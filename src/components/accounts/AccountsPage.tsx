@@ -223,8 +223,8 @@ export function AccountsPage() {
         className={cn(
           'rounded-md px-3 py-1 text-xs font-semibold tracking-wide transition',
           view === 'accounts'
-            ? 'bg-brand-navy text-white shadow-sm'
-            : 'text-brand-navy/70 hover:bg-slate-100 hover:text-brand-navy'
+            ? 'bg-brand-ink text-white'
+            : 'text-brand-ink/70 hover:bg-slate-100 hover:text-brand-ink'
         )}
       >
         Accounts
@@ -240,9 +240,9 @@ export function AccountsPage() {
         className={cn(
           'max-w-[min(28rem,55vw)] truncate rounded-md px-3 py-1 text-xs font-semibold tracking-wide transition',
           view === 'movements'
-            ? 'bg-teal-700 text-white shadow-sm'
+            ? 'bg-brand-steel text-white'
             : selectedAccount
-              ? 'text-teal-800/80 hover:bg-teal-50 hover:text-teal-900'
+              ? 'text-brand-steel hover:bg-slate-100 hover:text-brand-ink'
               : 'cursor-not-allowed text-slate-400'
         )}
       >

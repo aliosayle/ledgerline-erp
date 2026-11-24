@@ -3,10 +3,14 @@
 @tailwind utilities;
 
 :root {
-  --brand-navy: #0a2540;
-  --brand-teal: #0f766e;
-  --brand-mist: #e8eef5;
-  --brand-paper: #f3f6fa;
+  --brand-ink: #141820;
+  --brand-panel: #1c2430;
+  --brand-navy: #141820;
+  --brand-steel: #3a6d9b;
+  --brand-teal: #3a6d9b;
+  --brand-mist: #e6e9ee;
+  --brand-paper: #f4f5f7;
+  --brand-line: #d5dae2;
   --shell-sidebar: 16rem;
 }
 
@@ -18,12 +22,15 @@ body,
 
 body {
   margin: 0;
-  font-family: 'IBM Plex Sans', ui-sans-serif, sans-serif;
-  color: #0b1f33;
-  background:
-    radial-gradient(1200px 600px at 10% -10%, rgba(20, 184, 166, 0.12), transparent 55%),
-    radial-gradient(900px 500px at 100% 0%, rgba(10, 37, 64, 0.10), transparent 50%),
-    linear-gradient(165deg, #eef3f8 0%, #f7f9fc 45%, #e8eef5 100%);
+  font-family: 'Source Sans 3', ui-sans-serif, sans-serif;
+  color: #1a1f27;
+  /* Quiet atmosphere: cool mist wash + faint ledger grid */
+  background-color: #e6e9ee;
+  background-image:
+    linear-gradient(180deg, #eef1f5 0%, #e6e9ee 55%, #e0e4ea 100%),
+    linear-gradient(rgba(20, 24, 32, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(20, 24, 32, 0.04) 1px, transparent 1px);
+  background-size: auto, 32px 32px, 32px 32px;
   background-attachment: fixed;
 }
 
@@ -36,11 +43,11 @@ body {
 }
 
 .dx-datagrid {
-  font-family: 'IBM Plex Sans', ui-sans-serif, sans-serif;
+  font-family: 'Source Sans 3', ui-sans-serif, sans-serif;
 }
 
 .dx-datagrid-headers {
-  background: #e8eef5 !important;
+  background: #e6e9ee !important;
 }
 
 .erp-grid-host {
@@ -63,7 +70,6 @@ body {
   z-index: 2;
 }
 
-/* Hide DX accessibility live-region chrome ("Data grid with N rows and M columns") */
 .dx-gridbase-a11y-status-container {
   display: none !important;
   visibility: hidden !important;
@@ -75,18 +81,20 @@ body {
   left: -9999px !important;
 }
 
+/* Login: ink field + steel edge + faint grid — brand-first */
 .ledger-login-bg {
-  background:
-    linear-gradient(135deg, rgba(10, 37, 64, 0.92), rgba(15, 118, 110, 0.78)),
-    radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.18), transparent 40%),
-    radial-gradient(circle at 80% 80%, rgba(20, 184, 166, 0.25), transparent 45%),
-    #0a2540;
+  background-color: #141820;
+  background-image:
+    linear-gradient(105deg, #141820 0%, #141820 46%, #1c2430 46.2%, #1c2430 100%),
+    linear-gradient(rgba(58, 109, 155, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(58, 109, 155, 0.07) 1px, transparent 1px);
+  background-size: auto, 40px 40px, 40px 40px;
 }
 
-@keyframes ledger-fade-up {
+@keyframes atlas-fade-up {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -95,25 +103,9 @@ body {
 }
 
 .animate-fade-up {
-  animation: ledger-fade-up 0.55s ease-out both;
+  animation: atlas-fade-up 0.4s ease-out both;
 }
 
-@keyframes ledger-sheen {
-  0% {
-    background-position: 0% 50%;
-  }
-  100% {
-    background-position: 100% 50%;
-  }
-}
-
-.brand-mark {
-  background: linear-gradient(120deg, #14b8a6, #0f766e, #0a2540, #14b8a6);
-  background-size: 220% 220%;
-  animation: ledger-sheen 8s ease infinite;
-}
-
-/* Compact Account create/edit popup — wider, still tight vertically */
 .ledgerline-account-popup .dx-popup-content {
   padding: 10px 16px 6px !important;
   min-width: 740px;

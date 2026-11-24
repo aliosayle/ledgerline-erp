@@ -189,13 +189,13 @@ export function AccountMovementsPage({
 
   return (
     <div className="h-full erp-grid-host flex flex-col">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200/80 bg-gradient-to-r from-slate-50 to-teal-50/30 px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-brand-line bg-brand-mist/50 px-3 py-1.5">
         <div className="min-w-0 flex-1">
           {!embedded && (
-            <div className="truncate text-[15px] font-semibold tracking-tight text-slate-800">
-              <span className="tabular-nums text-teal-800">{titleCode}</span>
+            <div className="truncate text-[15px] font-semibold tracking-tight text-brand-ink">
+              <span className="tabular-nums text-brand-steel">{titleCode}</span>
               {titleName ? (
-                <span className="font-normal text-slate-600"> — {titleName}</span>
+                <span className="font-normal text-brand-slate"> — {titleName}</span>
               ) : null}
             </div>
           )}
@@ -255,7 +255,7 @@ export function AccountMovementsPage({
           </span>
           <span>
             Balance{' '}
-            <strong className="text-teal-900">{summary ? money(summary.balance) : '—'}</strong>
+            <strong className="text-brand-ink">{summary ? money(summary.balance) : '—'}</strong>
           </span>
           <span className="text-slate-500">LC {summary ? money(summary.balanceLc) : '—'}</span>
         </div>

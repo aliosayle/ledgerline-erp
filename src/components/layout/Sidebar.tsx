@@ -46,32 +46,37 @@ export function Sidebar() {
     <aside
       className={cn(
         'fixed inset-y-0 left-0 z-40 flex flex-col border-r border-white/10 text-white transition-all duration-300',
-        'bg-gradient-to-b from-brand-navy via-[#0c2f4a] to-[#0a3d3a]',
+        'bg-brand-ink',
         isCollapsed ? 'w-16' : 'w-64'
       )}
     >
-      <div className={cn('flex items-center gap-3 px-3 py-3 border-b border-white/10', isCollapsed && 'justify-center px-2')}>
-        <AtlasMark size={32} className="rounded-md ring-1 ring-white/15" />
-        {!isCollapsed && <AtlasWordmark compact className="text-white" />}
+      <div
+        className={cn(
+          'flex items-center gap-3 border-b border-white/10 px-3 py-3.5',
+          isCollapsed && 'justify-center px-2'
+        )}
+      >
+        <AtlasMark size={isCollapsed ? 28 : 36} />
+        {!isCollapsed && <AtlasWordmark compact tone="light" />}
       </div>
 
       {!isCollapsed && (
-        <div className="px-2 pt-2 pb-1">
+        <div className="px-2 pt-3 pb-1">
           <label className="relative block">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-teal-100/50" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/35" />
             <input
               type="search"
               value={navQuery}
               onChange={(e) => setNavQuery(e.target.value)}
               placeholder="Search menu…"
-              className="w-full rounded-md border border-white/10 bg-white/5 py-1.5 pl-8 pr-8 text-sm text-white placeholder:text-teal-100/40 outline-none focus:border-white/25 focus:bg-white/10"
+              className="w-full rounded-brand border border-white/10 bg-white/[0.04] py-1.5 pl-8 pr-8 text-sm text-white placeholder:text-white/35 outline-none focus:border-brand-steel/60"
               aria-label="Search sidebar menu"
             />
             {searching && (
               <button
                 type="button"
                 onClick={() => setNavQuery('')}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-teal-100/60 hover:bg-white/10 hover:text-white"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-white/45 hover:bg-white/10 hover:text-white"
                 title="Clear search"
                 aria-label="Clear search"
               >
@@ -82,22 +87,26 @@ export function Sidebar() {
         </div>
       )}
 
-      <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
+      <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
         {mainItems.map((item) => {
           const Icon = item.icon;
+          const active = isActive(item.path);
           return (
             <button
               key={item.path}
               onClick={() => open(item)}
               title={item.label}
               className={cn(
-                'w-full flex items-center gap-3 rounded-md px-3 py-2 text-sm transition',
-                isActive(item.path)
-                  ? 'bg-white/15 text-white'
-                  : 'text-slate-200 hover:bg-white/10 hover:text-white',
+                'relative w-full flex items-center gap-3 rounded-brand px-3 py-2 text-sm transition',
+                active
+                  ? 'bg-white/[0.08] text-white'
+                  : 'text-white/70 hover:bg-white/[0.05] hover:text-white',
                 isCollapsed && 'justify-center px-2'
               )}
             >
+              {active && (
+                <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-sm bg-brand-steel" />
+              )}
               <Icon className="h-4 w-4 shrink-0" />
               {!isCollapsed && <span className="truncate">{item.label}</span>}
             </button>
@@ -105,53 +114,61 @@ export function Sidebar() {
         })}
 
         {showAdminSection && (
-        <div className="pt-2">
-          <button
-            onClick={() => setSettingsOpen((v) => !v)}
-            className={cn(
-              'w-full flex items-center gap-2 rounded-md px-3 py-1.5 text-[11px] uppercase tracking-wide text-teal-100/60',
-              isCollapsed && 'justify-center'
-            )}
-          >
-            {!isCollapsed && (
-              <>
-                {(searching || settingsOpen) ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                Administration
-              </>
-            )}
-          </button>
-          {(searching || settingsOpen) &&
-            adminItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.path}
-                  onClick={() => open(item)}
-                  title={item.label}
-                  className={cn(
-                    'w-full flex items-center gap-3 rounded-md px-3 py-2 text-sm transition',
-                    isActive(item.path)
-                      ? 'bg-white/15 text-white'
-                      : 'text-slate-200 hover:bg-white/10',
-                    isCollapsed && 'justify-center px-2'
+          <div className="pt-3">
+            <button
+              onClick={() => setSettingsOpen((v) => !v)}
+              className={cn(
+                'w-full flex items-center gap-2 rounded-brand px-3 py-1.5 text-[10px] uppercase tracking-[0.14em] text-white/40',
+                isCollapsed && 'justify-center'
+              )}
+            >
+              {!isCollapsed && (
+                <>
+                  {searching || settingsOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
                   )}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!isCollapsed && <span className="truncate">{item.label}</span>}
-                </button>
-              );
-            })}
-        </div>
+                  Administration
+                </>
+              )}
+            </button>
+            {(searching || settingsOpen) &&
+              adminItems.map((item) => {
+                const Icon = item.icon;
+                const active = isActive(item.path);
+                return (
+                  <button
+                    key={item.path}
+                    onClick={() => open(item)}
+                    title={item.label}
+                    className={cn(
+                      'relative w-full flex items-center gap-3 rounded-brand px-3 py-2 text-sm transition',
+                      active
+                        ? 'bg-white/[0.08] text-white'
+                        : 'text-white/70 hover:bg-white/[0.05]',
+                      isCollapsed && 'justify-center px-2'
+                    )}
+                  >
+                    {active && (
+                      <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-sm bg-brand-steel" />
+                    )}
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {!isCollapsed && <span className="truncate">{item.label}</span>}
+                  </button>
+                );
+              })}
+          </div>
         )}
 
         {!isCollapsed && searching && mainItems.length === 0 && adminItems.length === 0 && (
-          <div className="px-3 py-4 text-xs text-teal-100/50">No menu items match.</div>
+          <div className="px-3 py-4 text-xs text-white/40">No menu items match.</div>
         )}
       </nav>
 
       <div className="border-t border-white/10 p-3 space-y-2">
         {!isCollapsed && user && (
-          <div className="px-1 text-xs text-teal-100/80 truncate">
+          <div className="px-1 text-xs text-white/55 truncate">
             {user.firstName || user.username}
             <span className="opacity-70"> · {user.role}</span>
           </div>
@@ -159,7 +176,7 @@ export function Sidebar() {
         <div className={cn('flex gap-2', isCollapsed && 'flex-col items-center')}>
           <button
             onClick={toggleSidebar}
-            className="rounded-lg p-2 hover:bg-white/10 text-slate-200"
+            className="rounded-brand p-2 hover:bg-white/10 text-white/70"
             title="Toggle sidebar"
           >
             {isCollapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
@@ -167,7 +184,7 @@ export function Sidebar() {
           {!isCollapsed && (
             <button
               onClick={logout}
-              className="flex-1 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-2 text-sm"
+              className="flex-1 rounded-brand border border-white/10 hover:border-white/20 hover:bg-white/[0.06] px-3 py-2 text-sm text-white/85"
             >
               Sign out
             </button>

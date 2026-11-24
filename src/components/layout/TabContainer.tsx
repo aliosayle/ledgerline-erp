@@ -121,10 +121,10 @@ export function TabContainer() {
               className={cn(
                 'group flex items-center gap-1.5 border border-b-0 px-2.5 py-1.5 text-xs whitespace-nowrap transition',
                 isActiveStrip
-                  ? 'bg-white border-slate-200 text-brand-navy'
+                  ? 'bg-white border-brand-line text-brand-ink'
                   : 'bg-transparent border-transparent text-brand-slate hover:bg-white/70',
-                inPrimary && 'ring-1 ring-inset ring-brand-teal/40',
-                inSecondary && 'ring-1 ring-inset ring-brand-navy/30'
+                inPrimary && 'ring-1 ring-inset ring-brand-steel/40',
+                inSecondary && 'ring-1 ring-inset ring-brand-ink/25'
               )}
             >
               <span>{tab.title}</span>
@@ -218,7 +218,7 @@ export function TabContainer() {
               className={cn(
                 visible && 'overflow-auto p-2',
                 visible && isSplit && 'flex-1 min-h-0 min-w-0 bg-white',
-                visible && isSplit && focused && 'ring-2 ring-inset ring-brand-teal/50',
+                visible && isSplit && focused && 'ring-2 ring-inset ring-brand-steel/45',
                 visible && !isSplit && 'flex-1'
               )}
             >
