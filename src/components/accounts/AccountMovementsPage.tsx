@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import DataGrid, {
   Column,
   LoadPanel,
+  Summary,
+  TotalItem,
   Toolbar,
   Item as GridItem,
 } from 'devextreme-react/data-grid';
@@ -343,6 +345,46 @@ export function AccountMovementsPage({
             allowExporting={false}
             allowSearch={false}
           />
+
+          {/* Client-side footer totals over the loaded (filterable) dataset */}
+          <Summary recalculateWhileEditing={false}>
+            <TotalItem
+              column="debit"
+              summaryType="sum"
+              valueFormat="#,##0.00"
+              displayFormat="{0}"
+            />
+            <TotalItem
+              column="credit"
+              summaryType="sum"
+              valueFormat="#,##0.00"
+              displayFormat="{0}"
+            />
+            <TotalItem
+              column="balance"
+              summaryType="sum"
+              valueFormat="#,##0.00"
+              displayFormat="{0}"
+            />
+            <TotalItem
+              column="debitLc"
+              summaryType="sum"
+              valueFormat="#,##0.00"
+              displayFormat="{0}"
+            />
+            <TotalItem
+              column="creditLc"
+              summaryType="sum"
+              valueFormat="#,##0.00"
+              displayFormat="{0}"
+            />
+            <TotalItem
+              column="qty"
+              summaryType="sum"
+              valueFormat="#,##0.####"
+              displayFormat="{0}"
+            />
+          </Summary>
         </DataGrid>
       </div>
     </div>
