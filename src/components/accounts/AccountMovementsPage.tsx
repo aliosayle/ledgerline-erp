@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import DataGrid, {
   Column,
   LoadPanel,
-  Scrolling,
   Toolbar,
   Item as GridItem,
 } from 'devextreme-react/data-grid';
@@ -228,10 +227,10 @@ export function AccountMovementsPage({
             shading={false}
             text="Loading movements…"
           />
-          <Scrolling mode="virtual" rowRenderingMode="virtual" columnRenderingMode="standard" />
           <ErpGridChrome
             storageKey={STORAGE_KEY}
-            pagingEnabled={false}
+            defaultPageSize={100}
+            pageSizes={[50, 100, 200, 500, 1000]}
             searchPlaceholder="Search trans no, note, user…"
             stateStoringProps={stateStoringProps}
           />
