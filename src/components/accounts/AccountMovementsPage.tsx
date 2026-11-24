@@ -141,7 +141,7 @@ export function AccountMovementsPage({
         // Subsequent reloads: refresh without swapping dataSource (keeps search focus/state).
         requestAnimationFrame(() => {
           try {
-            gridRef.current?.instance()?.refresh?.(false);
+            gridRef.current?.instance()?.refresh?.();
           } catch {
             /* ignore */
           }
