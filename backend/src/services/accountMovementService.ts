@@ -227,7 +227,8 @@ export async function listAccountMovements(opts: MovementQuery) {
   const sortDir = opts.sortOrder === 'desc' ? 'DESC' : 'ASC';
   const orderSql = `ORDER BY ${sortCol} ${sortDir}, m.id ${sortDir}`;
 
-  const take = Math.min(Math.max(Number(opts.take) || 100, 1), 500);
+  // Full-account loads from the UI pass a large take (client-side filter/search).
+  const take = Math.min(Math.max(Number(opts.take) || 100, 1), 250_000);
   const skip = Math.max(Number(opts.skip) || 0, 0);
 
   // One round-trip for count + totals

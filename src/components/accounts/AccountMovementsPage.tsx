@@ -1,18 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import DataGrid, {
   Column,
   LoadPanel,
+  Scrolling,
   Toolbar,
   Item as GridItem,
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
-import CustomStore from 'devextreme/data/custom_store';
-import DataSource from 'devextreme/data/data_source';
 import { CheckBox } from 'devextreme-react/check-box';
 import DateBox from 'devextreme-react/date-box';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
-import type { Account, AccountMovementSummary } from '../../types';
+import type { Account, AccountMovement, AccountMovementSummary } from '../../types';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -22,6 +21,8 @@ import {
 
 const STORAGE_KEY = 'ledgerline-account-movements-grid-v1';
 const FORCE_VISIBLE = ['entryDate', 'debit', 'credit'];
+/** Cap for one-shot account ledger fetch (matches API max). */
+const FULL_TAKE = 250_000;
 
 function money(v: number | null | undefined) {
   if (v == null || Number.isNaN(Number(v))) return '';
@@ -31,13 +32,24 @@ function money(v: number | null | undefined) {
   });
 }
 
-/** Local calendar date → YYYY-MM-DD (avoid UTC shift from toISOString). */
 function toYmd(d: Date | null): string | null {
   if (!d || Number.isNaN(d.getTime())) return null;
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+function round4(n: number) {
+  return Math.round(n * 10000) / 10000;
+}
+
+function withRunningBalance(rows: AccountMovement[]): AccountMovement[] {
+  let bal = 0;
+  return rows.map((r) => {
+    bal = round4(bal + Number(r.debit || 0) - Number(r.credit || 0));
+    return { ...r, balance: bal, amount: round4(Number(r.debit || 0) - Number(r.credit || 0)) };
+  });
 }
 
 export function AccountMovementsPage({
@@ -57,16 +69,11 @@ export function AccountMovementsPage({
   const [includeChildren, setIncludeChildren] = useState(false);
   const [from, setFrom] = useState<Date | null>(null);
   const [to, setTo] = useState<Date | null>(null);
+  const [rows, setRows] = useState<AccountMovement[]>([]);
   const [summary, setSummary] = useState<AccountMovementSummary | null>(null);
+  const [loading, setLoading] = useState(true);
   const gridRef = useRef<DataGridRef>(null);
-  const filtersRef = useRef({ includeChildren, from, to });
-  filtersRef.current = { includeChildren, from, to };
-  // Defer React updates out of CustomStore.load so DX can clear its loadPanel.
-  const pendingMetaRef = useRef<{
-    summary: AccountMovementSummary;
-    account?: Pick<Account, 'code' | 'name' | 'isHeader'> | null;
-  } | null>(null);
-  const skipFilterReloadRef = useRef(true);
+  const loadSeq = useRef(0);
 
   const {
     layoutReady,
@@ -75,79 +82,50 @@ export function AccountMovementsPage({
     resetToolbarOptions,
   } = useErpGridLayout(STORAGE_KEY, gridRef, false, { forceVisibleFields: FORCE_VISIBLE });
 
-  const dataSource = useMemo(() => {
-    const store = new CustomStore({
-      key: 'id',
-      load: async (loadOptions) => {
-        const f = filtersRef.current;
-        const sort = Array.isArray(loadOptions.sort) ? loadOptions.sort[0] : null;
-        const sortField = sort?.selector ? String(sort.selector) : 'entryDate';
-        const sortOrder = sort?.desc ? 'desc' : 'asc';
-        const res = await apiService.getAccountMovements(accountId, {
-          includeChildren: f.includeChildren,
-          from: toYmd(f.from),
-          to: toYmd(f.to),
-          q: loadOptions.searchValue ? String(loadOptions.searchValue) : null,
-          skip: Number(loadOptions.skip) || 0,
-          take: Number(loadOptions.take) || 100,
-          sortField,
-          sortOrder,
+  const loadAll = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    setLoading(true);
+    try {
+      const res = await apiService.getAccountMovements(accountId, {
+        includeChildren,
+        from: toYmd(from),
+        to: toYmd(to),
+        skip: 0,
+        take: FULL_TAKE,
+        sortField: 'entryDate',
+        sortOrder: 'asc',
+      });
+      if (seq !== loadSeq.current) return;
+      if (res.totalCount > FULL_TAKE) {
+        toast.warning(
+          `Loaded ${FULL_TAKE.toLocaleString()} of ${res.totalCount.toLocaleString()} lines — narrow the date range`
+        );
+      }
+      setRows(withRunningBalance(res.rows || []));
+      setSummary(res.summary);
+      if (res.account) {
+        setAccount({
+          code: res.account.code,
+          name: res.account.name,
+          isHeader: Boolean(res.account.isHeader),
         });
-        pendingMetaRef.current = {
-          summary: res.summary,
-          account: res.account
-            ? {
-                code: res.account.code,
-                name: res.account.name,
-                isHeader: Boolean(res.account.isHeader),
-              }
-            : null,
-        };
-        // Shape DX expects for remote paging — do not setState here.
-        return {
-          data: res.rows,
-          totalCount: res.totalCount,
-        };
-      },
-      errorHandler: (err) => {
-        const msg = err instanceof Error ? err.message : 'Failed to load movements';
-        toast.error(msg);
-      },
-    });
-
-    return new DataSource({
-      store,
-      paginate: true,
-      pageSize: 100,
-    });
-  }, [accountId]);
-
-  const reload = useCallback(() => {
-    const ds = gridRef.current?.instance()?.getDataSource?.();
-    if (ds) {
-      void ds.reload();
-      return;
+      }
+    } catch (e: any) {
+      if (seq !== loadSeq.current) return;
+      toast.error(e.message || 'Failed to load movements');
+      setRows([]);
+      setSummary(null);
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
     }
-    gridRef.current?.instance()?.refresh();
-  }, []);
+  }, [accountId, includeChildren, from, to]);
 
-  // Filter changes only — never on initial mount (grid already loads once).
   useEffect(() => {
-    if (skipFilterReloadRef.current) {
-      skipFilterReloadRef.current = false;
-      return;
-    }
-    const t = window.setTimeout(() => reload(), 150);
+    const t = window.setTimeout(() => {
+      void loadAll();
+    }, from || to ? 200 : 0);
     return () => window.clearTimeout(t);
-  }, [includeChildren, from, to, reload]);
-
-  const applyPendingMeta = useCallback(() => {
-    const pending = pendingMetaRef.current;
-    if (!pending) return;
-    pendingMetaRef.current = null;
-    setSummary(pending.summary);
-    if (pending.account) setAccount(pending.account);
-  }, []);
+  }, [loadAll, from, to]);
 
   const titleCode = account?.code || accountCode || '';
   const titleName = account?.name || accountName || '';
@@ -173,7 +151,10 @@ export function AccountMovementsPage({
               <>
                 {' '}
                 · <span className="tabular-nums">{summary.count.toLocaleString()}</span> lines
+                {loading ? ' · refreshing…' : ''}
               </>
+            ) : loading ? (
+              ' · loading…'
             ) : null}
           </div>
         </div>
@@ -222,9 +203,7 @@ export function AccountMovementsPage({
             Balance{' '}
             <strong className="text-teal-900">{summary ? money(summary.balance) : '—'}</strong>
           </span>
-          <span className="text-slate-500">
-            LC {summary ? money(summary.balanceLc) : '—'}
-          </span>
+          <span className="text-slate-500">LC {summary ? money(summary.balanceLc) : '—'}</span>
         </div>
       </div>
 
@@ -232,47 +211,27 @@ export function AccountMovementsPage({
         <DataGrid
           ref={gridRef}
           {...erpGridProps}
-          dataSource={dataSource}
-          // No remote summary — page totals come from API header (avoids stuck loadPanel).
-          remoteOperations={{ paging: true, sorting: true, filtering: false, summary: false }}
+          dataSource={rows}
+          keyExpr="id"
+          // Fully client-side — search / filter row / sort stay focused and work on the loaded set.
+          remoteOperations={false}
           height="100%"
           repaintChangesOnly
           onExporting={(e) =>
             void onErpGridExporting(e, `account-${titleCode || 'movements'}-ledger`)
           }
-          onContentReady={() => {
-            applyPendingMeta();
-            // Belt-and-suspenders: force-hide load panel if DX left it up.
-            try {
-              const grid = gridRef.current?.instance();
-              grid?.option('loadPanel.enabled', true);
-              const el = grid?.element?.();
-              el?.querySelectorAll?.('.dx-loadpanel, .dx-overlay-wrapper.dx-loadpanel-wrapper')?.forEach(
-                (node) => {
-                  const host = node as HTMLElement;
-                  if (host.style) host.style.display = 'none';
-                  host.classList?.add('dx-state-invisible');
-                }
-              );
-            } catch {
-              /* ignore */
-            }
-          }}
-          onDataErrorOccurred={(e) => {
-            toast.error(e.error?.message || 'Movements load failed');
-          }}
         >
           <LoadPanel
-            enabled
+            enabled={loading}
             showIndicator
             showPane
             shading={false}
             text="Loading movements…"
           />
+          <Scrolling mode="virtual" rowRenderingMode="virtual" columnRenderingMode="standard" />
           <ErpGridChrome
             storageKey={STORAGE_KEY}
-            defaultPageSize={100}
-            pageSizes={[50, 100, 200, 500]}
+            pagingEnabled={false}
             searchPlaceholder="Search trans no, note, user…"
             stateStoringProps={stateStoringProps}
           />
@@ -285,7 +244,11 @@ export function AccountMovementsPage({
             <GridItem
               widget="dxButton"
               location="after"
-              options={{ icon: 'refresh', hint: 'Refresh', onClick: () => reload() }}
+              options={{
+                icon: 'refresh',
+                hint: 'Reload ledger',
+                onClick: () => void loadAll(),
+              }}
             />
           </Toolbar>
 
@@ -333,6 +296,9 @@ export function AccountMovementsPage({
             format="#,##0.00"
             width={120}
             allowSorting={false}
+            allowFiltering={false}
+            allowHeaderFiltering={false}
+            allowSearch={false}
           />
           <Column
             dataField="debitLc"
@@ -371,7 +337,6 @@ export function AccountMovementsPage({
             visible={false}
           />
           <Column dataField="serverAt" caption="Server time" dataType="datetime" visible={false} />
-          {/* Internal keys — never chooser/export */}
           <Column
             dataField="id"
             visible={false}

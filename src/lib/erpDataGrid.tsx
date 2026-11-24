@@ -378,12 +378,15 @@ export function ErpGridChrome({
   exportEnabled = true,
   searchPlaceholder = 'Search…',
   stateStoringProps,
+  /** When false (e.g. virtual scroll ledger), pager is hidden and paging is off. */
+  pagingEnabled = true,
 }: {
   storageKey: string;
   pageSizes?: number[];
   defaultPageSize?: number;
   exportEnabled?: boolean;
   searchPlaceholder?: string;
+  pagingEnabled?: boolean;
   stateStoringProps?: {
     enabled: boolean;
     type: 'custom';
@@ -412,9 +415,9 @@ export function ErpGridChrome({
         />
         <ColumnChooserSelection allowSelectAll selectByClick />
       </ColumnChooser>
-      <Paging defaultPageSize={defaultPageSize} />
+      <Paging enabled={pagingEnabled} defaultPageSize={defaultPageSize} />
       <Pager
-        visible
+        visible={pagingEnabled}
         showPageSizeSelector
         allowedPageSizes={pageSizes}
         showInfo
