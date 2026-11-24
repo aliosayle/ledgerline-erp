@@ -51,11 +51,6 @@ router.get(
   '/:id/movements',
   requirePermission('accounts:read'),
   asyncHandler(async (req, res: Response) => {
-    const account = await getAccountById(req.params.id);
-    if (!account) {
-      res.status(404).json({ success: false, error: 'Account not found' });
-      return;
-    }
     const sort = typeof req.query.sort === 'string' ? req.query.sort : '';
     const [sortField, sortDir] = sort.includes(':') ? sort.split(':') : [sort, 'asc'];
     const data = await listAccountMovements({
@@ -70,7 +65,12 @@ router.get(
       sortField: sortField || 'entryDate',
       sortOrder: sortDir === 'desc' ? 'desc' : 'asc',
     });
-    res.json({ success: true, account, ...data });
+    if (!data.account) {
+      res.status(404).json({ success: false, error: 'Account not found' });
+      return;
+    }
+    // Lean account (code/name/isHeader only) — no UUID payload beyond row keys.
+    res.json({ success: true, ...data });
   })
 );
 

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, {
   Column,
-  Summary,
-  TotalItem,
+  LoadPanel,
   Toolbar,
   Item as GridItem,
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import CustomStore from 'devextreme/data/custom_store';
+import DataSource from 'devextreme/data/data_source';
 import { CheckBox } from 'devextreme-react/check-box';
 import DateBox from 'devextreme-react/date-box';
 import { toast } from 'sonner';
@@ -31,6 +31,15 @@ function money(v: number | null | undefined) {
   });
 }
 
+/** Local calendar date → YYYY-MM-DD (avoid UTC shift from toISOString). */
+function toYmd(d: Date | null): string | null {
+  if (!d || Number.isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function AccountMovementsPage({
   accountId,
   accountCode,
@@ -40,12 +49,25 @@ export function AccountMovementsPage({
   accountCode?: string;
   accountName?: string;
 }) {
-  const [account, setAccount] = useState<Account | null>(null);
+  const [account, setAccount] = useState<Pick<Account, 'code' | 'name' | 'isHeader'> | null>(
+    accountCode || accountName
+      ? { code: accountCode || '', name: accountName || '', isHeader: false }
+      : null
+  );
   const [includeChildren, setIncludeChildren] = useState(false);
   const [from, setFrom] = useState<Date | null>(null);
   const [to, setTo] = useState<Date | null>(null);
   const [summary, setSummary] = useState<AccountMovementSummary | null>(null);
   const gridRef = useRef<DataGridRef>(null);
+  const filtersRef = useRef({ includeChildren, from, to });
+  filtersRef.current = { includeChildren, from, to };
+  // Defer React updates out of CustomStore.load so DX can clear its loadPanel.
+  const pendingMetaRef = useRef<{
+    summary: AccountMovementSummary;
+    account?: Pick<Account, 'code' | 'name' | 'isHeader'> | null;
+  } | null>(null);
+  const skipFilterReloadRef = useRef(true);
+
   const {
     layoutReady,
     stateStoringProps,
@@ -53,63 +75,79 @@ export function AccountMovementsPage({
     resetToolbarOptions,
   } = useErpGridLayout(STORAGE_KEY, gridRef, false, { forceVisibleFields: FORCE_VISIBLE });
 
-  const filtersRef = useRef({ includeChildren, from, to });
-  filtersRef.current = { includeChildren, from, to };
+  const dataSource = useMemo(() => {
+    const store = new CustomStore({
+      key: 'id',
+      load: async (loadOptions) => {
+        const f = filtersRef.current;
+        const sort = Array.isArray(loadOptions.sort) ? loadOptions.sort[0] : null;
+        const sortField = sort?.selector ? String(sort.selector) : 'entryDate';
+        const sortOrder = sort?.desc ? 'desc' : 'asc';
+        const res = await apiService.getAccountMovements(accountId, {
+          includeChildren: f.includeChildren,
+          from: toYmd(f.from),
+          to: toYmd(f.to),
+          q: loadOptions.searchValue ? String(loadOptions.searchValue) : null,
+          skip: Number(loadOptions.skip) || 0,
+          take: Number(loadOptions.take) || 100,
+          sortField,
+          sortOrder,
+        });
+        pendingMetaRef.current = {
+          summary: res.summary,
+          account: res.account
+            ? {
+                code: res.account.code,
+                name: res.account.name,
+                isHeader: Boolean(res.account.isHeader),
+              }
+            : null,
+        };
+        // Shape DX expects for remote paging — do not setState here.
+        return {
+          data: res.rows,
+          totalCount: res.totalCount,
+        };
+      },
+      errorHandler: (err) => {
+        const msg = err instanceof Error ? err.message : 'Failed to load movements';
+        toast.error(msg);
+      },
+    });
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await apiService.getAccount(accountId);
-        if (!cancelled) setAccount(res.data);
-      } catch (e: any) {
-        if (!cancelled) toast.error(e.message || 'Failed to load account');
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    return new DataSource({
+      store,
+      paginate: true,
+      pageSize: 100,
+    });
   }, [accountId]);
 
-  const store = useMemo(
-    () =>
-      new CustomStore({
-        key: 'id',
-        load: async (loadOptions) => {
-          const f = filtersRef.current;
-          const sort = Array.isArray(loadOptions.sort) ? loadOptions.sort[0] : null;
-          const sortField = sort?.selector ? String(sort.selector) : 'entryDate';
-          const sortOrder = sort?.desc ? 'desc' : 'asc';
-          try {
-            const res = await apiService.getAccountMovements(accountId, {
-              includeChildren: f.includeChildren,
-              from: f.from ? f.from.toISOString().slice(0, 10) : null,
-              to: f.to ? f.to.toISOString().slice(0, 10) : null,
-              q: loadOptions.searchValue ? String(loadOptions.searchValue) : null,
-              skip: Number(loadOptions.skip) || 0,
-              take: Number(loadOptions.take) || 100,
-              sortField,
-              sortOrder,
-            });
-            setSummary(res.summary);
-            if (res.account) setAccount(res.account);
-            return { data: res.rows, totalCount: res.totalCount };
-          } catch (e: any) {
-            toast.error(e.message || 'Failed to load movements');
-            throw e;
-          }
-        },
-      }),
-    [accountId]
-  );
-
   const reload = useCallback(() => {
+    const ds = gridRef.current?.instance()?.getDataSource?.();
+    if (ds) {
+      void ds.reload();
+      return;
+    }
     gridRef.current?.instance()?.refresh();
   }, []);
 
+  // Filter changes only — never on initial mount (grid already loads once).
   useEffect(() => {
-    reload();
+    if (skipFilterReloadRef.current) {
+      skipFilterReloadRef.current = false;
+      return;
+    }
+    const t = window.setTimeout(() => reload(), 150);
+    return () => window.clearTimeout(t);
   }, [includeChildren, from, to, reload]);
+
+  const applyPendingMeta = useCallback(() => {
+    const pending = pendingMetaRef.current;
+    if (!pending) return;
+    pendingMetaRef.current = null;
+    setSummary(pending.summary);
+    if (pending.account) setAccount(pending.account);
+  }, []);
 
   const titleCode = account?.code || accountCode || '';
   const titleName = account?.name || accountName || '';
@@ -121,35 +159,48 @@ export function AccountMovementsPage({
 
   return (
     <div className="h-full erp-grid-host flex flex-col">
-      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-3 py-2 text-sm">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200/80 bg-gradient-to-r from-slate-50 to-teal-50/40 px-3 py-2.5">
         <div className="min-w-0 flex-1">
-          <div className="font-semibold text-slate-800 truncate">
-            {titleCode}
-            {titleName ? <span className="font-normal text-slate-600"> — {titleName}</span> : null}
+          <div className="truncate text-[15px] font-semibold tracking-tight text-slate-800">
+            <span className="tabular-nums text-teal-800">{titleCode}</span>
+            {titleName ? (
+              <span className="font-normal text-slate-600"> — {titleName}</span>
+            ) : null}
           </div>
-          <div className="text-xs text-slate-500">
-            Account movements (Minerva ledger)
-            {summary ? ` · ${summary.count.toLocaleString()} lines` : ''}
+          <div className="mt-0.5 text-xs text-slate-500">
+            Ledger movements
+            {summary ? (
+              <>
+                {' '}
+                · <span className="tabular-nums">{summary.count.toLocaleString()}</span> lines
+              </>
+            ) : null}
           </div>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <DateBox
             value={from}
-            onValueChanged={(e) => setFrom(e.value ? new Date(e.value) : null)}
+            onValueChanged={(e) => setFrom(e.value ? new Date(e.value as Date) : null)}
             type="date"
+            displayFormat="yyyy-MM-dd"
             placeholder="From"
-            width={130}
+            width={128}
             showClearButton
+            stylingMode="outlined"
           />
+          <span className="text-xs text-slate-400">→</span>
           <DateBox
             value={to}
-            onValueChanged={(e) => setTo(e.value ? new Date(e.value) : null)}
+            onValueChanged={(e) => setTo(e.value ? new Date(e.value as Date) : null)}
             type="date"
+            displayFormat="yyyy-MM-dd"
             placeholder="To"
-            width={130}
+            width={128}
             showClearButton
+            stylingMode="outlined"
           />
-          {isHeader && (
+          {(isHeader || includeChildren) && (
             <CheckBox
               text="Include sub-accounts"
               value={includeChildren}
@@ -157,35 +208,67 @@ export function AccountMovementsPage({
             />
           )}
         </div>
-        {summary && (
-          <div className="flex flex-wrap gap-3 text-xs tabular-nums text-slate-700">
-            <span>
-              Debit <strong>{money(summary.debit)}</strong>
-            </span>
-            <span>
-              Credit <strong>{money(summary.credit)}</strong>
-            </span>
-            <span>
-              Balance <strong>{money(summary.balance)}</strong>
-            </span>
-            <span className="text-slate-500">
-              LC bal {money(summary.balanceLc)}
-            </span>
-          </div>
-        )}
+
+        <div className="flex min-w-[16rem] flex-wrap justify-end gap-x-4 gap-y-1 text-xs tabular-nums text-slate-700">
+          <span>
+            Debit{' '}
+            <strong className="text-slate-900">{summary ? money(summary.debit) : '—'}</strong>
+          </span>
+          <span>
+            Credit{' '}
+            <strong className="text-slate-900">{summary ? money(summary.credit) : '—'}</strong>
+          </span>
+          <span>
+            Balance{' '}
+            <strong className="text-teal-900">{summary ? money(summary.balance) : '—'}</strong>
+          </span>
+          <span className="text-slate-500">
+            LC {summary ? money(summary.balanceLc) : '—'}
+          </span>
+        </div>
       </div>
 
       <div className="min-h-0 flex-1">
         <DataGrid
           ref={gridRef}
           {...erpGridProps}
-          dataSource={store}
-          remoteOperations={{ paging: true, sorting: true, filtering: false }}
+          dataSource={dataSource}
+          // No remote summary — page totals come from API header (avoids stuck loadPanel).
+          remoteOperations={{ paging: true, sorting: true, filtering: false, summary: false }}
           height="100%"
+          repaintChangesOnly
           onExporting={(e) =>
-            void onErpGridExporting(e, `account-${titleCode || accountId}-movements`)
+            void onErpGridExporting(e, `account-${titleCode || 'movements'}-ledger`)
           }
+          onContentReady={() => {
+            applyPendingMeta();
+            // Belt-and-suspenders: force-hide load panel if DX left it up.
+            try {
+              const grid = gridRef.current?.instance();
+              grid?.option('loadPanel.enabled', true);
+              const el = grid?.element?.();
+              el?.querySelectorAll?.('.dx-loadpanel, .dx-overlay-wrapper.dx-loadpanel-wrapper')?.forEach(
+                (node) => {
+                  const host = node as HTMLElement;
+                  if (host.style) host.style.display = 'none';
+                  host.classList?.add('dx-state-invisible');
+                }
+              );
+            } catch {
+              /* ignore */
+            }
+          }}
+          onDataErrorOccurred={(e) => {
+            toast.error(e.error?.message || 'Movements load failed');
+          }}
         >
+          <LoadPanel
+            enabled
+            showIndicator
+            showPane
+            shading={false}
+            text="Loading movements…"
+          />
           <ErpGridChrome
             storageKey={STORAGE_KEY}
             defaultPageSize={100}
@@ -219,9 +302,14 @@ export function AccountMovementsPage({
           <Column dataField="docTypeLabel" caption="Type" width={120} />
           <Column dataField="journalId" caption="Journal" width={100} visible={false} />
           <Column dataField="refNo" caption="Ref" width={90} visible={false} />
-          <Column dataField="accountCode" caption="Account" width={110} visible={includeChildren} />
-          <Column dataField="note" caption="Narration" />
-          <Column dataField="currencyCode" caption="CCY" width={70} />
+          <Column
+            dataField="accountCode"
+            caption="Account"
+            width={110}
+            visible={includeChildren}
+          />
+          <Column dataField="note" caption="Narration" minWidth={180} />
+          <Column dataField="currencyCode" caption="CCY" width={64} />
           <Column
             dataField="debit"
             caption="Debit"
@@ -275,15 +363,22 @@ export function AccountMovementsPage({
           <Column dataField="qty" caption="Qty" dataType="number" visible={false} />
           <Column dataField="autoNo" caption="Auto no" visible={false} />
           <Column dataField="jobId" caption="Job" visible={false} />
-          <Column dataField="contactId" caption="Contact id" visible={false} showInColumnChooser={false} />
-          <Column dataField="isClosing" caption="Closing" dataType="boolean" width={80} visible={false} />
+          <Column
+            dataField="isClosing"
+            caption="Closing"
+            dataType="boolean"
+            width={80}
+            visible={false}
+          />
           <Column dataField="serverAt" caption="Server time" dataType="datetime" visible={false} />
-          <Column dataField="id" visible={false} showInColumnChooser={false} allowExporting={false} />
-
-          <Summary>
-            <TotalItem column="debit" summaryType="sum" valueFormat="#,##0.00" displayFormat="{0}" />
-            <TotalItem column="credit" summaryType="sum" valueFormat="#,##0.00" displayFormat="{0}" />
-          </Summary>
+          {/* Internal keys — never chooser/export */}
+          <Column
+            dataField="id"
+            visible={false}
+            showInColumnChooser={false}
+            allowExporting={false}
+            allowSearch={false}
+          />
         </DataGrid>
       </div>
     </div>

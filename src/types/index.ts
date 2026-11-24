@@ -64,11 +64,10 @@ export interface Account {
   sortOrder: number;
 }
 
-/** Minerva SACCOUNT journal line mapped for ERP account movements. */
+/** Minerva SACCOUNT journal line — list payload (no UUID FKs). */
 export interface AccountMovement {
   id: string;
   journalId: string;
-  accountId?: string | null;
   accountCode: string;
   entryDate: string;
   valueDate?: string | null;
@@ -78,7 +77,6 @@ export interface AccountMovement {
   refNo?: string | null;
   note?: string | null;
   note2?: string | null;
-  currencyId?: string | null;
   currencyCode?: string | null;
   exchangeRate?: number | null;
   debit: number;
@@ -90,9 +88,6 @@ export interface AccountMovement {
   qty?: number | null;
   postedBy?: string | null;
   jobId?: string | null;
-  contactId?: string | null;
-  salesmanId?: string | null;
-  mgroupId?: string | null;
   isClosing?: boolean;
   edited?: string | null;
   serverAt?: string | null;

@@ -75,13 +75,13 @@ function num(v: any, digits = 4): number {
   return Math.round(n * f) / f;
 }
 
+/** Client list payload — codes only, no internal UUID FKs. */
 function mapRow(row: any) {
   const debit = num(row.debit);
   const credit = num(row.credit);
   return {
     id: String(row.id),
     journalId: String(row.journal_id),
-    accountId: row.account_id || null,
     accountCode: row.account_code,
     entryDate: row.entry_date,
     valueDate: row.value_date || null,
@@ -91,7 +91,6 @@ function mapRow(row: any) {
     refNo: row.ref_no || null,
     note: row.note || null,
     note2: row.note2 || null,
-    currencyId: row.currency_id || null,
     currencyCode: row.currency_code || null,
     exchangeRate: row.exchange_rate != null ? num(row.exchange_rate, 6) : null,
     debit,
@@ -102,9 +101,6 @@ function mapRow(row: any) {
     qty: row.qty != null ? Number(row.qty) : null,
     postedBy: row.posted_by || null,
     jobId: row.job_id || null,
-    contactId: row.contact_id || null,
-    salesmanId: row.salesman_id || null,
-    mgroupId: row.mgroup_id || null,
     isClosing: Boolean(row.is_closing),
     edited: row.edited || null,
     serverAt: row.server_at || null,
@@ -115,13 +111,23 @@ function mapRow(row: any) {
 async function resolveAccountScope(
   accountId: string,
   includeChildren: boolean
-): Promise<{ accountIds: string[] | null; accountCode: string | null }> {
-  const acct = await executeQuerySingle<{ id: string; code: string }>(
-    `SELECT id, code FROM accounts WHERE id = ? LIMIT 1`,
-    [accountId]
-  );
-  if (!acct) return { accountIds: null, accountCode: null };
-  if (!includeChildren) return { accountIds: [acct.id], accountCode: acct.code };
+): Promise<{
+  accountIds: string[] | null;
+  account: { code: string; name: string; isHeader: boolean } | null;
+}> {
+  const acct = await executeQuerySingle<{
+    id: string;
+    code: string;
+    name: string;
+    is_header: number | boolean;
+  }>(`SELECT id, code, name, is_header FROM accounts WHERE id = ? LIMIT 1`, [accountId]);
+  if (!acct) return { accountIds: null, account: null };
+  const lean = {
+    code: acct.code,
+    name: acct.name,
+    isHeader: Boolean(acct.is_header),
+  };
+  if (!includeChildren) return { accountIds: [acct.id], account: lean };
 
   // Descendants via parent_id tree (breadth-first). Cap to avoid runaway on root.
   const ids = new Set<string>([acct.id]);
@@ -141,7 +147,7 @@ async function resolveAccountScope(
     }
     if (ids.size > 8000) break;
   }
-  return { accountIds: [...ids], accountCode: acct.code };
+  return { accountIds: [...ids], account: lean };
 }
 
 export type MovementQuery = {
@@ -172,11 +178,18 @@ const SORTABLE: Record<string, string> = {
   accountCode: 'm.account_code',
 };
 
+const LIST_COLS = `
+  m.id, m.journal_id, m.account_code, m.entry_date, m.value_date,
+  m.doc_type, m.doc_type_label, m.trans_no, m.ref_no, m.note, m.note2,
+  m.currency_code, m.exchange_rate, m.debit, m.credit, m.debit_lc, m.credit_lc,
+  m.qty, m.posted_by, m.job_id, m.is_closing, m.edited, m.server_at, m.auto_no
+`;
+
 export async function listAccountMovements(opts: MovementQuery) {
   await ensureAccountMovementsTable();
   const scope = await resolveAccountScope(opts.accountId, Boolean(opts.includeChildren));
   if (!scope.accountIds?.length) {
-    return { rows: [], totalCount: 0, summary: emptySummary() };
+    return { rows: [], totalCount: 0, summary: emptySummary(), account: null };
   }
 
   const where: string[] = [];
@@ -203,7 +216,7 @@ export async function listAccountMovements(opts: MovementQuery) {
   const q = (opts.q || '').trim();
   if (q) {
     where.push(
-      '(m.trans_no LIKE ? OR m.ref_no LIKE ? OR m.note LIKE ? OR m.note2 LIKE ? OR m.posted_by LIKE ? OR m.journal_id LIKE ? OR m.account_code LIKE ?)'
+      '(m.trans_no LIKE ? OR m.ref_no LIKE ? OR m.note LIKE ? OR m.note2 LIKE ? OR m.posted_by LIKE ? OR CAST(m.journal_id AS CHAR) LIKE ? OR m.account_code LIKE ?)'
     );
     const like = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
     params.push(like, like, like, like, like, like, like);
@@ -212,25 +225,21 @@ export async function listAccountMovements(opts: MovementQuery) {
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const sortCol = SORTABLE[opts.sortField || ''] || 'm.entry_date';
   const sortDir = opts.sortOrder === 'desc' ? 'DESC' : 'ASC';
-  // Stable secondary sort for running-balance friendliness
   const orderSql = `ORDER BY ${sortCol} ${sortDir}, m.id ${sortDir}`;
 
-  const take = Math.min(Math.max(Number(opts.take) || 100, 1), 1000);
+  const take = Math.min(Math.max(Number(opts.take) || 100, 1), 500);
   const skip = Math.max(Number(opts.skip) || 0, 0);
 
-  const countRow = await executeQuerySingle<{ cnt: number }>(
-    `SELECT COUNT(*) AS cnt FROM account_movements m ${whereSql}`,
-    params
-  );
-  const totalCount = Number(countRow?.cnt || 0);
-
+  // One round-trip for count + totals
   const summaryRow = await executeQuerySingle<{
+    cnt: number;
     debit: number;
     credit: number;
     debit_lc: number;
     credit_lc: number;
   }>(
     `SELECT
+       COUNT(*) AS cnt,
        COALESCE(SUM(m.debit),0) AS debit,
        COALESCE(SUM(m.credit),0) AS credit,
        COALESCE(SUM(m.debit_lc),0) AS debit_lc,
@@ -238,9 +247,10 @@ export async function listAccountMovements(opts: MovementQuery) {
      FROM account_movements m ${whereSql}`,
     params
   );
+  const totalCount = Number(summaryRow?.cnt || 0);
 
   const rows = await executeQuery(
-    `SELECT m.*
+    `SELECT ${LIST_COLS}
      FROM account_movements m
      ${whereSql}
      ${orderSql}
@@ -248,28 +258,22 @@ export async function listAccountMovements(opts: MovementQuery) {
     [...params, take, skip]
   );
 
-  // Opening balance before this page (same filters, rows before skip in default date order)
-  // For ERP UX: compute running balance only when sorted by entryDate ascending.
   let opening = 0;
   const defaultSort =
     (!opts.sortField || opts.sortField === 'entryDate') && (opts.sortOrder || 'asc') === 'asc';
   if (defaultSort && skip > 0) {
     const openRow = await executeQuerySingle<{ bal: number }>(
-      `SELECT COALESCE(SUM(m.debit - m.credit), 0) AS bal
+      `SELECT COALESCE(SUM(x.debit - x.credit), 0) AS bal
        FROM (
          SELECT m.debit, m.credit
          FROM account_movements m
          ${whereSql}
          ORDER BY m.entry_date ASC, m.id ASC
          LIMIT ?
-       ) m`,
+       ) x`,
       [...params, skip]
     );
     opening = Number(openRow?.bal || 0);
-  } else if (defaultSort) {
-    // balance before first page = sum of all before first date? For page 0, opening = 0 within filter
-    // (filter already defines the window — opening is start of filtered set)
-    opening = 0;
   }
 
   let running = num(opening);
@@ -287,6 +291,7 @@ export async function listAccountMovements(opts: MovementQuery) {
   const debitLc = num(summaryRow?.debit_lc);
   const creditLc = num(summaryRow?.credit_lc);
   return {
+    account: scope.account,
     rows: mapped,
     totalCount,
     summary: {
