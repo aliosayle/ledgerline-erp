@@ -4,7 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 
@@ -40,56 +40,70 @@ export function useTabActive() {
   return useTabPanel()?.active ?? true;
 }
 
-type WeightRegistry = {
-  setTabWeight: (tabId: string, weight: TabWeight) => void;
-  getTabWeight: (tabId: string) => TabWeight;
-  weights: Record<string, TabWeight>;
-};
+/**
+ * Weight registry lives outside React state so marking a tab heavy does NOT
+ * re-render the page that holds the DX grid (toolbar remount → focus steal).
+ * TabContainer subscribes via useSyncExternalStore for LRU only.
+ */
+const weightMap = new Map<string, TabWeight>();
+let weightVersion = 0;
+const weightListeners = new Set<() => void>();
 
-const WeightContext = createContext<WeightRegistry | null>(null);
-
-export function TabWeightProvider({ children }: { children: ReactNode }) {
-  const [weights, setWeights] = useState<Record<string, TabWeight>>({});
-
-  const setTabWeight = useCallback((tabId: string, weight: TabWeight) => {
-    setWeights((prev) => {
-      if (prev[tabId] === weight) return prev;
-      return { ...prev, [tabId]: weight };
-    });
-  }, []);
-
-  const getTabWeight = useCallback(
-    (tabId: string): TabWeight => weights[tabId] || 'light',
-    [weights]
-  );
-
-  const value = useMemo(
-    () => ({ setTabWeight, getTabWeight, weights }),
-    [setTabWeight, getTabWeight, weights]
-  );
-
-  return <WeightContext.Provider value={value}>{children}</WeightContext.Provider>;
+function emitWeightChange() {
+  weightVersion += 1;
+  weightListeners.forEach((l) => l());
 }
 
+function subscribeWeights(onStoreChange: () => void) {
+  weightListeners.add(onStoreChange);
+  return () => {
+    weightListeners.delete(onStoreChange);
+  };
+}
+
+function getWeightVersion() {
+  return weightVersion;
+}
+
+export function getTabWeight(tabId: string): TabWeight {
+  return weightMap.get(tabId) || 'light';
+}
+
+export function setTabWeight(tabId: string, weight: TabWeight) {
+  if (weightMap.get(tabId) === weight) return;
+  if (weight === 'light') weightMap.delete(tabId);
+  else weightMap.set(tabId, weight);
+  emitWeightChange();
+}
+
+/** TabContainer: subscribe to weight changes for LRU eviction. */
 export function useTabWeightRegistry() {
-  const ctx = useContext(WeightContext);
-  if (!ctx) throw new Error('useTabWeightRegistry requires TabWeightProvider');
-  return ctx;
+  const version = useSyncExternalStore(subscribeWeights, getWeightVersion, getWeightVersion);
+  const get = useCallback((tabId: string) => getTabWeight(tabId), [version]);
+  return {
+    version,
+    getTabWeight: get,
+    weights: Object.fromEntries(weightMap) as Record<string, TabWeight>,
+  };
+}
+
+/** No-op provider kept so existing TabProvider tree stays valid. */
+export function TabWeightProvider({ children }: { children: ReactNode }) {
+  return <>{children}</>;
 }
 
 /**
  * Mark the current shell tab as light/heavy for LRU keep-alive eviction.
- * Call from pages that hold large client datasets (e.g. full account ledger).
+ * Does not subscribe the page to weight React state (avoids grid remount/focus steal).
  */
 export function useTabWeight(weight: TabWeight) {
   const panel = useTabPanel();
-  const registry = useContext(WeightContext);
 
   useEffect(() => {
-    if (!panel?.tabId || !registry) return;
-    registry.setTabWeight(panel.tabId, weight);
+    if (!panel?.tabId) return;
+    setTabWeight(panel.tabId, weight);
     return () => {
-      registry.setTabWeight(panel.tabId, 'light');
+      setTabWeight(panel.tabId, 'light');
     };
-  }, [panel?.tabId, weight, registry]);
+  }, [panel?.tabId, weight]);
 }

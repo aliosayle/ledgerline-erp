@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, {
   Column,
   LoadPanel,
@@ -8,6 +8,7 @@ import DataGrid, {
   Item as GridItem,
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
+import ArrayStore from 'devextreme/data/array_store';
 import { CheckBox } from 'devextreme-react/check-box';
 import DateBox from 'devextreme-react/date-box';
 import { toast } from 'sonner';
@@ -76,13 +77,27 @@ export function AccountMovementsPage({
   const [includeChildren, setIncludeChildren] = useState(false);
   const [from, setFrom] = useState<Date | null>(null);
   const [to, setTo] = useState<Date | null>(null);
-  const [rows, setRows] = useState<AccountMovement[]>([]);
+  const [rowCount, setRowCount] = useState(0);
   const [summary, setSummary] = useState<AccountMovementSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [gridSeeded, setGridSeeded] = useState(false);
   const gridRef = useRef<DataGridRef>(null);
   const loadSeq = useRef(0);
+  const seededRef = useRef(false);
 
-  useTabWeight(rows.length >= HEAVY_ROWS ? 'heavy' : 'light');
+  // Stable store identity: mutate contents on reload instead of replacing dataSource
+  // (replacing the array remounts DX search/filter UI and steals focus).
+  const storeDataRef = useRef<AccountMovement[]>([]);
+  const storeRef = useRef<ArrayStore | null>(null);
+  if (!storeRef.current) {
+    storeRef.current = new ArrayStore({
+      key: 'id',
+      data: storeDataRef.current,
+    });
+  }
+  const dataSource = useMemo(() => storeRef.current!, []);
+
+  useTabWeight(rowCount >= HEAVY_ROWS ? 'heavy' : 'light');
 
   const {
     layoutReady,
@@ -110,7 +125,10 @@ export function AccountMovementsPage({
           `Loaded ${FULL_TAKE.toLocaleString()} of ${res.totalCount.toLocaleString()} lines — narrow the date range`
         );
       }
-      setRows(withRunningBalance(res.rows || []));
+      const next = withRunningBalance(res.rows || []);
+      // In-place replace so ArrayStore / DataGrid keep the same dataSource identity.
+      storeDataRef.current.splice(0, storeDataRef.current.length, ...next);
+      setRowCount(next.length);
       setSummary(res.summary);
       if (res.account) {
         setAccount({
@@ -119,11 +137,27 @@ export function AccountMovementsPage({
           isHeader: Boolean(res.account.isHeader),
         });
       }
+      if (seededRef.current) {
+        // Subsequent reloads: refresh without swapping dataSource (keeps search focus/state).
+        requestAnimationFrame(() => {
+          try {
+            gridRef.current?.instance()?.refresh?.(false);
+          } catch {
+            /* ignore */
+          }
+        });
+      } else {
+        seededRef.current = true;
+        setGridSeeded(true);
+      }
     } catch (e: any) {
       if (seq !== loadSeq.current) return;
       toast.error(e.message || 'Failed to load movements');
-      setRows([]);
+      storeDataRef.current.splice(0, storeDataRef.current.length);
+      setRowCount(0);
       setSummary(null);
+      seededRef.current = true;
+      setGridSeeded(true);
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
@@ -135,6 +169,15 @@ export function AccountMovementsPage({
     }, from || to ? 200 : 0);
     return () => window.clearTimeout(t);
   }, [loadAll, from, to]);
+
+  const refreshToolbarOptions = useMemo(
+    () => ({
+      icon: 'refresh',
+      hint: 'Reload ledger',
+      onClick: () => void loadAll(),
+    }),
+    [loadAll]
+  );
 
   const titleCode = account?.code || accountCode || '';
   const titleName = account?.name || accountName || '';
@@ -219,183 +262,181 @@ export function AccountMovementsPage({
       </div>
 
       <div className="min-h-0 flex-1">
-        <DataGrid
-          ref={gridRef}
-          {...erpGridProps}
-          dataSource={rows}
-          keyExpr="id"
-          // Fully client-side — search / filter row / sort stay focused and work on the loaded set.
-          remoteOperations={false}
-          height="100%"
-          repaintChangesOnly
-          onExporting={(e) =>
-            void onErpGridExporting(e, `account-${titleCode || 'movements'}-ledger`)
-          }
-        >
-          <LoadPanel
-            enabled={loading}
-            showIndicator
-            showPane
-            shading={false}
-            text="Loading movements…"
-          />
-          <ErpGridChrome
-            storageKey={STORAGE_KEY}
-            defaultPageSize={100}
-            pageSizes={[50, 100, 200, 500, 1000]}
-            searchPlaceholder="Search trans no, note, user…"
-            stateStoringProps={stateStoringProps}
-          />
-          <Toolbar>
-            <GridItem name="searchPanel" />
-            <GridItem name="exportButton" />
-            <GridItem name="columnChooserButton" />
-            <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
-            <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
-            <GridItem
-              widget="dxButton"
-              location="after"
-              options={{
-                icon: 'refresh',
-                hint: 'Reload ledger',
-                onClick: () => void loadAll(),
-              }}
+        {/* Mount grid once after first fetch so the initial dataSource bind is the full set
+            (avoids [] → 117k prop swap that rebuilds search/filter editors). */}
+        {!gridSeeded ? (
+          <div className="flex h-full items-center justify-center text-sm text-slate-500">
+            {loading ? 'Loading movements…' : 'No data'}
+          </div>
+        ) : (
+          <DataGrid
+            ref={gridRef}
+            {...erpGridProps}
+            dataSource={dataSource}
+            // Fully client-side — search / filter row / sort stay focused on the loaded set.
+            remoteOperations={false}
+            height="100%"
+            repaintChangesOnly
+            onExporting={(e) =>
+              void onErpGridExporting(e, `account-${titleCode || 'movements'}-ledger`)
+            }
+          >
+            <LoadPanel
+              enabled={loading}
+              showIndicator
+              showPane
+              shading={false}
+              text="Loading movements…"
             />
-          </Toolbar>
+            <ErpGridChrome
+              storageKey={STORAGE_KEY}
+              defaultPageSize={100}
+              pageSizes={[50, 100, 200, 500, 1000]}
+              searchPlaceholder="Search trans no, note, user…"
+              stateStoringProps={stateStoringProps}
+            />
+            <Toolbar>
+              <GridItem name="searchPanel" />
+              <GridItem name="exportButton" />
+              <GridItem name="columnChooserButton" />
+              <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={refreshToolbarOptions} />
+            </Toolbar>
 
-          <Column
-            dataField="entryDate"
-            caption="Date"
-            dataType="date"
-            format="yyyy-MM-dd"
-            width={110}
-            sortOrder="asc"
-            allowHiding={false}
-          />
-          <Column dataField="transNo" caption="Trans no" width={140} />
-          <Column dataField="docTypeLabel" caption="Type" width={120} />
-          <Column dataField="journalId" caption="Journal" width={100} visible={false} />
-          <Column dataField="refNo" caption="Ref" width={90} visible={false} />
-          <Column
-            dataField="accountCode"
-            caption="Account"
-            width={110}
-            visible={includeChildren}
-          />
-          <Column dataField="note" caption="Narration" minWidth={180} />
-          <Column dataField="currencyCode" caption="CCY" width={64} />
-          <Column
-            dataField="debit"
-            caption="Debit"
-            dataType="number"
-            format="#,##0.00"
-            width={110}
-            allowHiding={false}
-          />
-          <Column
-            dataField="credit"
-            caption="Credit"
-            dataType="number"
-            format="#,##0.00"
-            width={110}
-            allowHiding={false}
-          />
-          <Column
-            dataField="balance"
-            caption="Balance"
-            dataType="number"
-            format="#,##0.00"
-            width={120}
-            allowSorting={false}
-            allowFiltering={false}
-            allowHeaderFiltering={false}
-            allowSearch={false}
-          />
-          <Column
-            dataField="debitLc"
-            caption="Debit LC"
-            dataType="number"
-            format="#,##0.00"
-            width={110}
-            visible={false}
-          />
-          <Column
-            dataField="creditLc"
-            caption="Credit LC"
-            dataType="number"
-            format="#,##0.00"
-            width={110}
-            visible={false}
-          />
-          <Column
-            dataField="exchangeRate"
-            caption="Rate"
-            dataType="number"
-            format="#,##0.####"
-            width={90}
-            visible={false}
-          />
-          <Column dataField="postedBy" caption="Posted by" width={100} />
-          <Column dataField="note2" caption="Note 2" visible={false} />
-          <Column dataField="qty" caption="Qty" dataType="number" visible={false} />
-          <Column dataField="autoNo" caption="Auto no" visible={false} />
-          <Column dataField="jobId" caption="Job" visible={false} />
-          <Column
-            dataField="isClosing"
-            caption="Closing"
-            dataType="boolean"
-            width={80}
-            visible={false}
-          />
-          <Column dataField="serverAt" caption="Server time" dataType="datetime" visible={false} />
-          <Column
-            dataField="id"
-            visible={false}
-            showInColumnChooser={false}
-            allowExporting={false}
-            allowSearch={false}
-          />
+            <Column
+              dataField="entryDate"
+              caption="Date"
+              dataType="date"
+              format="yyyy-MM-dd"
+              width={110}
+              sortOrder="asc"
+              allowHiding={false}
+            />
+            <Column dataField="transNo" caption="Trans no" width={140} />
+            <Column dataField="docTypeLabel" caption="Type" width={120} />
+            <Column dataField="journalId" caption="Journal" width={100} visible={false} />
+            <Column dataField="refNo" caption="Ref" width={90} visible={false} />
+            <Column
+              dataField="accountCode"
+              caption="Account"
+              width={110}
+              visible={includeChildren}
+            />
+            <Column dataField="note" caption="Narration" minWidth={180} />
+            <Column dataField="currencyCode" caption="CCY" width={64} />
+            <Column
+              dataField="debit"
+              caption="Debit"
+              dataType="number"
+              format="#,##0.00"
+              width={110}
+              allowHiding={false}
+            />
+            <Column
+              dataField="credit"
+              caption="Credit"
+              dataType="number"
+              format="#,##0.00"
+              width={110}
+              allowHiding={false}
+            />
+            <Column
+              dataField="balance"
+              caption="Balance"
+              dataType="number"
+              format="#,##0.00"
+              width={120}
+              allowSorting={false}
+              allowFiltering={false}
+              allowHeaderFiltering={false}
+              allowSearch={false}
+            />
+            <Column
+              dataField="debitLc"
+              caption="Debit LC"
+              dataType="number"
+              format="#,##0.00"
+              width={110}
+              visible={false}
+            />
+            <Column
+              dataField="creditLc"
+              caption="Credit LC"
+              dataType="number"
+              format="#,##0.00"
+              width={110}
+              visible={false}
+            />
+            <Column
+              dataField="exchangeRate"
+              caption="Rate"
+              dataType="number"
+              format="#,##0.####"
+              width={90}
+              visible={false}
+            />
+            <Column dataField="postedBy" caption="Posted by" width={100} />
+            <Column dataField="note2" caption="Note 2" visible={false} />
+            <Column dataField="qty" caption="Qty" dataType="number" visible={false} />
+            <Column dataField="autoNo" caption="Auto no" visible={false} />
+            <Column dataField="jobId" caption="Job" visible={false} />
+            <Column
+              dataField="isClosing"
+              caption="Closing"
+              dataType="boolean"
+              width={80}
+              visible={false}
+            />
+            <Column dataField="serverAt" caption="Server time" dataType="datetime" visible={false} />
+            <Column
+              dataField="id"
+              visible={false}
+              showInColumnChooser={false}
+              allowExporting={false}
+              allowSearch={false}
+            />
 
-          {/* Client-side footer totals over the loaded (filterable) dataset */}
-          <Summary recalculateWhileEditing={false}>
-            <TotalItem
-              column="debit"
-              summaryType="sum"
-              valueFormat="#,##0.00"
-              displayFormat="{0}"
-            />
-            <TotalItem
-              column="credit"
-              summaryType="sum"
-              valueFormat="#,##0.00"
-              displayFormat="{0}"
-            />
-            <TotalItem
-              column="balance"
-              summaryType="sum"
-              valueFormat="#,##0.00"
-              displayFormat="{0}"
-            />
-            <TotalItem
-              column="debitLc"
-              summaryType="sum"
-              valueFormat="#,##0.00"
-              displayFormat="{0}"
-            />
-            <TotalItem
-              column="creditLc"
-              summaryType="sum"
-              valueFormat="#,##0.00"
-              displayFormat="{0}"
-            />
-            <TotalItem
-              column="qty"
-              summaryType="sum"
-              valueFormat="#,##0.####"
-              displayFormat="{0}"
-            />
-          </Summary>
-        </DataGrid>
+            <Summary recalculateWhileEditing={false}>
+              <TotalItem
+                column="debit"
+                summaryType="sum"
+                valueFormat="#,##0.00"
+                displayFormat="{0}"
+              />
+              <TotalItem
+                column="credit"
+                summaryType="sum"
+                valueFormat="#,##0.00"
+                displayFormat="{0}"
+              />
+              <TotalItem
+                column="balance"
+                summaryType="sum"
+                valueFormat="#,##0.00"
+                displayFormat="{0}"
+              />
+              <TotalItem
+                column="debitLc"
+                summaryType="sum"
+                valueFormat="#,##0.00"
+                displayFormat="{0}"
+              />
+              <TotalItem
+                column="creditLc"
+                summaryType="sum"
+                valueFormat="#,##0.00"
+                displayFormat="{0}"
+              />
+              <TotalItem
+                column="qty"
+                summaryType="sum"
+                valueFormat="#,##0.####"
+                displayFormat="{0}"
+              />
+            </Summary>
+          </DataGrid>
+        )}
       </div>
     </div>
   );

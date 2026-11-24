@@ -190,12 +190,22 @@ export function useErpGridLayout(
   const [layoutReady, setLayoutReady] = useState(false);
   const [hasSaved, setHasSaved] = useState(false);
   const savedRef = useRef<GridLayoutDoc | null>(null);
+  /** DB / Save-layout snapshot — used only when no live session state yet. */
   const initialDxStateRef = useRef<unknown>(null);
+  /**
+   * Live session DX state (search/filters/sort/page). Updated by customSave so a
+   * remount or accidental stateStoring.reload restores what the user last had,
+   * not a stale Save-layout snapshot (e.g. old search text).
+   */
+  const sessionDxStateRef = useRef<unknown>(null);
   const forceVisibleFields = opts?.forceVisibleFields;
+  const forceVisibleFieldsRef = useRef(forceVisibleFields);
+  forceVisibleFieldsRef.current = forceVisibleFields;
 
   useEffect(() => {
     let cancelled = false;
     setLayoutReady(false);
+    sessionDxStateRef.current = null;
     (async () => {
       try {
         const res = await apiService.getGridLayout(gridKey);
@@ -205,6 +215,9 @@ export function useErpGridLayout(
         const cleanedDoc = doc ? { ...doc, dxState: cleanedDx } : null;
         savedRef.current = cleanedDoc;
         initialDxStateRef.current = cleanedDx;
+        // Seed session from saved so first paint matches last Save layout, then
+        // customSave keeps session ahead of that snapshot for the rest of the visit.
+        sessionDxStateRef.current = cleanedDx;
         setHasSaved(Boolean(doc?.dxState != null || typeof doc?.actionsPinned === 'boolean'));
         if (typeof doc?.actionsPinned === 'boolean') setPinned(doc.actionsPinned);
         else setPinned(defaultPinned);
@@ -212,6 +225,7 @@ export function useErpGridLayout(
         if (cancelled) return;
         savedRef.current = null;
         initialDxStateRef.current = null;
+        sessionDxStateRef.current = null;
         setHasSaved(false);
         setPinned(defaultPinned);
       } finally {
@@ -258,6 +272,7 @@ export function useErpGridLayout(
       await apiService.saveGridLayout(gridKey, doc);
       savedRef.current = doc;
       initialDxStateRef.current = dxState;
+      sessionDxStateRef.current = dxState;
       setHasSaved(true);
       toast.success('Layout saved');
     } catch (e: any) {
@@ -273,26 +288,41 @@ export function useErpGridLayout(
     }
     const saved = savedRef.current;
     if (saved?.dxState != null) {
+      sessionDxStateRef.current = saved.dxState;
       grid.state(saved.dxState);
       setPinned(typeof saved.actionsPinned === 'boolean' ? saved.actionsPinned : defaultPinned);
       toast.success('Layout restored from saved');
     } else {
+      sessionDxStateRef.current = null;
       grid.state(null);
       setPinned(defaultPinned);
       toast.success('Layout reset to defaults');
     }
   }, [defaultPinned, gridRef]);
 
+  // Stable callback identities — DX reloads stateStoring whenever these change
+  // (optionChanged → load → dataController.reset → search focus steal).
+  const customLoad = useCallback(
+    () => Promise.resolve(sessionDxStateRef.current ?? initialDxStateRef.current ?? null),
+    []
+  );
+  const customSave = useCallback((state: unknown) => {
+    sessionDxStateRef.current = sanitizeDxGridState(state, {
+      forceVisibleFields: forceVisibleFieldsRef.current,
+    });
+  }, []);
+
   const stateStoringProps = useMemo(
     () => ({
       enabled: true as const,
       type: 'custom' as const,
-      savingTimeout: 0,
-      customLoad: () => Promise.resolve(initialDxStateRef.current ?? null),
-      // Explicit Save button persists — do not auto-write on every DX change.
-      customSave: () => undefined,
+      // Debounce session snapshots while typing; still flushes before fast tab switches
+      // often enough, and nested keep-alive avoids remount for Accounts↔Movements.
+      savingTimeout: 250,
+      customLoad,
+      customSave,
     }),
-    [layoutReady]
+    [customLoad, customSave]
   );
 
   const saveToolbarOptions = useMemo(
@@ -397,7 +427,13 @@ export function ErpGridChrome({
 }) {
   return (
     <>
-      <SearchPanel visible width={260} placeholder={searchPlaceholder} highlightSearchText />
+      <SearchPanel
+        visible
+        width={260}
+        placeholder={searchPlaceholder}
+        highlightSearchText
+        searchTimeout={300}
+      />
       <FilterRow visible />
       <HeaderFilter
         visible
