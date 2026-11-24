@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Columns2, Rows2, X } from 'lucide-react';
-import { useTabs } from '../../contexts/TabContext';
+import {
+  HEAVY_ALIVE_CAP,
+  useTabs,
+  visibleTabIds,
+} from '../../contexts/TabContext';
+import { useTabWeightRegistry } from '../../contexts/TabPanelContext';
 import { cn } from '../../lib/utils';
+import { KeepAlivePanel } from './KeepAlivePanel';
 
 type MenuState = { tabId: string; x: number; y: number } | null;
 
@@ -10,15 +16,56 @@ export function TabContainer() {
     tabs,
     activeTabId,
     tileLayout,
+    aliveTabIds,
+    lastActiveAt,
     setActiveTab,
     closeTab,
     tileTab,
     clearTile,
     setFocusedPane,
     swapTiledTabs,
+    ensureTabAlive,
+    disposeTabAlive,
   } = useTabs();
+  const { getTabWeight, weights } = useTabWeightRegistry();
   const [menu, setMenu] = useState<MenuState>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  const visibleIds = visibleTabIds(activeTabId, tileLayout);
+
+  // Keep visible tabs mounted; prune closed tabs from alive set.
+  useEffect(() => {
+    for (const id of visibleIds) {
+      ensureTabAlive(id);
+    }
+    const open = new Set(tabs.map((t) => t.id));
+    for (const id of aliveTabIds) {
+      if (!open.has(id)) disposeTabAlive(id);
+    }
+    // visibleIds joined for stable dep; aliveTabIds intentional for prune pass
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleIds.join('|'), tabs, aliveTabIds.join('|'), ensureTabAlive, disposeTabAlive]);
+
+  // Heavy LRU: dispose cold heavy keep-alives above cap.
+  useEffect(() => {
+    const heavyAlive = aliveTabIds.filter((id) => getTabWeight(id) === 'heavy');
+    if (heavyAlive.length <= HEAVY_ALIVE_CAP) return;
+    const visible = new Set(visibleIds);
+    const cold = heavyAlive
+      .filter((id) => !visible.has(id))
+      .sort((a, b) => (lastActiveAt[a] || 0) - (lastActiveAt[b] || 0));
+    const excess = heavyAlive.length - HEAVY_ALIVE_CAP;
+    for (const id of cold.slice(0, excess)) {
+      disposeTabAlive(id);
+    }
+  }, [
+    weights,
+    aliveTabIds,
+    visibleIds.join('|'),
+    lastActiveAt,
+    getTabWeight,
+    disposeTabAlive,
+  ]);
 
   useEffect(() => {
     if (!menu) return;
@@ -47,7 +94,6 @@ export function TabContainer() {
       ? tabs.find((t) => t.id === tileLayout.secondaryId)
       : null;
 
-  // If persisted split references missing tabs, fall back gracefully in UI
   const isSplit = tileLayout.mode === 'split' && primary && secondary;
 
   const openMenu = (e: React.MouseEvent, tabId: string) => {
@@ -127,40 +173,79 @@ export function TabContainer() {
         )}
       </div>
 
-      {isSplit ? (
-        <div
-          className={cn(
-            'flex flex-1 min-h-0 bg-slate-200/60',
-            tileLayout.direction === 'horizontal' ? 'flex-row' : 'flex-col'
-          )}
-        >
-          <Pane
-            focused={tileLayout.focusedPane === 'primary'}
-            onFocus={() => setFocusedPane('primary')}
-            title={primary!.title}
-          >
-            {primary!.component}
-          </Pane>
+      <div
+        className={cn(
+          'flex flex-1 min-h-0 bg-white',
+          isSplit
+            ? cn(
+                'bg-slate-200/60',
+                tileLayout.direction === 'horizontal' ? 'flex-row' : 'flex-col'
+              )
+            : 'flex-col'
+        )}
+      >
+        {isSplit && (
           <div
             className={cn(
               'bg-slate-300/80 shrink-0',
-              tileLayout.direction === 'horizontal' ? 'w-1 cursor-col-resize' : 'h-1 cursor-row-resize'
+              tileLayout.direction === 'horizontal' ? 'w-1' : 'h-1'
             )}
+            style={{ order: 1 }}
             aria-hidden
           />
-          <Pane
-            focused={tileLayout.focusedPane === 'secondary'}
-            onFocus={() => setFocusedPane('secondary')}
-            title={secondary!.title}
-          >
-            {secondary!.component}
-          </Pane>
-        </div>
-      ) : (
-        <div className="flex-1 min-h-0 overflow-auto bg-white p-2">
-          {(primary ?? tabs.find((t) => t.id === activeTabId))?.component ?? null}
-        </div>
-      )}
+        )}
+
+        {tabs.map((tab) => {
+          const isPrimary = isSplit && tileLayout.primaryId === tab.id;
+          const isSecondary = isSplit && tileLayout.secondaryId === tab.id;
+          const visible = isSplit
+            ? Boolean(isPrimary || isSecondary)
+            : tab.id === activeTabId;
+          const alive = aliveTabIds.includes(tab.id);
+          const focused =
+            isSplit &&
+            ((isPrimary && tileLayout.focusedPane === 'primary') ||
+              (isSecondary && tileLayout.focusedPane === 'secondary'));
+          const order = isPrimary ? 0 : isSecondary ? 2 : undefined;
+
+          return (
+            <KeepAlivePanel
+              key={tab.id}
+              tabId={tab.id}
+              visible={visible}
+              alive={alive}
+              style={order != null ? { order } : undefined}
+              className={cn(
+                visible && 'overflow-auto p-2',
+                visible && isSplit && 'flex-1 min-h-0 min-w-0 bg-white',
+                visible && isSplit && focused && 'ring-2 ring-inset ring-brand-teal/50',
+                visible && !isSplit && 'flex-1'
+              )}
+            >
+              {isSplit && visible && (
+                <div
+                  className="shrink-0 border-b border-slate-100 px-2 py-0.5 text-[10px] uppercase tracking-wide text-slate-400"
+                  onMouseDown={() =>
+                    setFocusedPane(isPrimary ? 'primary' : 'secondary')
+                  }
+                >
+                  {tab.title}
+                </div>
+              )}
+              <div
+                className={cn('min-h-0 min-w-0', visible && isSplit && 'flex-1')}
+                onMouseDown={
+                  isSplit && visible
+                    ? () => setFocusedPane(isPrimary ? 'primary' : 'secondary')
+                    : undefined
+                }
+              >
+                {tab.component}
+              </div>
+            </KeepAlivePanel>
+          );
+        })}
+      </div>
 
       {menu && (
         <div
@@ -235,33 +320,6 @@ export function TabContainer() {
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function Pane({
-  children,
-  focused,
-  onFocus,
-  title,
-}: {
-  children: React.ReactNode;
-  focused: boolean;
-  onFocus: () => void;
-  title: string;
-}) {
-  return (
-    <div
-      className={cn(
-        'flex flex-1 flex-col min-h-0 min-w-0 bg-white',
-        focused ? 'ring-2 ring-inset ring-brand-teal/50' : 'ring-0'
-      )}
-      onMouseDown={onFocus}
-    >
-      <div className="shrink-0 border-b border-slate-100 px-2 py-0.5 text-[10px] uppercase tracking-wide text-slate-400">
-        {title}
-      </div>
-      <div className="flex-1 min-h-0 overflow-auto p-2">{children}</div>
     </div>
   );
 }

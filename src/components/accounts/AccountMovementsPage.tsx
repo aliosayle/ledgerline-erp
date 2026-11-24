@@ -19,11 +19,14 @@ import {
   onErpGridExporting,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { useTabWeight } from '../../contexts/TabPanelContext';
 
 const STORAGE_KEY = 'ledgerline-account-movements-grid-v1';
 const FORCE_VISIBLE = ['entryDate', 'debit', 'credit'];
 /** Cap for one-shot account ledger fetch (matches API max). */
 const FULL_TAKE = 250_000;
+/** Rows above this mark the shell tab heavy for keep-alive LRU. */
+const HEAVY_ROWS = 5_000;
 
 function money(v: number | null | undefined) {
   if (v == null || Number.isNaN(Number(v))) return '';
@@ -78,6 +81,8 @@ export function AccountMovementsPage({
   const [loading, setLoading] = useState(true);
   const gridRef = useRef<DataGridRef>(null);
   const loadSeq = useRef(0);
+
+  useTabWeight(rows.length >= HEAVY_ROWS ? 'heavy' : 'light');
 
   const {
     layoutReady,
