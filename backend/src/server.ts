@@ -53,7 +53,7 @@ app.use(morgan('dev'));
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, app: 'ledgerline-erp', time: new Date().toISOString() });
+  res.json({ ok: true, app: 'atlas-erp', product: 'ATLAS ERP', time: new Date().toISOString() });
 });
 
 app.use(`${API_PREFIX}/auth`, authRoutes);
@@ -71,7 +71,7 @@ async function start() {
   await ensureGridLayoutsTable();
   await ensureAccountMovementsTable();
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Ledgerline API listening on 0.0.0.0:${PORT}${API_PREFIX}`);
+    console.log(`ATLAS ERP API listening on 0.0.0.0:${PORT}${API_PREFIX}`);
   });
 }
 

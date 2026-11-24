@@ -5,6 +5,7 @@ import { useTabs } from '../../contexts/TabContext';
 import { useSidebar } from '../../contexts/SidebarContext';
 import { mainNavItems, settingsNavItems, type NavItem } from '../../lib/navRegistry';
 import { cn } from '../../lib/utils';
+import { AtlasMark, AtlasWordmark } from '../brand/AtlasMark';
 
 export function Sidebar() {
   const { hasAnyPermission, isAdmin, user, logout } = useAuth();
@@ -50,14 +51,8 @@ export function Sidebar() {
       )}
     >
       <div className={cn('flex items-center gap-3 px-3 py-3 border-b border-white/10', isCollapsed && 'justify-center px-2')}>
-        <div className="h-8 w-8 shrink-0 rounded-md brand-mark flex items-center justify-center shadow">
-          <span className="font-display font-bold text-sm">L</span>
-        </div>
-        {!isCollapsed && (
-          <div className="min-w-0">
-            <div className="font-display font-semibold tracking-tight truncate text-sm">Ledgerline</div>
-          </div>
-        )}
+        <AtlasMark size={32} className="rounded-md ring-1 ring-white/15" />
+        {!isCollapsed && <AtlasWordmark compact className="text-white" />}
       </div>
 
       {!isCollapsed && (

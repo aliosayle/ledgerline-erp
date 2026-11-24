@@ -1,6 +1,7 @@
 import { useAuth } from '../../contexts/AuthContext';
 import { useSidebar } from '../../contexts/SidebarContext';
 import { cn } from '../../lib/utils';
+import { AtlasMark, AtlasWordmark } from '../brand/AtlasMark';
 
 export function Header() {
   const { user } = useAuth();
@@ -14,8 +15,9 @@ export function Header() {
       )}
     >
       <div className="h-full flex items-center justify-between px-4">
-        <div className="font-display text-sm font-semibold text-brand-navy tracking-tight">
-          Ledgerline
+        <div className="flex items-center gap-2 text-brand-navy">
+          <AtlasMark size={24} className="rounded-md" />
+          <AtlasWordmark compact />
         </div>
         <div className="text-xs text-brand-slate truncate max-w-[50%]">
           {user?.username}

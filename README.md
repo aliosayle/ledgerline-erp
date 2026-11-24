@@ -1,12 +1,13 @@
-# Ledgerline ERP
+# ATLAS ERP
 
-Corporate ERP **skeleton** inspired by Trade Order Nexus patterns (sidebar, in-app tabs, DevExtreme DataGrid, auth/admin). Domain modules (lots, orders, marine, chat, bookings, FERI, …) are intentionally omitted.
+Corporate ERP inspired by Trade Order Nexus patterns (sidebar, in-app tabs, DevExtreme DataGrid, auth/admin). Repo folder remains `ledgerline-erp` for local continuity.
 
 ## Brand
 
-- **Product:** Ledgerline  
+- **Product:** ATLAS ERP  
 - **Theme:** Deep navy + teal accent, soft slate atmospheric backgrounds  
-- **Fonts:** Sora (display) + IBM Plex Sans (UI)
+- **Fonts:** Sora (display) + IBM Plex Sans (UI)  
+- **Assets:** `public/brand/` (mark, lockup, favicons)
 
 ## Stack
 

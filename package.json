@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Ledgerline ERP — corporate ERP skeleton template (TON-inspired)",
+  "description": "ATLAS ERP — corporate enterprise resource planning",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { AtlasMark } from '../brand/AtlasMark';
 
 export function LoginPage() {
   const [username, setUsername] = useState('admin');
@@ -31,12 +32,11 @@ export function LoginPage() {
     <div className="min-h-screen ledger-login-bg flex items-center justify-center p-6">
       <div className="w-full max-w-md animate-fade-up rounded-2xl bg-white/95 shadow-shell border border-white/40 overflow-hidden">
         <div className="px-8 pt-8 pb-4 text-center">
-          <div className="mx-auto mb-5 h-14 w-14 rounded-xl brand-mark flex items-center justify-center shadow-lg">
-            <span className="font-display text-white text-xl font-bold tracking-tight">L</span>
-          </div>
+          <AtlasMark size={72} className="mx-auto mb-5 rounded-2xl shadow-lg ring-1 ring-black/5" />
           <h1 className="font-display text-3xl font-semibold text-brand-navy tracking-tight">
-            Ledgerline
+            ATLAS <span className="text-brand-teal">ERP</span>
           </h1>
+          <p className="mt-1.5 text-sm text-brand-slate">Sign in to continue</p>
         </div>
         <form onSubmit={handleSubmit} className="px-8 pb-8 space-y-4">
           <div className="space-y-1.5">

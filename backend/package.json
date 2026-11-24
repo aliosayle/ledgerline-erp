@@ -2,7 +2,7 @@
   "name": "ledgerline-erp-backend",
   "version": "0.1.0",
   "private": true,
-  "description": "Ledgerline ERP API",
+  "description": "ATLAS ERP API",
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",

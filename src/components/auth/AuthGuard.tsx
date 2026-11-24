@@ -8,7 +8,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center font-sans text-brand-slate">
-        Loading Ledgerline…
+        Loading ATLAS ERP…
       </div>
     );
   }

@@ -1,5 +1,5 @@
 /**
- * Seed Ledgerline ERP (run after schema.sql).
+ * Seed ATLAS ERP (run after schema.sql).
  * Usage: node database/seed.cjs
  */
 const path = require('path');
@@ -52,7 +52,7 @@ async function main() {
   await conn.execute(
     `INSERT INTO users (id, username, email, password_hash, first_name, last_name, role, is_active, department)
      VALUES (?, ?, ?, ?, ?, ?, 'admin', TRUE, 'IT')`,
-    [adminId, 'admin', 'admin@ledgerline.local', passwordHash, 'Ali', 'Admin']
+    [adminId, 'admin', 'admin@atlas.local', passwordHash, 'Ali', 'Admin']
   );
 
   const permIds = {};
