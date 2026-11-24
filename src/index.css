@@ -48,6 +48,10 @@ body {
   min-height: 0;
 }
 
+.accounts-view-tabs {
+  flex-shrink: 0;
+}
+
 .erp-grid-host .dx-datagrid-header-panel {
   position: sticky;
   top: 0;

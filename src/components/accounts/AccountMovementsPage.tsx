@@ -57,10 +57,13 @@ export function AccountMovementsPage({
   accountId,
   accountCode,
   accountName,
+  embedded = false,
 }: {
   accountId: string;
   accountCode?: string;
   accountName?: string;
+  /** When true, title is slim — parent Accounts page already shows the account tab. */
+  embedded?: boolean;
 }) {
   const [account, setAccount] = useState<Pick<Account, 'code' | 'name' | 'isHeader'> | null>(
     accountCode || accountName
@@ -138,16 +141,18 @@ export function AccountMovementsPage({
 
   return (
     <div className="h-full erp-grid-host flex flex-col">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200/80 bg-gradient-to-r from-slate-50 to-teal-50/40 px-3 py-2.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200/80 bg-gradient-to-r from-slate-50 to-teal-50/30 px-3 py-1.5">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[15px] font-semibold tracking-tight text-slate-800">
-            <span className="tabular-nums text-teal-800">{titleCode}</span>
-            {titleName ? (
-              <span className="font-normal text-slate-600"> — {titleName}</span>
-            ) : null}
-          </div>
-          <div className="mt-0.5 text-xs text-slate-500">
-            Ledger movements
+          {!embedded && (
+            <div className="truncate text-[15px] font-semibold tracking-tight text-slate-800">
+              <span className="tabular-nums text-teal-800">{titleCode}</span>
+              {titleName ? (
+                <span className="font-normal text-slate-600"> — {titleName}</span>
+              ) : null}
+            </div>
+          )}
+          <div className={embedded ? 'text-xs text-slate-500' : 'mt-0.5 text-xs text-slate-500'}>
+            {embedded ? 'Ledger' : 'Ledger movements'}
             {summary ? (
               <>
                 {' '}

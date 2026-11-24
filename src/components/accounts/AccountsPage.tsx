@@ -15,7 +15,6 @@ import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
-import { useTabs } from '../../contexts/TabContext';
 import { AccountMovementsPage } from './AccountMovementsPage';
 import {
   ErpActionsColumn,
@@ -25,6 +24,9 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { cn } from '../../lib/utils';
+
+type AccountsView = 'accounts' | 'movements';
 
 const STORAGE_KEY = 'ledgerline-accounts-grid-v6';
 const FORCE_VISIBLE = ['code'];
@@ -44,30 +46,22 @@ function parentLabel(row: Account) {
 }
 
 export function AccountsPage() {
-  const { addTab } = useTabs();
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const [view, setView] = useState<AccountsView>('accounts');
+  const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   const editingRowIdRef = useRef<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
 
-  const openMovements = useCallback(
-    (row: Account | undefined | null) => {
-      if (!row?.id) return;
-      addTab({
-        title: `${row.code} movements`,
-        path: `/accounts/${row.id}/movements`,
-        component: (
-          <AccountMovementsPage
-            accountId={row.id}
-            accountCode={row.code}
-            accountName={row.name}
-          />
-        ),
-        closable: true,
-      });
-    },
-    [addTab]
-  );
+  const openMovements = useCallback((row: Account | undefined | null) => {
+    if (!row?.id) {
+      toast.message('Select an account first');
+      return;
+    }
+    setSelectedAccount(row);
+    setView('movements');
+  }, []);
+
   const {
     layoutReady,
     pinned,
@@ -148,19 +142,87 @@ export function AccountsPage() {
     [currencies]
   );
 
+  const movementsLabel = selectedAccount
+    ? `${selectedAccount.code} — ${selectedAccount.name}`
+    : 'Movements';
+
+  const tabStrip = (
+    <div className="accounts-view-tabs flex items-center gap-1 border-b border-slate-200/80 bg-white px-2 py-1.5">
+      <button
+        type="button"
+        onClick={() => setView('accounts')}
+        className={cn(
+          'rounded-md px-3 py-1 text-xs font-semibold tracking-wide transition',
+          view === 'accounts'
+            ? 'bg-brand-navy text-white shadow-sm'
+            : 'text-brand-navy/70 hover:bg-slate-100 hover:text-brand-navy'
+        )}
+      >
+        Accounts
+      </button>
+      <button
+        type="button"
+        onClick={() => openMovements(selectedAccount)}
+        title={
+          selectedAccount
+            ? `Ledger for ${selectedAccount.code}`
+            : 'Select an account (or double-click a row)'
+        }
+        className={cn(
+          'max-w-[min(28rem,55vw)] truncate rounded-md px-3 py-1 text-xs font-semibold tracking-wide transition',
+          view === 'movements'
+            ? 'bg-teal-700 text-white shadow-sm'
+            : selectedAccount
+              ? 'text-teal-800/80 hover:bg-teal-50 hover:text-teal-900'
+              : 'cursor-not-allowed text-slate-400'
+        )}
+      >
+        {movementsLabel}
+      </button>
+    </div>
+  );
+
+  if (view === 'movements' && selectedAccount) {
+    return (
+      <div className="flex h-full min-h-0 flex-col erp-grid-host">
+        {tabStrip}
+        <div className="min-h-0 flex-1">
+          <AccountMovementsPage
+            embedded
+            accountId={selectedAccount.id}
+            accountCode={selectedAccount.code}
+            accountName={selectedAccount.name}
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (!layoutReady) {
-    return <div className="h-full erp-grid-host" />;
+    return (
+      <div className="flex h-full min-h-0 flex-col erp-grid-host">
+        {tabStrip}
+        <div className="min-h-0 flex-1" />
+      </div>
+    );
   }
 
   return (
-    <div className="h-full erp-grid-host accounts-form-compact">
+    <div className="flex h-full min-h-0 flex-col erp-grid-host accounts-form-compact">
+      {tabStrip}
+      <div className="min-h-0 flex-1">
       <DataGrid
         ref={gridRef}
         {...erpGridProps}
         dataSource={rows}
         keyExpr="id"
         height="100%"
+        selectedRowKeys={selectedAccount?.id ? [selectedAccount.id] : []}
         onExporting={(e) => void onErpGridExporting(e, 'chart-of-accounts')}
+        onSelectionChanged={(e) => {
+          const row = (e.selectedRowsData?.[0] as Account | undefined) || null;
+          if (row) setSelectedAccount(row);
+        }}
         onRowDblClick={(e) => openMovements(e.data as Account)}
         onCellDblClick={(e) => {
           if (e.column?.type === 'buttons') return;
@@ -310,12 +372,15 @@ export function AccountsPage() {
             options={{
               icon: 'detailslayout',
               text: 'Movements',
-              hint: 'Open ledger movements for the selected account (or double-click a row)',
+              hint: 'Show ledger for the selected account (or double-click a row)',
               onClick: () => {
                 const keys = gridRef.current?.instance()?.getSelectedRowKeys?.() || [];
                 const key = keys[0];
-                const row = rows.find((r) => r.id === key) || gridRef.current?.instance()?.getSelectedRowsData?.()?.[0];
-                openMovements(row as Account);
+                const row =
+                  rows.find((r) => r.id === key) ||
+                  (gridRef.current?.instance()?.getSelectedRowsData?.()?.[0] as Account | undefined) ||
+                  selectedAccount;
+                openMovements(row);
               },
             }}
           />
@@ -391,6 +456,7 @@ export function AccountsPage() {
         <Column dataField="description" caption="Notes" visible={false} />
         <ErpActionsColumn pinned={pinned} />
       </DataGrid>
+      </div>
     </div>
   );
 }
