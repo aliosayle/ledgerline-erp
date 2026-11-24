@@ -137,6 +137,54 @@ class ApiService {
     return this.request<{ success: boolean }>(`/accounts/${id}`, { method: 'DELETE' });
   }
 
+  getAccountMovements(
+    accountId: string,
+    opts?: {
+      includeChildren?: boolean;
+      from?: string | null;
+      to?: string | null;
+      q?: string | null;
+      skip?: number;
+      take?: number;
+      sortField?: string;
+      sortOrder?: 'asc' | 'desc';
+    }
+  ) {
+    const params = new URLSearchParams();
+    if (opts?.includeChildren) params.set('includeChildren', '1');
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    if (opts?.q) params.set('q', opts.q);
+    if (opts?.skip != null) params.set('skip', String(opts.skip));
+    if (opts?.take != null) params.set('take', String(opts.take));
+    if (opts?.sortField) {
+      params.set('sort', `${opts.sortField}:${opts.sortOrder || 'asc'}`);
+    }
+    const qs = params.toString();
+    return this.request<{
+      success: boolean;
+      account: any;
+      rows: any[];
+      totalCount: number;
+      summary: {
+        debit: number;
+        credit: number;
+        balance: number;
+        debitLc: number;
+        creditLc: number;
+        balanceLc: number;
+        count: number;
+      };
+    }>(`/accounts/${encodeURIComponent(accountId)}/movements${qs ? `?${qs}` : ''}`);
+  }
+
+  getMovementStats() {
+    return this.request<{
+      success: boolean;
+      data: { count: number; from: string | null; to: string | null };
+    }>('/accounts/movements/stats');
+  }
+
   getGridLayout(gridKey: string) {
     return this.request<{ success: boolean; data: any | null }>(
       `/grid-layouts/${encodeURIComponent(gridKey)}`

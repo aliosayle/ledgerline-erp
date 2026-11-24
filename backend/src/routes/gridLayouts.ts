@@ -14,6 +14,7 @@ router.use(authenticateToken);
 const ALLOWED_GRID_KEYS = new Set([
   'ledgerline-accounts-grid-v5',
   'ledgerline-accounts-grid-v6',
+  'ledgerline-account-movements-grid-v1',
   'ledgerline-currencies-grid-v2',
   'ledgerline-users-grid',
   'ledgerline-permissions-grid',

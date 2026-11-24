@@ -8,3 +8,5 @@ backend/.env
 .DS_Store
 uploads/
 .vite/
+python/_cache_*.csv
+python/_import_movements_log.txt

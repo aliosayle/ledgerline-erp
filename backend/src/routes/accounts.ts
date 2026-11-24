@@ -7,6 +7,10 @@ import {
   updateAccount,
   deleteAccount,
 } from '../services/accountService';
+import {
+  getMovementStats,
+  listAccountMovements,
+} from '../services/accountMovementService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
@@ -32,6 +36,41 @@ router.get(
       excludeId: typeof req.query.excludeId === 'string' ? req.query.excludeId : null,
     });
     res.json({ success: true, data });
+  })
+);
+
+router.get(
+  '/movements/stats',
+  requirePermission('accounts:read'),
+  asyncHandler(async (_req, res: Response) => {
+    res.json({ success: true, data: await getMovementStats() });
+  })
+);
+
+router.get(
+  '/:id/movements',
+  requirePermission('accounts:read'),
+  asyncHandler(async (req, res: Response) => {
+    const account = await getAccountById(req.params.id);
+    if (!account) {
+      res.status(404).json({ success: false, error: 'Account not found' });
+      return;
+    }
+    const sort = typeof req.query.sort === 'string' ? req.query.sort : '';
+    const [sortField, sortDir] = sort.includes(':') ? sort.split(':') : [sort, 'asc'];
+    const data = await listAccountMovements({
+      accountId: req.params.id,
+      includeChildren:
+        req.query.includeChildren === '1' || req.query.includeChildren === 'true',
+      from: typeof req.query.from === 'string' ? req.query.from : null,
+      to: typeof req.query.to === 'string' ? req.query.to : null,
+      q: typeof req.query.q === 'string' ? req.query.q : null,
+      skip: req.query.skip ? Number(req.query.skip) : 0,
+      take: req.query.take ? Number(req.query.take) : 100,
+      sortField: sortField || 'entryDate',
+      sortOrder: sortDir === 'desc' ? 'desc' : 'asc',
+    });
+    res.json({ success: true, account, ...data });
   })
 );
 

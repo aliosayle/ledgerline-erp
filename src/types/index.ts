@@ -64,6 +64,51 @@ export interface Account {
   sortOrder: number;
 }
 
+/** Minerva SACCOUNT journal line mapped for ERP account movements. */
+export interface AccountMovement {
+  id: string;
+  journalId: string;
+  accountId?: string | null;
+  accountCode: string;
+  entryDate: string;
+  valueDate?: string | null;
+  docType?: number | null;
+  docTypeLabel?: string | null;
+  transNo?: string | null;
+  refNo?: string | null;
+  note?: string | null;
+  note2?: string | null;
+  currencyId?: string | null;
+  currencyCode?: string | null;
+  exchangeRate?: number | null;
+  debit: number;
+  credit: number;
+  debitLc: number;
+  creditLc: number;
+  amount: number;
+  balance?: number | null;
+  qty?: number | null;
+  postedBy?: string | null;
+  jobId?: string | null;
+  contactId?: string | null;
+  salesmanId?: string | null;
+  mgroupId?: string | null;
+  isClosing?: boolean;
+  edited?: string | null;
+  serverAt?: string | null;
+  autoNo?: string | null;
+}
+
+export interface AccountMovementSummary {
+  debit: number;
+  credit: number;
+  balance: number;
+  debitLc: number;
+  creditLc: number;
+  balanceLc: number;
+  count: number;
+}
+
 export interface AuditLog {
   id: string;
   userId?: string | null;

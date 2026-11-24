@@ -19,6 +19,7 @@ import currencyRoutes from './routes/currencies';
 import accountRoutes from './routes/accounts';
 import gridLayoutRoutes from './routes/gridLayouts';
 import { ensureGridLayoutsTable } from './services/gridLayoutService';
+import { ensureAccountMovementsTable } from './services/accountMovementService';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3010);
@@ -68,6 +69,7 @@ app.use(errorHandler);
 async function start() {
   await testConnection();
   await ensureGridLayoutsTable();
+  await ensureAccountMovementsTable();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Ledgerline API listening on 0.0.0.0:${PORT}${API_PREFIX}`);
   });

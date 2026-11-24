@@ -5,6 +5,7 @@ import DataGrid, {
   Form,
   Lookup,
   Popup,
+  Selection,
   Toolbar,
   Item as GridItem,
 } from 'devextreme-react/data-grid';
@@ -14,6 +15,8 @@ import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
+import { useTabs } from '../../contexts/TabContext';
+import { AccountMovementsPage } from './AccountMovementsPage';
 import {
   ErpActionsColumn,
   ErpGridChrome,
@@ -41,10 +44,30 @@ function parentLabel(row: Account) {
 }
 
 export function AccountsPage() {
+  const { addTab } = useTabs();
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const editingRowIdRef = useRef<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
+
+  const openMovements = useCallback(
+    (row: Account | undefined | null) => {
+      if (!row?.id) return;
+      addTab({
+        title: `${row.code} movements`,
+        path: `/accounts/${row.id}/movements`,
+        component: (
+          <AccountMovementsPage
+            accountId={row.id}
+            accountCode={row.code}
+            accountName={row.name}
+          />
+        ),
+        closable: true,
+      });
+    },
+    [addTab]
+  );
   const {
     layoutReady,
     pinned,
@@ -138,6 +161,11 @@ export function AccountsPage() {
         keyExpr="id"
         height="100%"
         onExporting={(e) => void onErpGridExporting(e, 'chart-of-accounts')}
+        onRowDblClick={(e) => openMovements(e.data as Account)}
+        onCellDblClick={(e) => {
+          if (e.column?.type === 'buttons') return;
+          openMovements(e.data as Account);
+        }}
         onContentReady={(e) => {
           applyPinToGrid(e.component);
           // Never let a saved layout hide Account code
@@ -206,6 +234,7 @@ export function AccountsPage() {
           searchPlaceholder="Search code or name…"
           stateStoringProps={stateStoringProps}
         />
+        <Selection mode="single" />
         <Editing mode="popup" allowAdding allowUpdating allowDeleting useIcons>
           <Popup
             title="Account"
@@ -275,6 +304,21 @@ export function AccountsPage() {
           <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
           <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
           <GridItem widget="dxButton" location="after" options={pinActionsToolbarOptions(pinned, togglePinned)} />
+          <GridItem
+            widget="dxButton"
+            location="after"
+            options={{
+              icon: 'detailslayout',
+              text: 'Movements',
+              hint: 'Open ledger movements for the selected account (or double-click a row)',
+              onClick: () => {
+                const keys = gridRef.current?.instance()?.getSelectedRowKeys?.() || [];
+                const key = keys[0];
+                const row = rows.find((r) => r.id === key) || gridRef.current?.instance()?.getSelectedRowsData?.()?.[0];
+                openMovements(row as Account);
+              },
+            }}
+          />
           <GridItem
             widget="dxButton"
             location="after"
