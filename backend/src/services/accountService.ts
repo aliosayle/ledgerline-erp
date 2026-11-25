@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
+import { toMysqlDate } from '../utils/mysqlDate';
 
 /** camelCase API ↔ snake_case DB (excluding parent/currency resolvers). */
 const ACCOUNT_FIELDS: Record<string, string> = {
@@ -64,6 +65,9 @@ const NUM_FIELDS = new Set([
   'autoBillingBegCounter',
   'sortOrder',
 ]);
+
+/** MySQL DATE columns — never write raw ISO timestamps. */
+const DATE_FIELDS = new Set(['startDate', 'endDate', 'autoBillingStartDate']);
 
 function map(row: any) {
   return {
@@ -242,6 +246,7 @@ function normalizeValue(key: string, value: any) {
     if (BOOL_FIELDS.has(key)) return false;
     return null;
   }
+  if (DATE_FIELDS.has(key)) return toMysqlDate(value);
   if (BOOL_FIELDS.has(key)) return Boolean(value);
   if (NUM_FIELDS.has(key)) {
     const n = Number(value);

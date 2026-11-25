@@ -29,8 +29,8 @@ import { cn } from '../../lib/utils';
 
 type AccountsView = 'accounts' | 'movements';
 
-const STORAGE_KEY = 'ledgerline-accounts-grid-v6';
-const FORCE_VISIBLE = ['code'];
+const STORAGE_KEY = 'ledgerline-accounts-grid-v7';
+const FORCE_VISIBLE = ['code', 'name', 'category', 'contact', 'phone', 'paymentDays', 'creditLimit'];
 const CONTROL_TYPES = [
   { value: 'receivable', text: 'Receivable' },
   { value: 'payable', text: 'Payable' },
@@ -650,39 +650,45 @@ export function AccountsPage() {
             <Column dataField="controlType" caption="Control" width={110} visible={false}>
               <Lookup dataSource={CONTROL_TYPES} valueExpr="value" displayExpr="text" allowClearing />
             </Column>
-            <Column dataField="category" caption="Category" visible={false} />
-            <Column dataField="contact" caption="Contact" visible={false} allowSearch={false} />
-            <Column dataField="phone" caption="Tel 1" visible={false} allowSearch={false} />
-            <Column dataField="email" caption="E-MAIL" visible={false} allowSearch={false} />
-            <Column dataField="address" caption="Address 1" visible={false} allowSearch={false} />
+            <Column dataField="category" caption="Category" width={100} allowHeaderFiltering />
+            <Column dataField="contact" caption="Contact" width={120} allowSearch />
+            <Column dataField="phone" caption="Tel 1" width={110} allowSearch />
+            <Column dataField="paymentDays" caption="Days" dataType="number" width={70} />
+            <Column
+              dataField="creditLimit"
+              caption="C. Limit"
+              dataType="number"
+              width={110}
+              format="#,##0.00"
+            />
+            <Column dataField="email" caption="E-MAIL" visible={false} showInColumnChooser allowSearch />
+            <Column dataField="address" caption="Address 1" visible={false} showInColumnChooser allowSearch={false} />
             <Column dataField="priceCategory" caption="Price Category" visible={false} showInColumnChooser />
-            <Column dataField="paymentDays" caption="Days" dataType="number" visible={false} />
-            <Column dataField="creditLimit" caption="C. Limit" dataType="number" visible={false} />
-            <Column dataField="discountPct" caption="Disc %" dataType="number" visible={false} />
-            <Column dataField="specialDiscountPct" caption="Special Disc %" dataType="number" visible={false} />
-            <Column dataField="startDate" caption="Starting Date" dataType="date" visible={false} />
-            <Column dataField="endDate" caption="Closing Date" dataType="date" visible={false} />
-            <Column dataField="defaultJob" caption="Default Job" visible={false} />
-            <Column dataField="defaultDepartment" caption="Default Depart." visible={false} />
-            <Column dataField="refNo" caption="Ref" visible={false} />
-            <Column dataField="link" caption="Link" visible={false} allowSearch={false} />
-            <Column dataField="regNo" caption="Reg. No" visible={false} />
-            <Column dataField="attention" caption="Attention" visible={false} allowSearch={false} />
-            <Column dataField="fax" caption="FAX" visible={false} allowSearch={false} />
-            <Column dataField="transactionType" caption="Transaction" visible={false} />
-            <Column dataField="bankInfo" caption="Bank Info" visible={false} allowSearch={false} />
-            <Column dataField="defaultBank" caption="Default Bank" visible={false} />
-            <Column dataField="autoBillingActive" caption="Auto Bill Active" dataType="boolean" visible={false} />
-            <Column dataField="autoBillingJob" visible={false} showInColumnChooser={false} allowExporting={false} />
-            <Column dataField="autoBillingLines" visible={false} showInColumnChooser={false} allowExporting={false} />
-            <Column dataField="autoBillingContact" visible={false} showInColumnChooser={false} allowExporting={false} />
-            <Column dataField="autoBillingBox" visible={false} showInColumnChooser={false} allowExporting={false} />
-            <Column dataField="autoBillingItem" visible={false} showInColumnChooser={false} allowExporting={false} />
-            <Column dataField="autoBillingStartDate" dataType="date" visible={false} showInColumnChooser={false} allowExporting={false} />
-            <Column dataField="autoBillingBegCounter" dataType="number" visible={false} showInColumnChooser={false} allowExporting={false} />
-            <Column dataField="jobObligatory" caption="Job Obligatory" dataType="boolean" visible={false} />
-            <Column dataField="departObligatory" caption="Dpart. Obligatory" dataType="boolean" visible={false} />
-            <Column dataField="contactObligatory" caption="Contact Obligatory" dataType="boolean" visible={false} />
+            <Column dataField="discountPct" caption="Disc %" dataType="number" visible={false} showInColumnChooser />
+            <Column dataField="specialDiscountPct" caption="Special Disc %" dataType="number" visible={false} showInColumnChooser />
+            <Column dataField="startDate" caption="Starting Date" dataType="date" visible={false} showInColumnChooser />
+            <Column dataField="endDate" caption="Closing Date" dataType="date" visible={false} showInColumnChooser />
+            <Column dataField="defaultJob" caption="Default Job" visible={false} showInColumnChooser />
+            <Column dataField="defaultDepartment" caption="Default Depart." visible={false} showInColumnChooser />
+            <Column dataField="refNo" caption="Ref" visible={false} showInColumnChooser />
+            <Column dataField="link" caption="Link" visible={false} showInColumnChooser allowSearch={false} />
+            <Column dataField="regNo" caption="Reg. No" visible={false} showInColumnChooser />
+            <Column dataField="attention" caption="Attention" visible={false} showInColumnChooser allowSearch={false} />
+            <Column dataField="fax" caption="FAX" visible={false} showInColumnChooser allowSearch={false} />
+            <Column dataField="transactionType" caption="Transaction" visible={false} showInColumnChooser />
+            <Column dataField="bankInfo" caption="Bank Info" visible={false} showInColumnChooser allowSearch={false} />
+            <Column dataField="defaultBank" caption="Default Bank" visible={false} showInColumnChooser />
+            <Column dataField="autoBillingActive" caption="Auto Bill Active" dataType="boolean" visible={false} showInColumnChooser />
+            <Column dataField="autoBillingJob" caption="Auto Bill Job" visible={false} showInColumnChooser />
+            <Column dataField="autoBillingLines" caption="Auto Bill Lines" visible={false} showInColumnChooser />
+            <Column dataField="autoBillingContact" caption="Auto Bill Contact" visible={false} showInColumnChooser />
+            <Column dataField="autoBillingBox" caption="Auto Bill Box" visible={false} showInColumnChooser />
+            <Column dataField="autoBillingItem" caption="Auto Bill Item" visible={false} showInColumnChooser />
+            <Column dataField="autoBillingStartDate" caption="Auto Bill Start" dataType="date" visible={false} showInColumnChooser />
+            <Column dataField="autoBillingBegCounter" caption="Auto Bill Beg Counter" dataType="number" visible={false} showInColumnChooser />
+            <Column dataField="jobObligatory" caption="Job Obligatory" dataType="boolean" visible={false} showInColumnChooser />
+            <Column dataField="departObligatory" caption="Dpart. Obligatory" dataType="boolean" visible={false} showInColumnChooser />
+            <Column dataField="contactObligatory" caption="Contact Obligatory" dataType="boolean" visible={false} showInColumnChooser />
             <Column
               dataField="sortOrder"
               caption="Sort"
