@@ -26,10 +26,9 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
-import { useTabs } from '../../contexts/TabContext';
 import { cn } from '../../lib/utils';
 
-type AccountsView = 'accounts' | 'movements';
+type AccountsView = 'accounts' | 'movements' | 'sales_orders';
 
 const STORAGE_KEY = 'ledgerline-accounts-grid-v7';
 const FORCE_VISIBLE = ['code', 'name', 'category', 'contact', 'phone', 'paymentDays', 'creditLimit'];
@@ -49,7 +48,6 @@ function parentLabel(row: Account) {
 }
 
 export function AccountsPage() {
-  const { addTab } = useTabs();
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [view, setView] = useState<AccountsView>('accounts');
@@ -64,6 +62,15 @@ export function AccountsPage() {
     }
     setSelectedAccount(row);
     setView('movements');
+  }, []);
+
+  const openSalesOrders = useCallback((row: Account | undefined | null) => {
+    if (!row?.id) {
+      toast.message('Select an account first');
+      return;
+    }
+    setSelectedAccount(row);
+    setView('sales_orders');
   }, []);
 
   const {
@@ -186,58 +193,6 @@ export function AccountsPage() {
     ? `${selectedAccount.code} — ${selectedAccount.name}`
     : 'Movements';
 
-  const movementsToolbarOptions = useMemo(
-    () => ({
-      icon: 'detailslayout',
-      text: 'Movements',
-      hint: 'Show ledger for the selected account (or double-click a row)',
-      onClick: () => {
-        const keys = gridRef.current?.instance()?.getSelectedRowKeys?.() || [];
-        const key = keys[0];
-        const row =
-          rows.find((r) => r.id === key) ||
-          (gridRef.current?.instance()?.getSelectedRowsData?.()?.[0] as Account | undefined) ||
-          selectedAccount;
-        openMovements(row);
-      },
-    }),
-    [rows, selectedAccount, openMovements]
-  );
-
-  const salesOrdersToolbarOptions = useMemo(
-    () => ({
-      icon: 'product',
-      text: 'Sales Orders',
-      hint: 'Sales orders for the selected account',
-      onClick: () => {
-        const keys = gridRef.current?.instance()?.getSelectedRowKeys?.() || [];
-        const key = keys[0];
-        const row =
-          rows.find((r) => r.id === key) ||
-          (gridRef.current?.instance()?.getSelectedRowsData?.()?.[0] as Account | undefined) ||
-          selectedAccount;
-        if (!row?.id) {
-          toast.message('Select an account first');
-          return;
-        }
-        addTab({
-          id: `sales-orders-${row.id}`,
-          title: `SO · ${row.code}`,
-          path: `/sales-orders/${row.code}`,
-          component: (
-            <SalesOrdersPage
-              customerAccountId={row.id}
-              customerCode={row.code}
-              customerName={row.name}
-            />
-          ),
-          closable: true,
-        });
-      },
-    }),
-    [rows, selectedAccount, addTab]
-  );
-
   const refreshToolbarOptions = useMemo(
     () => ({
       icon: 'refresh',
@@ -285,11 +240,31 @@ export function AccountsPage() {
       >
         {movementsLabel}
       </button>
+      <button
+        type="button"
+        onClick={() => openSalesOrders(selectedAccount)}
+        title={
+          selectedAccount
+            ? `Sales orders for ${selectedAccount.code}`
+            : 'Select an account first'
+        }
+        className={cn(
+          'rounded-md px-3 py-1 text-xs font-semibold tracking-wide transition',
+          view === 'sales_orders'
+            ? 'bg-brand-steel text-white'
+            : selectedAccount
+              ? 'text-brand-steel hover:bg-slate-100 hover:text-brand-ink'
+              : 'cursor-not-allowed text-slate-400'
+        )}
+      >
+        Sales Orders
+      </button>
     </div>
   );
 
   const showAccounts = view === 'accounts';
   const showMovements = view === 'movements' && Boolean(selectedAccount);
+  const showSalesOrders = view === 'sales_orders' && Boolean(selectedAccount);
 
   // Nested keep-alive: CoA grid stays mounted when opening movements so DX search/filters
   // remain the live session — not a remount that reloads a stale stateStoring snapshot.
@@ -628,8 +603,6 @@ export function AccountsPage() {
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={pinToolbarOptions} />
-              <GridItem widget="dxButton" location="after" options={movementsToolbarOptions} />
-              <GridItem widget="dxButton" location="after" options={salesOrdersToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshToolbarOptions} />
             </Toolbar>
             <Column
@@ -754,6 +727,22 @@ export function AccountsPage() {
             accountId={selectedAccount.id}
             accountCode={selectedAccount.code}
             accountName={selectedAccount.name}
+          />
+        </div>
+      ) : null}
+
+      {selectedAccount ? (
+        <div
+          className={cn('min-h-0 flex-1 flex flex-col', !showSalesOrders && 'hidden')}
+          hidden={!showSalesOrders}
+          {...(!showSalesOrders ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+          aria-hidden={!showSalesOrders}
+        >
+          <SalesOrdersPage
+            key={selectedAccount.id}
+            customerAccountId={selectedAccount.id}
+            customerCode={selectedAccount.code}
+            customerName={selectedAccount.name}
           />
         </div>
       ) : null}
