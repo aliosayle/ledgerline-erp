@@ -13,6 +13,7 @@ import type { SalesDocType, SalesOrder } from '../../types';
 import {
   ErpGridChrome,
   erpGridProps,
+  onErpGridExporting,
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
@@ -126,10 +127,12 @@ export function SalesOrdersPage({
             height="100%"
             onRowDblClick={(e) => openEdit(e.data as SalesOrder)}
             onContentReady={(e) => applyPinToGrid(e.component)}
+            onExporting={(e) => void onErpGridExporting(e, `sales-${docType}`)}
           >
             <ErpGridChrome
               storageKey={storageKey}
               defaultPageSize={50}
+              pageSizes={[25, 50, 100, 200, 500]}
               searchPlaceholder={`Search ${label}…`}
               stateStoringProps={stateStoringProps}
             />

@@ -1,11 +1,28 @@
-import { useCallback, useEffect, useState } from 'react';
-import DataGrid, { Column, Button as GridButton, Toolbar, Item as GridItem } from 'devextreme-react/data-grid';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import DataGrid, {
+  Column,
+  Selection,
+  Toolbar,
+  Item as GridItem,
+  Button as GridButton,
+} from 'devextreme-react/data-grid';
+import type { DataGridRef } from 'devextreme-react/data-grid';
 import TextBox from 'devextreme-react/text-box';
 import NumberBox from 'devextreme-react/number-box';
 import DateBox from 'devextreme-react/date-box';
 import SelectBox from 'devextreme-react/select-box';
+import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
+import type { Account, Currency } from '../../types';
+import {
+  ErpGridChrome,
+  erpGridProps,
+  onErpGridExporting,
+  pinActionsToolbarOptions,
+  useErpGridLayout,
+} from '../../lib/erpDataGrid';
+import { cn } from '../../lib/utils';
 
 type VoucherDocType =
   | 'receipt'
@@ -29,6 +46,12 @@ function today() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function todayFrom(v: Date | string) {
+  const d = v instanceof Date ? v : new Date(v);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export function VouchersPage({
   docType,
   partyAccountId,
@@ -42,23 +65,58 @@ export function VouchersPage({
 }) {
   const label = LABELS[docType] || docType;
   const isCheque = docType.includes('cheque');
+  const storageKey = `ledgerline-vouchers-${docType}-grid-v1`;
   const [rows, setRows] = useState<any[]>([]);
   const [mode, setMode] = useState<'list' | 'form'>('list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [cashAccounts, setCashAccounts] = useState<any[]>([]);
+  const [posting, setPosting] = useState(false);
+  const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const gridRef = useRef<DataGridRef>(null);
   const [form, setForm] = useState({
     docNo: '',
     refNo: '',
     voucherDate: today(),
+    partyAccountId,
+    partyCode: partyCode || '',
+    partyName: partyName || '',
     cashAccountId: '',
+    currencyId: '',
+    currRate: null as number | null,
     amount: 0,
     note: '',
     chequeNo: '',
     chequeBank: '',
     chequeDueDate: '',
+    status: 'draft',
     postedJournalId: null as string | null,
   });
+
+  const {
+    layoutReady,
+    pinned,
+    togglePinned,
+    applyPinToGrid,
+    stateStoringProps,
+    saveToolbarOptions,
+    resetToolbarOptions,
+  } = useErpGridLayout(storageKey, gridRef, true);
+
+  const accountStore = useMemo(
+    () =>
+      new CustomStore({
+        key: 'id',
+        useDefaultSearch: false,
+        byKey: async (key: string) => (await apiService.getAccount(String(key))).data,
+        load: async (opts) => {
+          const q = String(opts.searchValue ?? '').trim();
+          return (await apiService.searchAccounts(q, { limit: 40 })).data;
+        },
+      }),
+    []
+  );
+
+  const accountDisplay = (a: Account | null | undefined) => (a ? `${a.code} — ${a.name}` : '');
 
   const load = useCallback(async () => {
     try {
@@ -70,20 +128,23 @@ export function VouchersPage({
   }, [partyAccountId, docType]);
 
   useEffect(() => {
+    setMode('list');
+    setEditingId(null);
     void load();
-    void apiService.getAccounts().then((r) => {
-      const all = r.data || [];
-      setCashAccounts(
-        all.filter(
-          (a: any) =>
-            String(a.code || '').startsWith('53') ||
-            String(a.code || '').startsWith('51') ||
-            String(a.code || '').startsWith('70') ||
-            String(a.code || '').startsWith('60')
-        )
-      );
-    });
-  }, [load]);
+  }, [load, docType, partyAccountId]);
+
+  useEffect(() => {
+    void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
+  }, []);
+
+  useEffect(() => {
+    applyPinToGrid(gridRef.current?.instance());
+  }, [pinned, applyPinToGrid, rows, mode]);
+
+  const pinToolbarOptions = useMemo(
+    () => pinActionsToolbarOptions(pinned, togglePinned),
+    [pinned, togglePinned]
+  );
 
   const openNew = () => {
     setEditingId(null);
@@ -91,32 +152,48 @@ export function VouchersPage({
       docNo: '',
       refNo: '',
       voucherDate: today(),
+      partyAccountId,
+      partyCode: partyCode || '',
+      partyName: partyName || '',
       cashAccountId: '',
+      currencyId: '',
+      currRate: null,
       amount: 0,
       note: '',
       chequeNo: '',
       chequeBank: '',
       chequeDueDate: '',
+      status: 'draft',
       postedJournalId: null,
     });
     setMode('form');
   };
 
-  const openEdit = async (row: any) => {
+  const openEdit = (row: any) => {
     setEditingId(row.id);
     setForm({
       docNo: row.docNo || '',
       refNo: row.refNo || '',
       voucherDate: row.voucherDate || today(),
+      partyAccountId: row.partyAccountId || partyAccountId,
+      partyCode: row.partyCode || partyCode || '',
+      partyName: row.partyName || partyName || '',
       cashAccountId: row.cashAccountId || '',
+      currencyId: row.currencyId || '',
+      currRate: row.currRate ?? null,
       amount: Number(row.amount) || 0,
       note: row.note || '',
       chequeNo: row.chequeNo || '',
       chequeBank: row.chequeBank || '',
       chequeDueDate: row.chequeDueDate || '',
+      status: row.status || 'draft',
       postedJournalId: row.postedJournalId || null,
     });
     setMode('form');
+  };
+
+  const setField = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
+    setForm((f) => ({ ...f, [key]: value }));
   };
 
   const save = async () => {
@@ -124,16 +201,30 @@ export function VouchersPage({
     try {
       const body = {
         docType,
-        partyAccountId,
-        ...form,
+        partyAccountId: form.partyAccountId || partyAccountId,
+        docNo: form.docNo || null,
+        refNo: form.refNo || null,
+        voucherDate: form.voucherDate,
+        cashAccountId: form.cashAccountId || null,
+        currencyId: form.currencyId || null,
+        currRate: form.currRate,
         amount: Number(form.amount) || 0,
+        note: form.note || null,
+        chequeNo: form.chequeNo || null,
+        chequeBank: form.chequeBank || null,
+        chequeDueDate: form.chequeDueDate || null,
       };
       const res = editingId
         ? await apiService.updateVoucher(editingId, body)
         : await apiService.createVoucher(body);
       setEditingId(res.data.id);
-      setForm((f) => ({ ...f, postedJournalId: res.data.postedJournalId || null, docNo: res.data.docNo || f.docNo }));
-      toast.success('Saved');
+      setForm((f) => ({
+        ...f,
+        postedJournalId: res.data.postedJournalId || null,
+        docNo: res.data.docNo || f.docNo,
+        status: res.data.status || f.status,
+      }));
+      toast.success(editingId ? `${label} updated` : `${label} created`);
       await load();
       return res.data;
     } catch (e: any) {
@@ -145,88 +236,248 @@ export function VouchersPage({
   };
 
   const post = async () => {
-    setSaving(true);
+    if (form.postedJournalId) {
+      toast.message('Already posted to statement');
+      return;
+    }
+    setPosting(true);
     try {
       const saved = await save();
       if (!saved?.id) return;
       const res = await apiService.postVoucher(saved.id);
-      setForm((f) => ({ ...f, postedJournalId: res.data.postedJournalId }));
+      setForm((f) => ({
+        ...f,
+        postedJournalId: res.data.postedJournalId,
+        status: res.data.status || 'confirmed',
+      }));
       toast.success('Posted to statement');
       await load();
     } catch (e: any) {
       toast.error(e.message || 'Post failed');
     } finally {
-      setSaving(false);
+      setPosting(false);
     }
   };
 
+  const field = (lbl: string, child: ReactNode, className?: string) => (
+    <label className={cn('atlas-so-field', className)}>
+      <span className="atlas-so-label">{lbl}</span>
+      <span className="atlas-so-control">{child}</span>
+    </label>
+  );
+
+  const posted = Boolean(form.postedJournalId);
+  const cashLabel =
+    docType === 'credit_note' || docType === 'debit_note' ? 'P&L / Contra' : 'Cash / Bank';
+
   if (mode === 'form') {
-    const posted = Boolean(form.postedJournalId);
     return (
-      <div className="flex h-full min-h-0 flex-col bg-[#f4f6f8] p-3">
-        <div className="mb-2 flex items-center gap-2 border-b border-slate-200 pb-2">
-          <span className="text-xs font-semibold text-brand-ink">
-            {partyCode} — {partyName}
+      <div className="atlas-so-form flex h-full min-h-0 flex-col bg-[#f4f6f8]">
+        <div className="flex items-center gap-2 border-b border-slate-300 bg-brand-ink px-3 py-1.5 text-white">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-white/70">Party</span>
+          <span className="truncate text-xs font-semibold text-white/90">
+            {form.partyCode}
+            {form.partyName ? ` — ${form.partyName}` : ''}
           </span>
-          <span className="ml-auto text-sm font-bold text-red-500">{label}</span>
+          <span className="ml-auto flex items-center gap-2">
+            <span
+              className={cn(
+                'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                posted ? 'bg-emerald-500/20 text-emerald-200' : 'bg-white/10 text-white/80'
+              )}
+            >
+              {posted ? 'Posted' : form.status || 'draft'}
+            </span>
+            <span className="text-sm font-bold tracking-wide text-red-300">{label}</span>
+          </span>
         </div>
-        <div className="grid max-w-xl grid-cols-2 gap-2 text-xs">
-          <label className="flex flex-col gap-0.5">
-            <span className="font-semibold uppercase text-slate-500">No</span>
-            <TextBox value={form.docNo} height={24} stylingMode="outlined" onValueChanged={(e) => setForm((f) => ({ ...f, docNo: e.value || '' }))} />
-          </label>
-          <label className="flex flex-col gap-0.5">
-            <span className="font-semibold uppercase text-slate-500">Date</span>
-            <DateBox value={form.voucherDate} height={24} displayFormat="dd/MM/yyyy" stylingMode="outlined" onValueChanged={(e) => setForm((f) => ({ ...f, voucherDate: e.value ? todayFrom(e.value) : '' }))} />
-          </label>
-          <label className="col-span-2 flex flex-col gap-0.5">
-            <span className="font-semibold uppercase text-slate-500">Cash / Contra</span>
-            <SelectBox
-              dataSource={cashAccounts}
-              value={form.cashAccountId || null}
-              valueExpr="id"
-              displayExpr={(a: any) => (a ? `${a.code} — ${a.name}` : '')}
-              searchEnabled
-              height={24}
-              stylingMode="outlined"
-              onValueChanged={(e) => setForm((f) => ({ ...f, cashAccountId: e.value || '' }))}
-            />
-          </label>
-          <label className="flex flex-col gap-0.5">
-            <span className="font-semibold uppercase text-slate-500">Amount</span>
-            <NumberBox value={form.amount} height={24} stylingMode="outlined" onValueChanged={(e) => setForm((f) => ({ ...f, amount: Number(e.value) || 0 }))} />
-          </label>
-          <label className="flex flex-col gap-0.5">
-            <span className="font-semibold uppercase text-slate-500">Ref</span>
-            <TextBox value={form.refNo} height={24} stylingMode="outlined" onValueChanged={(e) => setForm((f) => ({ ...f, refNo: e.value || '' }))} />
-          </label>
-          {isCheque ? (
-            <>
-              <label className="flex flex-col gap-0.5">
-                <span className="font-semibold uppercase text-slate-500">Cheque No</span>
-                <TextBox value={form.chequeNo} height={24} stylingMode="outlined" onValueChanged={(e) => setForm((f) => ({ ...f, chequeNo: e.value || '' }))} />
-              </label>
-              <label className="flex flex-col gap-0.5">
-                <span className="font-semibold uppercase text-slate-500">Bank</span>
-                <TextBox value={form.chequeBank} height={24} stylingMode="outlined" onValueChanged={(e) => setForm((f) => ({ ...f, chequeBank: e.value || '' }))} />
-              </label>
-            </>
-          ) : null}
-          <label className="col-span-2 flex flex-col gap-0.5">
-            <span className="font-semibold uppercase text-slate-500">Note</span>
-            <TextBox value={form.note} height={24} stylingMode="outlined" onValueChanged={(e) => setForm((f) => ({ ...f, note: e.value || '' }))} />
-          </label>
+
+        <div className="atlas-so-header grid grid-cols-3 gap-x-3 gap-y-0.5 border-b border-slate-200 px-2 py-1.5">
+          <div className="flex flex-col gap-0.5">
+            {field(
+              'No',
+              <TextBox
+                value={form.docNo}
+                height={22}
+                stylingMode="outlined"
+                onValueChanged={(e) => setField('docNo', e.value || '')}
+              />
+            )}
+            {field(
+              'Ref',
+              <TextBox
+                value={form.refNo}
+                height={22}
+                stylingMode="outlined"
+                onValueChanged={(e) => setField('refNo', e.value || '')}
+              />
+            )}
+            {field(
+              'Date',
+              <DateBox
+                value={form.voucherDate}
+                height={22}
+                displayFormat="dd/MM/yyyy"
+                stylingMode="outlined"
+                openOnFieldClick
+                onValueChanged={(e) => setField('voucherDate', e.value ? todayFrom(e.value) : '')}
+              />
+            )}
+            {field(
+              'Amount',
+              <NumberBox
+                value={form.amount}
+                height={22}
+                stylingMode="outlined"
+                format="#,##0.00##"
+                showSpinButtons={false}
+                onValueChanged={(e) => setField('amount', Number(e.value) || 0)}
+              />
+            )}
+          </div>
+          <div className="flex flex-col gap-0.5">
+            {field(
+              cashLabel,
+              <SelectBox
+                dataSource={accountStore}
+                value={form.cashAccountId || null}
+                valueExpr="id"
+                displayExpr={accountDisplay}
+                searchEnabled
+                searchTimeout={200}
+                showClearButton
+                height={22}
+                stylingMode="outlined"
+                onValueChanged={(e) => setField('cashAccountId', e.value || '')}
+              />
+            )}
+            {field(
+              'Curr.',
+              <SelectBox
+                dataSource={currencies}
+                value={form.currencyId || null}
+                valueExpr="id"
+                displayExpr={(c: Currency) => (c ? c.code : '')}
+                searchEnabled
+                showClearButton
+                height={22}
+                stylingMode="outlined"
+                onValueChanged={(e) => setField('currencyId', e.value || '')}
+              />
+            )}
+            {field(
+              'Curr. Value',
+              <NumberBox
+                value={form.currRate}
+                height={22}
+                stylingMode="outlined"
+                showSpinButtons={false}
+                onValueChanged={(e) => setField('currRate', e.value)}
+              />
+            )}
+          </div>
+          <div className="flex flex-col gap-0.5">
+            {isCheque ? (
+              <>
+                {field(
+                  'Cheque No',
+                  <TextBox
+                    value={form.chequeNo}
+                    height={22}
+                    stylingMode="outlined"
+                    onValueChanged={(e) => setField('chequeNo', e.value || '')}
+                  />
+                )}
+                {field(
+                  'Bank',
+                  <TextBox
+                    value={form.chequeBank}
+                    height={22}
+                    stylingMode="outlined"
+                    onValueChanged={(e) => setField('chequeBank', e.value || '')}
+                  />
+                )}
+                {field(
+                  'Due Date',
+                  <DateBox
+                    value={form.chequeDueDate || null}
+                    height={22}
+                    displayFormat="dd/MM/yyyy"
+                    stylingMode="outlined"
+                    openOnFieldClick
+                    showClearButton
+                    onValueChanged={(e) =>
+                      setField('chequeDueDate', e.value ? todayFrom(e.value) : '')
+                    }
+                  />
+                )}
+              </>
+            ) : (
+              field(
+                'Note',
+                <TextBox
+                  value={form.note}
+                  height={22}
+                  stylingMode="outlined"
+                  onValueChanged={(e) => setField('note', e.value || '')}
+                />
+              )
+            )}
+          </div>
         </div>
-        <div className="mt-3 flex gap-2">
-          <button type="button" disabled={saving || posted} onClick={() => void save()} className="rounded bg-brand-ink px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
-            Save
-          </button>
-          <button type="button" disabled={saving || posted} onClick={() => void post()} className="rounded bg-brand-steel px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
-            {posted ? 'Posted' : 'Post to Statement'}
-          </button>
-          <button type="button" onClick={() => setMode('list')} className="rounded border border-slate-300 px-3 py-1 text-xs font-semibold">
-            Cancel
-          </button>
+
+        {isCheque ? (
+          <div className="border-b border-slate-200 px-2 py-1">
+            {field(
+              'Note',
+              <TextBox
+                value={form.note}
+                height={22}
+                stylingMode="outlined"
+                onValueChanged={(e) => setField('note', e.value || '')}
+              />,
+              'atlas-so-field-wide'
+            )}
+          </div>
+        ) : null}
+
+        <div className="mt-auto flex items-end gap-3 border-t border-slate-300 bg-white px-2 py-1.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={saving || posting || posted}
+                onClick={() => void save()}
+                className="rounded bg-brand-ink px-3 py-1 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+              >
+                {saving ? 'Saving…' : 'Save All'}
+              </button>
+              <button
+                type="button"
+                disabled={saving || posting || posted}
+                onClick={() => void post()}
+                className="rounded bg-brand-steel px-3 py-1 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
+              >
+                {posting ? 'Posting…' : posted ? 'Posted' : 'Post to Statement'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('list');
+                  setEditingId(null);
+                }}
+                className="rounded border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+          <div className="atlas-so-totals grid w-[200px] grid-cols-[1fr_auto] gap-x-2 gap-y-0.5 text-[11px]">
+            <span className="font-semibold text-brand-ink">Amount</span>
+            <span className="text-right font-bold tabular-nums">
+              {(Number(form.amount) || 0).toFixed(3)}
+            </span>
+          </div>
         </div>
       </div>
     );
@@ -234,40 +485,73 @@ export function VouchersPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col erp-grid-host">
-      <DataGrid dataSource={rows} keyExpr="id" height="100%" showBorders onRowDblClick={(e) => void openEdit(e.data)}>
-        <Toolbar>
-          <GridItem name="searchPanel" />
-          <GridItem widget="dxButton" location="after" options={{ icon: 'plus', text: 'New', onClick: openNew }} />
-          <GridItem widget="dxButton" location="after" options={{ icon: 'refresh', onClick: () => void load() }} />
-        </Toolbar>
-        <Column dataField="docNo" caption="No" width={100} />
-        <Column dataField="voucherDate" caption="Date" dataType="date" width={100} />
-        <Column dataField="amount" caption="Amount" dataType="number" format="#,##0.00" width={110} />
-        <Column dataField="status" caption="Status" width={90} />
-        <Column dataField="cashAccountCode" caption="Cash" width={100} />
-        <Column dataField="note" caption="Note" />
-        <Column type="buttons" width={88}>
-          <GridButton icon="edit" onClick={(e) => void openEdit(e.row?.data)} />
-          <GridButton
-            icon="trash"
-            onClick={async (e) => {
-              try {
-                await apiService.deleteVoucher(e.row?.data?.id);
-                toast.success('Deleted');
-                await load();
-              } catch (err: any) {
-                toast.error(err.message || 'Delete failed');
-              }
-            }}
-          />
-        </Column>
-      </DataGrid>
+      <div className={cn('min-h-0 flex-1', !layoutReady && 'opacity-0')}>
+        {layoutReady ? (
+          <DataGrid
+            ref={gridRef}
+            {...erpGridProps}
+            dataSource={rows}
+            keyExpr="id"
+            height="100%"
+            onRowDblClick={(e) => openEdit(e.data)}
+            onContentReady={(e) => applyPinToGrid(e.component)}
+            onExporting={(e) => void onErpGridExporting(e, `vouchers-${docType}`)}
+          >
+            <ErpGridChrome
+              storageKey={storageKey}
+              defaultPageSize={50}
+              pageSizes={[25, 50, 100, 200, 500]}
+              searchPlaceholder={`Search ${label}…`}
+              stateStoringProps={stateStoringProps}
+            />
+            <Selection mode="single" />
+            <Toolbar>
+              <GridItem name="searchPanel" />
+              <GridItem
+                widget="dxButton"
+                location="after"
+                options={{ icon: 'plus', text: 'New', onClick: openNew }}
+              />
+              <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={pinToolbarOptions} />
+              <GridItem
+                widget="dxButton"
+                location="after"
+                options={{ icon: 'refresh', onClick: () => void load() }}
+              />
+            </Toolbar>
+            <Column dataField="docNo" caption="No" width={120} />
+            <Column dataField="voucherDate" caption="Date" dataType="date" width={100} />
+            <Column dataField="partyCode" caption="Account" width={110} />
+            <Column dataField="partyName" caption="Name" />
+            <Column dataField="amount" caption="Amount" dataType="number" format="#,##0.00" width={110} />
+            <Column dataField="status" caption="Status" width={90} />
+            <Column dataField="currencyCode" caption="Curr" width={70} />
+            <Column dataField="cashAccountCode" caption="Cash" width={100} />
+            {isCheque ? <Column dataField="chequeNo" caption="Cheque" width={100} /> : null}
+            <Column dataField="note" caption="Note" />
+            <Column type="buttons" width={88} fixed={pinned} fixedPosition="right" caption="Actions">
+              <GridButton icon="edit" hint="Edit" onClick={(e) => openEdit(e.row?.data)} />
+              <GridButton
+                icon="trash"
+                hint="Delete"
+                onClick={async (e) => {
+                  try {
+                    await apiService.deleteVoucher(e.row?.data?.id);
+                    toast.success('Deleted');
+                    await load();
+                  } catch (err: any) {
+                    toast.error(err.message || 'Delete failed');
+                  }
+                }}
+              />
+            </Column>
+          </DataGrid>
+        ) : (
+          <div className="min-h-0 flex-1" />
+        )}
+      </div>
     </div>
   );
-}
-
-function todayFrom(v: Date | string) {
-  const d = v instanceof Date ? v : new Date(v);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
