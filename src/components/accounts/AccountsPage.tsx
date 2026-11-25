@@ -159,7 +159,7 @@ export function AccountsPage() {
       showDataBeforeSearch: true,
       showClearButton: true,
       wrapItemText: true,
-      placeholder: 'Search parent by code or name…',
+      placeholder: '',
       noDataText: 'No accounts found',
       dropDownOptions: { width: 460, maxHeight: 300 },
     }),
@@ -174,7 +174,7 @@ export function AccountsPage() {
       searchEnabled: true,
       searchExpr: ['code', 'name', 'sourceCode'],
       showClearButton: true,
-      placeholder: 'Currency',
+      placeholder: '',
     }),
     [currencies]
   );
@@ -388,7 +388,7 @@ export function AccountsPage() {
                   <FormItem
                     dataField="code"
                     isRequired
-                    editorOptions={{ maxLength: 32, placeholder: 'e.g. 4110001' }}
+                    editorOptions={{ maxLength: 32, placeholder: '' }}
                   >
                     <Label text="ACC #" />
                     <RequiredRule message="Required" />
@@ -396,7 +396,7 @@ export function AccountsPage() {
                   <FormItem
                     dataField="name"
                     isRequired
-                    editorOptions={{ maxLength: 255, placeholder: 'Account name' }}
+                    editorOptions={{ maxLength: 255, placeholder: '' }}
                   >
                     <Label text="Name" />
                     <RequiredRule message="Required" />
@@ -553,20 +553,32 @@ export function AccountsPage() {
                   </FormItem>
                 </GroupItem>
 
-                {/* Obligatory flags — single row under right */}
-                <GroupItem colCount={3} cssClass="atlas-acct-flags" caption=" ">
-                  <FormItem dataField="jobObligatory" editorType="dxCheckBox">
-                    <Label text="Job Obligatory" />
-                  </FormItem>
-                  <FormItem dataField="departObligatory" editorType="dxCheckBox">
-                    <Label text="Dpart. Obligatory" />
-                  </FormItem>
-                  <FormItem dataField="contactObligatory" editorType="dxCheckBox">
-                    <Label text="Contact Obligatory" />
-                  </FormItem>
-                  <FormItem dataField="isActive" editorType="dxCheckBox" colSpan={3}>
-                    <Label text="Account Active" />
-                  </FormItem>
+                {/* Obligatory flags — stacked under right, text on checkbox */}
+                <GroupItem colCount={1} cssClass="atlas-acct-flags" caption=" ">
+                  <FormItem
+                    dataField="jobObligatory"
+                    editorType="dxCheckBox"
+                    label={{ visible: false }}
+                    editorOptions={{ text: 'Job Obligatory' }}
+                  />
+                  <FormItem
+                    dataField="departObligatory"
+                    editorType="dxCheckBox"
+                    label={{ visible: false }}
+                    editorOptions={{ text: 'Dpart. Obligatory' }}
+                  />
+                  <FormItem
+                    dataField="contactObligatory"
+                    editorType="dxCheckBox"
+                    label={{ visible: false }}
+                    editorOptions={{ text: 'Contact Obligatory' }}
+                  />
+                  <FormItem
+                    dataField="isActive"
+                    editorType="dxCheckBox"
+                    label={{ visible: false }}
+                    editorOptions={{ text: 'Account Active' }}
+                  />
                 </GroupItem>
               </Form>
             </Editing>
