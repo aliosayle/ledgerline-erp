@@ -271,6 +271,39 @@ export async function listStockItems() {
   return rows.map(map);
 }
 
+export async function searchStockItems(q: string, limit = 40) {
+  await ensureStockItemsSchema();
+  const term = String(q || '').trim();
+  const lim = Math.min(100, Math.max(1, Number(limit) || 40));
+  if (!term) {
+    const rows = await executeQuery(
+      `SELECT * FROM stock_items WHERE is_active = 1 ORDER BY item_code ASC LIMIT ?`,
+      [lim]
+    );
+    return rows.map(map);
+  }
+  const safe = term.replace(/[%_]/g, '');
+  const like = `%${safe}%`;
+  const prefix = `${safe}%`;
+  const rows = await executeQuery(
+    `SELECT * FROM stock_items
+     WHERE is_active = 1
+       AND (item_code LIKE ?
+         OR description LIKE ?
+         OR IFNULL(description2, '') LIKE ?)
+     ORDER BY
+       CASE
+         WHEN item_code = ? THEN 0
+         WHEN item_code LIKE ? THEN 1
+         ELSE 2
+       END,
+       item_code ASC
+     LIMIT ?`,
+    [like, like, like, term, prefix, lim]
+  );
+  return rows.map(map);
+}
+
 export async function getStockItemById(id: string) {
   await ensureStockItemsSchema();
   const rows = await executeQuery(`SELECT * FROM stock_items WHERE id = ? LIMIT 1`, [id]);

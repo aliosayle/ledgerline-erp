@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import DataGrid, { Column, Editing, Toolbar, Item as GridItem } from 'devextreme-react/data-grid';
+import DataGrid, { Column, Editing, Lookup, Toolbar, Item as GridItem } from 'devextreme-react/data-grid';
 import SelectBox from 'devextreme-react/select-box';
 import DateBox from 'devextreme-react/date-box';
 import NumberBox from 'devextreme-react/number-box';
@@ -8,7 +8,7 @@ import CheckBox from 'devextreme-react/check-box';
 import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
-import type { Account, Currency, SalesOrder, SalesOrderLine } from '../../types';
+import type { Account, Currency, SalesOrder, SalesOrderLine, StockItem } from '../../types';
 import { cn } from '../../lib/utils';
 
 function todayIso() {
@@ -131,8 +131,35 @@ export function SalesOrderForm({
     status: 'draft' as SalesOrder['status'],
   });
   const [lines, setLines] = useState<SalesOrderLine[]>([blankLine(1), blankLine(2), blankLine(3)]);
+  const [stockItems, setStockItems] = useState<StockItem[]>([]);
 
   const totals = useMemo(() => sumLines(lines), [lines]);
+
+  const stockByCode = useMemo(() => {
+    const m = new Map<string, StockItem>();
+    for (const s of stockItems) m.set(s.itemCode, s);
+    return m;
+  }, [stockItems]);
+
+  const stockDisplay = useCallback((s: StockItem | null | undefined) => {
+    if (!s) return '';
+    return s.description ? `${s.itemCode} — ${s.description}` : s.itemCode;
+  }, []);
+
+  const applyStockToLine = useCallback(
+    (rowData: Record<string, unknown>, itemCode: string | null | undefined) => {
+      const code = String(itemCode || '').trim();
+      rowData.itemCode = code;
+      const item = code ? stockByCode.get(code) : undefined;
+      if (!item) return;
+      rowData.description = item.description || '';
+      rowData.price = Number(item.price) || 0;
+      rowData.vatPct = Number(item.vatPct) || 0;
+      if (item.pack != null && Number(item.pack) > 0) rowData.pack = Number(item.pack);
+      if (item.warehouse) rowData.warehouse = item.warehouse;
+    },
+    [stockByCode]
+  );
 
   const accountStore = useMemo(
     () =>
@@ -157,6 +184,16 @@ export function SalesOrderForm({
 
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
+  }, []);
+
+  useEffect(() => {
+    void apiService
+      .getStockItems()
+      .then((r) => {
+        const rows = (r.data || []) as StockItem[];
+        setStockItems(rows.filter((s) => s.isActive !== false));
+      })
+      .catch((e: any) => toast.error(e.message || 'Failed to load stock items'));
   }, []);
 
   useEffect(() => {
@@ -539,7 +576,22 @@ export function SalesOrderForm({
           <Toolbar>
             <GridItem name="addRowButton" />
           </Toolbar>
-          <Column dataField="itemCode" caption="ITEM" width={90} />
+          <Column
+            dataField="itemCode"
+            caption="ITEM"
+            width={110}
+            setCellValue={(rowData, value) => applyStockToLine(rowData as Record<string, unknown>, value)}
+          >
+            <Lookup
+              dataSource={stockItems}
+              valueExpr="itemCode"
+              displayExpr={stockDisplay}
+              searchEnabled
+              searchExpr={['itemCode', 'description', 'description2']}
+              showClearButton
+              allowClearing
+            />
+          </Column>
           <Column dataField="description" caption="Description" minWidth={140} />
           <Column dataField="qty" caption="QTY" dataType="number" width={70} />
           <Column dataField="frac" caption="FRAC" dataType="number" width={60} />

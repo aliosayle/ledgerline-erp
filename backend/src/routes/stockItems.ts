@@ -4,6 +4,7 @@ import {
   deleteStockItem,
   getStockItemById,
   listStockItems,
+  searchStockItems,
   updateStockItem,
 } from '../services/stockItemService';
 import { writeAuditLog } from '../services/auditService';
@@ -15,15 +16,25 @@ router.use(authenticateToken);
 
 router.get(
   '/',
-  requirePermission('stock:read'),
+  requirePermission('stock:read', 'sales_orders:read'),
   asyncHandler(async (_req, res: Response) => {
     res.json({ success: true, data: await listStockItems() });
   })
 );
 
 router.get(
+  '/search',
+  requirePermission('stock:read', 'sales_orders:read'),
+  asyncHandler(async (req, res: Response) => {
+    const q = String(req.query.q ?? '');
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 40));
+    res.json({ success: true, data: await searchStockItems(q, limit) });
+  })
+);
+
+router.get(
   '/:id',
-  requirePermission('stock:read'),
+  requirePermission('stock:read', 'sales_orders:read'),
   asyncHandler(async (req, res: Response) => {
     const row = await getStockItemById(req.params.id);
     if (!row) {

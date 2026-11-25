@@ -255,6 +255,16 @@ class ApiService {
     return this.request<{ success: boolean; data: any[] }>('/stock-items');
   }
 
+  searchStockItems(q: string, opts?: { limit?: number }) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (opts?.limit != null) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-items/search${qs ? `?${qs}` : ''}`
+    );
+  }
+
   getStockItem(id: string) {
     return this.request<{ success: boolean; data: any }>(
       `/stock-items/${encodeURIComponent(id)}`
