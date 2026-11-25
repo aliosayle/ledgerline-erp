@@ -512,73 +512,74 @@ export function AccountsPage() {
                   </FormItem>
                 </GroupItem>
 
-                {/* Auto Billing — under left */}
-                <GroupItem colCount={1} caption="Auto Billing" cssClass="atlas-acct-autobill">
-                  <FormItem dataField="autoBillingActive" editorType="dxCheckBox">
-                    <Label text="Active" />
-                  </FormItem>
-                  <FormItem dataField="autoBillingJob" editorOptions={{ maxLength: 100 }}>
-                    <Label text="Job" />
-                  </FormItem>
-                  <FormItem dataField="autoBillingLines" editorOptions={{ maxLength: 100 }}>
-                    <Label text="Lines" />
-                  </FormItem>
-                  <FormItem dataField="autoBillingContact" editorOptions={{ maxLength: 255 }}>
-                    <Label text="Contact" />
-                  </FormItem>
-                  <FormItem dataField="autoBillingBox" editorOptions={{ maxLength: 100 }}>
-                    <Label text="Box" />
-                  </FormItem>
-                  <FormItem dataField="autoBillingItem" editorOptions={{ maxLength: 100 }}>
-                    <Label text="Item" />
-                  </FormItem>
-                  <FormItem
-                    dataField="autoBillingStartDate"
-                    editorType="dxDateBox"
-                    editorOptions={{
-                      displayFormat: 'dd/MM/yyyy',
-                      openOnFieldClick: true,
-                      showClearButton: true,
-                      width: '100%',
-                    }}
-                  >
-                    <Label text="Start Date" />
-                  </FormItem>
-                  <FormItem
-                    dataField="autoBillingBegCounter"
-                    editorType="dxNumberBox"
-                    editorOptions={{ format: '#,##0.####', showSpinButtons: false, width: '100%' }}
-                  >
-                    <Label text="Beg Counter" />
-                  </FormItem>
-                </GroupItem>
+                {/* Bottom row: Auto Billing | Obligatory — one spanning group so tops stay aligned */}
+                <GroupItem colCount={2} colSpan={2} cssClass="atlas-acct-bottom-row">
+                  <GroupItem colCount={1} caption="Auto Billing" cssClass="atlas-acct-autobill">
+                    <FormItem dataField="autoBillingActive" editorType="dxCheckBox">
+                      <Label text="Active" />
+                    </FormItem>
+                    <FormItem dataField="autoBillingJob" editorOptions={{ maxLength: 100 }}>
+                      <Label text="Job" />
+                    </FormItem>
+                    <FormItem dataField="autoBillingLines" editorOptions={{ maxLength: 100 }}>
+                      <Label text="Lines" />
+                    </FormItem>
+                    <FormItem dataField="autoBillingContact" editorOptions={{ maxLength: 255 }}>
+                      <Label text="Contact" />
+                    </FormItem>
+                    <FormItem dataField="autoBillingBox" editorOptions={{ maxLength: 100 }}>
+                      <Label text="Box" />
+                    </FormItem>
+                    <FormItem dataField="autoBillingItem" editorOptions={{ maxLength: 100 }}>
+                      <Label text="Item" />
+                    </FormItem>
+                    <FormItem
+                      dataField="autoBillingStartDate"
+                      editorType="dxDateBox"
+                      editorOptions={{
+                        displayFormat: 'dd/MM/yyyy',
+                        openOnFieldClick: true,
+                        showClearButton: true,
+                        width: '100%',
+                      }}
+                    >
+                      <Label text="Start Date" />
+                    </FormItem>
+                    <FormItem
+                      dataField="autoBillingBegCounter"
+                      editorType="dxNumberBox"
+                      editorOptions={{ format: '#,##0.####', showSpinButtons: false, width: '100%' }}
+                    >
+                      <Label text="Beg Counter" />
+                    </FormItem>
+                  </GroupItem>
 
-                {/* Obligatory flags — stacked under right, text on checkbox */}
-                <GroupItem colCount={1} cssClass="atlas-acct-flags" caption=" ">
-                  <FormItem
-                    dataField="jobObligatory"
-                    editorType="dxCheckBox"
-                    label={{ visible: false }}
-                    editorOptions={{ text: 'Job Obligatory' }}
-                  />
-                  <FormItem
-                    dataField="departObligatory"
-                    editorType="dxCheckBox"
-                    label={{ visible: false }}
-                    editorOptions={{ text: 'Dpart. Obligatory' }}
-                  />
-                  <FormItem
-                    dataField="contactObligatory"
-                    editorType="dxCheckBox"
-                    label={{ visible: false }}
-                    editorOptions={{ text: 'Contact Obligatory' }}
-                  />
-                  <FormItem
-                    dataField="isActive"
-                    editorType="dxCheckBox"
-                    label={{ visible: false }}
-                    editorOptions={{ text: 'Account Active' }}
-                  />
+                  <GroupItem colCount={1} cssClass="atlas-acct-flags" caption=" ">
+                    <FormItem
+                      dataField="jobObligatory"
+                      editorType="dxCheckBox"
+                      label={{ visible: false }}
+                      editorOptions={{ text: 'Job Obligatory' }}
+                    />
+                    <FormItem
+                      dataField="departObligatory"
+                      editorType="dxCheckBox"
+                      label={{ visible: false }}
+                      editorOptions={{ text: 'Dpart. Obligatory' }}
+                    />
+                    <FormItem
+                      dataField="contactObligatory"
+                      editorType="dxCheckBox"
+                      label={{ visible: false }}
+                      editorOptions={{ text: 'Contact Obligatory' }}
+                    />
+                    <FormItem
+                      dataField="isActive"
+                      editorType="dxCheckBox"
+                      label={{ visible: false }}
+                      editorOptions={{ text: 'Account Active' }}
+                    />
+                  </GroupItem>
                 </GroupItem>
               </Form>
             </Editing>

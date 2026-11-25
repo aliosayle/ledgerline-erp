@@ -259,18 +259,24 @@ body {
 .ledgerline-account-popup .atlas-acct-col {
   padding: 0 3px !important;
 }
-/* Bottom row: Auto Billing | Obligatory — top-align both panels */
-.ledgerline-account-popup .dx-form .dx-layout-manager .dx-box-item:has(.atlas-acct-autobill),
-.ledgerline-account-popup .dx-form .dx-layout-manager .dx-box-item:has(.atlas-acct-flags) {
-  align-self: flex-start !important;
-  vertical-align: top !important;
+/* Nested bottom row keeps Auto Billing + flags top-aligned without touching main columns */
+.ledgerline-account-popup .atlas-acct-bottom-row {
+  margin-top: 6px;
+  width: 100%;
+}
+.ledgerline-account-popup .atlas-acct-bottom-row > .dx-form-group-content,
+.ledgerline-account-popup .atlas-acct-bottom-row .dx-layout-manager {
+  padding: 0 !important;
+}
+.ledgerline-account-popup .atlas-acct-bottom-row > .dx-form-group-content > .dx-layout-manager > .dx-widget > .dx-collection,
+.ledgerline-account-popup .atlas-acct-bottom-row .dx-box.dx-box-row {
+  align-items: flex-start !important;
 }
 .ledgerline-account-popup .atlas-acct-autobill {
-  margin-top: 4px;
+  margin-top: 0;
   border: 1px solid #9aabbc;
   background: #fff;
   padding: 2px 4px 3px !important;
-  align-self: flex-start !important;
 }
 .ledgerline-account-popup .atlas-acct-autobill .dx-form-group-caption {
   color: #141820;
@@ -282,9 +288,8 @@ body {
   margin-bottom: 2px;
 }
 .ledgerline-account-popup .atlas-acct-flags {
-  margin-top: 4px;
+  margin-top: 0;
   padding: 6px 8px !important;
-  align-self: flex-start !important;
   border: 1px solid #c5d0db;
   background: #fff;
   min-width: 180px;
@@ -318,8 +323,4 @@ body {
 }
 .ledgerline-account-popup .dx-form .dx-box-flex {
   gap: 0 !important;
-  align-items: flex-start !important;
-}
-.ledgerline-account-popup .dx-form .dx-box.dx-box-row {
-  align-items: flex-start !important;
 }
