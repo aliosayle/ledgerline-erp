@@ -60,6 +60,53 @@ export interface Account {
   email?: string | null;
   address?: string | null;
   category?: string | null;
+  /** Minerva PRICETYPE / PRICEGROUP */
+  priceCategory?: string | null;
+  /** Minerva DAYS */
+  paymentDays?: number | null;
+  /** Minerva CREDITLIMIT */
+  creditLimit?: number | null;
+  /** Minerva DISCOUNT */
+  discountPct?: number | null;
+  /** Minerva SPDISC */
+  specialDiscountPct?: number | null;
+  /** Minerva STARTDATE */
+  startDate?: string | null;
+  /** Minerva ENDDATE */
+  endDate?: string | null;
+  /** Minerva JOB */
+  defaultJob?: string | null;
+  /** Minerva DEPARTMENT1 */
+  defaultDepartment?: string | null;
+  /** Minerva REF */
+  refNo?: string | null;
+  link?: string | null;
+  /** Minerva DOCNO */
+  regNo?: string | null;
+  /** Minerva ATTENTION */
+  attention?: string | null;
+  /** Minerva FAX */
+  fax?: string | null;
+  /** Minerva ENTYPE-ish */
+  transactionType?: string | null;
+  /** Minerva BANKNOTE / bank label */
+  bankInfo?: string | null;
+  /** Minerva BANKNAME / BANKACC */
+  defaultBank?: string | null;
+  autoBillingActive?: boolean;
+  autoBillingJob?: string | null;
+  autoBillingLines?: string | null;
+  autoBillingContact?: string | null;
+  autoBillingBox?: string | null;
+  autoBillingItem?: string | null;
+  autoBillingStartDate?: string | null;
+  autoBillingBegCounter?: number | null;
+  /** Minerva OBLJOB */
+  jobObligatory?: boolean;
+  /** Minerva OBLDEPART */
+  departObligatory?: boolean;
+  /** Minerva OBLCONTACT */
+  contactObligatory?: boolean;
   description?: string | null;
   sortOrder: number;
 }

@@ -1,6 +1,70 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 
+/** camelCase API ↔ snake_case DB (excluding parent/currency resolvers). */
+const ACCOUNT_FIELDS: Record<string, string> = {
+  code: 'code',
+  name: 'name',
+  level: 'level',
+  isHeader: 'is_header',
+  isActive: 'is_active',
+  controlType: 'control_type',
+  contact: 'contact',
+  phone: 'phone',
+  email: 'email',
+  address: 'address',
+  category: 'category',
+  priceCategory: 'price_category',
+  paymentDays: 'payment_days',
+  creditLimit: 'credit_limit',
+  discountPct: 'discount_pct',
+  specialDiscountPct: 'special_discount_pct',
+  startDate: 'start_date',
+  endDate: 'end_date',
+  defaultJob: 'default_job',
+  defaultDepartment: 'default_department',
+  refNo: 'ref_no',
+  link: 'link',
+  regNo: 'reg_no',
+  attention: 'attention',
+  fax: 'fax',
+  transactionType: 'transaction_type',
+  bankInfo: 'bank_info',
+  defaultBank: 'default_bank',
+  autoBillingActive: 'auto_billing_active',
+  autoBillingJob: 'auto_billing_job',
+  autoBillingLines: 'auto_billing_lines',
+  autoBillingContact: 'auto_billing_contact',
+  autoBillingBox: 'auto_billing_box',
+  autoBillingItem: 'auto_billing_item',
+  autoBillingStartDate: 'auto_billing_start_date',
+  autoBillingBegCounter: 'auto_billing_beg_counter',
+  jobObligatory: 'job_obligatory',
+  departObligatory: 'depart_obligatory',
+  contactObligatory: 'contact_obligatory',
+  description: 'description',
+  sortOrder: 'sort_order',
+};
+
+const BOOL_FIELDS = new Set([
+  'isHeader',
+  'isActive',
+  'autoBillingActive',
+  'jobObligatory',
+  'departObligatory',
+  'contactObligatory',
+]);
+
+const NUM_FIELDS = new Set([
+  'level',
+  'paymentDays',
+  'creditLimit',
+  'discountPct',
+  'specialDiscountPct',
+  'autoBillingBegCounter',
+  'sortOrder',
+]);
+
 function map(row: any) {
   return {
     // `id` is required for authenticated mutations; never shown in grids/exports.
@@ -21,6 +85,36 @@ function map(row: any) {
     email: row.email || null,
     address: row.address || null,
     category: row.category || null,
+    priceCategory: row.price_category || null,
+    paymentDays: row.payment_days != null ? Number(row.payment_days) : null,
+    creditLimit: row.credit_limit != null ? Number(row.credit_limit) : null,
+    discountPct: row.discount_pct != null ? Number(row.discount_pct) : null,
+    specialDiscountPct:
+      row.special_discount_pct != null ? Number(row.special_discount_pct) : null,
+    startDate: row.start_date || null,
+    endDate: row.end_date || null,
+    defaultJob: row.default_job || null,
+    defaultDepartment: row.default_department || null,
+    refNo: row.ref_no || null,
+    link: row.link || null,
+    regNo: row.reg_no || null,
+    attention: row.attention || null,
+    fax: row.fax || null,
+    transactionType: row.transaction_type || null,
+    bankInfo: row.bank_info || null,
+    defaultBank: row.default_bank || null,
+    autoBillingActive: Boolean(row.auto_billing_active),
+    autoBillingJob: row.auto_billing_job || null,
+    autoBillingLines: row.auto_billing_lines || null,
+    autoBillingContact: row.auto_billing_contact || null,
+    autoBillingBox: row.auto_billing_box || null,
+    autoBillingItem: row.auto_billing_item || null,
+    autoBillingStartDate: row.auto_billing_start_date || null,
+    autoBillingBegCounter:
+      row.auto_billing_beg_counter != null ? Number(row.auto_billing_beg_counter) : null,
+    jobObligatory: Boolean(row.job_obligatory),
+    departObligatory: Boolean(row.depart_obligatory),
+    contactObligatory: Boolean(row.contact_obligatory),
     description: row.description,
     sortOrder: row.sort_order,
     createdAt: row.created_at,
@@ -142,7 +236,21 @@ async function resolveCurrencyId(
   return row?.id || null;
 }
 
-export async function createAccount(data: {
+function normalizeValue(key: string, value: any) {
+  if (value === undefined) return undefined;
+  if (value === '' || value === null) {
+    if (BOOL_FIELDS.has(key)) return false;
+    return null;
+  }
+  if (BOOL_FIELDS.has(key)) return Boolean(value);
+  if (NUM_FIELDS.has(key)) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return value;
+}
+
+type AccountWrite = {
   code: string;
   name: string;
   parentId?: string | null;
@@ -158,83 +266,80 @@ export async function createAccount(data: {
   email?: string | null;
   address?: string | null;
   category?: string | null;
+  priceCategory?: string | null;
+  paymentDays?: number | null;
+  creditLimit?: number | null;
+  discountPct?: number | null;
+  specialDiscountPct?: number | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  defaultJob?: string | null;
+  defaultDepartment?: string | null;
+  refNo?: string | null;
+  link?: string | null;
+  regNo?: string | null;
+  attention?: string | null;
+  fax?: string | null;
+  transactionType?: string | null;
+  bankInfo?: string | null;
+  defaultBank?: string | null;
+  autoBillingActive?: boolean;
+  autoBillingJob?: string | null;
+  autoBillingLines?: string | null;
+  autoBillingContact?: string | null;
+  autoBillingBox?: string | null;
+  autoBillingItem?: string | null;
+  autoBillingStartDate?: string | null;
+  autoBillingBegCounter?: number | null;
+  jobObligatory?: boolean;
+  departObligatory?: boolean;
+  contactObligatory?: boolean;
   description?: string;
   sortOrder?: number;
-}) {
+};
+
+export async function createAccount(data: AccountWrite) {
   const id = uuidv4();
   const parent_id = await resolveParentId(data.parentId, data.parentCode);
   const currency_id = await resolveCurrencyId(data.currencyId, data.currencyCode);
+
+  const extraKeys = Object.keys(ACCOUNT_FIELDS).filter((k) => k !== 'code' && k !== 'name');
+  const extraCols = extraKeys.map((k) => ACCOUNT_FIELDS[k]);
+  const allCols = ['id', 'code', 'name', 'parent_id', 'currency_id', ...extraCols];
+  const values: any[] = [
+    id,
+    data.code,
+    data.name,
+    parent_id,
+    currency_id,
+    ...extraKeys.map((k) => {
+      const raw = (data as any)[k];
+      if (raw === undefined) {
+        if (BOOL_FIELDS.has(k)) return k === 'isActive' ? true : false;
+        if (k === 'level') return 1;
+        if (k === 'sortOrder') return 0;
+        return null;
+      }
+      return normalizeValue(k, raw);
+    }),
+  ];
+
   await executeQuery(
-    `INSERT INTO accounts
-      (id, code, name, parent_id, currency_id, level, is_header, is_active,
-       control_type, contact, phone, email, address, category, description, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      data.code,
-      data.name,
-      parent_id,
-      currency_id,
-      data.level ?? 1,
-      data.isHeader ?? false,
-      data.isActive ?? true,
-      data.controlType || null,
-      data.contact || null,
-      data.phone || null,
-      data.email || null,
-      data.address || null,
-      data.category || null,
-      data.description || null,
-      data.sortOrder ?? 0,
-    ]
+    `INSERT INTO accounts (${allCols.join(', ')})
+     VALUES (${allCols.map(() => '?').join(', ')})`,
+    values
   );
   const rows = await executeQuery(`${SELECT_ACCOUNT} WHERE a.id = ?`, [id]);
   return map(rows[0]);
 }
 
-export async function updateAccount(
-  id: string,
-  data: Partial<{
-    code: string;
-    name: string;
-    parentId: string | null;
-    parentCode: string | null;
-    currencyId: string | null;
-    currencyCode: string | null;
-    level: number;
-    isHeader: boolean;
-    isActive: boolean;
-    controlType: string | null;
-    contact: string | null;
-    phone: string | null;
-    email: string | null;
-    address: string | null;
-    category: string | null;
-    description: string;
-    sortOrder: number;
-  }>
-) {
+export async function updateAccount(id: string, data: Partial<AccountWrite>) {
   const fields: string[] = [];
   const params: any[] = [];
-  const mapField: Record<string, string> = {
-    code: 'code',
-    name: 'name',
-    level: 'level',
-    isHeader: 'is_header',
-    isActive: 'is_active',
-    controlType: 'control_type',
-    contact: 'contact',
-    phone: 'phone',
-    email: 'email',
-    address: 'address',
-    category: 'category',
-    description: 'description',
-    sortOrder: 'sort_order',
-  };
-  for (const [k, col] of Object.entries(mapField)) {
+  for (const [k, col] of Object.entries(ACCOUNT_FIELDS)) {
     if ((data as any)[k] !== undefined) {
       fields.push(`${col} = ?`);
-      params.push((data as any)[k]);
+      params.push(normalizeValue(k, (data as any)[k]));
     }
   }
   if (data.parentId !== undefined || data.parentCode !== undefined) {

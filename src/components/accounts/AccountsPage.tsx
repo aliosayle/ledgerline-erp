@@ -11,7 +11,7 @@ import DataGrid, {
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import DxDataGrid from 'devextreme/ui/data_grid';
-import { Item as FormItem, Label, RequiredRule } from 'devextreme-react/form';
+import { Item as FormItem, GroupItem, EmptyItem, Label, RequiredRule } from 'devextreme-react/form';
 import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
@@ -306,6 +306,10 @@ export function AccountsPage() {
               e.data.isHeader = false;
               e.data.level = 1;
               e.data.sortOrder = 0;
+              e.data.autoBillingActive = false;
+              e.data.jobObligatory = false;
+              e.data.departObligatory = false;
+              e.data.contactObligatory = false;
             }}
             onEditCanceled={() => {
               editingRowIdRef.current = null;
@@ -356,14 +360,14 @@ export function AccountsPage() {
             <Selection mode="single" />
             <Editing mode="popup" allowAdding allowUpdating allowDeleting useIcons>
               <Popup
-                title="Account"
+                title="New/Edit Account Info"
                 showTitle
-                width={780}
+                width={960}
                 height="auto"
-                maxHeight={480}
+                maxHeight="92vh"
                 dragEnabled
                 showCloseButton
-                wrapperAttr={{ class: 'ledgerline-account-popup' }}
+                wrapperAttr={{ class: 'ledgerline-account-popup atlas-account-form' }}
               />
               <Form
                 colCount={2}
@@ -373,46 +377,212 @@ export function AccountsPage() {
                 showColonAfterLabel={false}
                 alignItemLabels
               >
-                <FormItem dataField="code" isRequired editorOptions={{ maxLength: 32, placeholder: 'e.g. 4110001' }}>
-                  <Label text="Code" />
-                  <RequiredRule message="Required" />
-                </FormItem>
-                <FormItem dataField="name" isRequired editorOptions={{ maxLength: 255, placeholder: 'Account name' }}>
-                  <Label text="Name" />
-                  <RequiredRule message="Required" />
-                </FormItem>
-                <FormItem
-                  dataField="parentId"
-                  editorType="dxSelectBox"
-                  editorOptions={parentEditorOptions}
-                  colSpan={2}
-                >
-                  <Label text="Parent" />
-                </FormItem>
-                <FormItem dataField="currencyId" editorType="dxSelectBox" editorOptions={currencyEditorOptions}>
-                  <Label text="Currency" />
-                </FormItem>
-                <FormItem
-                  dataField="level"
-                  editorType="dxNumberBox"
-                  editorOptions={{ min: 1, max: 20, showSpinButtons: true, width: '100%' }}
-                >
-                  <Label text="Level" />
-                </FormItem>
-                <FormItem dataField="isHeader" editorType="dxCheckBox">
-                  <Label text="Header" />
-                </FormItem>
-                <FormItem dataField="isActive" editorType="dxCheckBox">
-                  <Label text="Active" />
-                </FormItem>
-                <FormItem
-                  dataField="description"
-                  editorType="dxTextBox"
-                  colSpan={2}
-                  editorOptions={{ maxLength: 2000, placeholder: 'Notes (optional)' }}
-                >
-                  <Label text="Notes" />
-                </FormItem>
+                {/* Left column — primary account / commercial terms */}
+                <GroupItem colCount={1} cssClass="atlas-acct-col atlas-acct-col-left">
+                  <FormItem dataField="isHeader" editorType="dxCheckBox" cssClass="atlas-acct-key">
+                    <Label text="Main" />
+                  </FormItem>
+                  <FormItem
+                    dataField="parentId"
+                    editorType="dxSelectBox"
+                    editorOptions={parentEditorOptions}
+                    cssClass="atlas-acct-key"
+                  >
+                    <Label text="Main Acc#" />
+                  </FormItem>
+                  <FormItem
+                    dataField="code"
+                    isRequired
+                    cssClass="atlas-acct-key"
+                    editorOptions={{ maxLength: 32, placeholder: 'e.g. 4110001' }}
+                  >
+                    <Label text="ACC #" />
+                    <RequiredRule message="Required" />
+                  </FormItem>
+                  <FormItem
+                    dataField="name"
+                    isRequired
+                    cssClass="atlas-acct-key"
+                    editorOptions={{ maxLength: 255, placeholder: 'Account name' }}
+                  >
+                    <Label text="Name" />
+                    <RequiredRule message="Required" />
+                  </FormItem>
+                  <FormItem
+                    dataField="currencyId"
+                    editorType="dxSelectBox"
+                    editorOptions={currencyEditorOptions}
+                    cssClass="atlas-acct-key"
+                  >
+                    <Label text="Currency" />
+                  </FormItem>
+                  <FormItem dataField="priceCategory" editorOptions={{ maxLength: 64 }}>
+                    <Label text="Price Category" />
+                  </FormItem>
+                  <FormItem
+                    dataField="paymentDays"
+                    editorType="dxNumberBox"
+                    editorOptions={{ min: 0, max: 9999, showSpinButtons: true, width: '100%' }}
+                  >
+                    <Label text="Days" />
+                  </FormItem>
+                  <FormItem
+                    dataField="creditLimit"
+                    editorType="dxNumberBox"
+                    editorOptions={{
+                      min: 0,
+                      format: '#,##0.00',
+                      showSpinButtons: false,
+                      width: '100%',
+                    }}
+                  >
+                    <Label text="C. Limit/Salary" />
+                  </FormItem>
+                  <FormItem
+                    dataField="discountPct"
+                    editorType="dxNumberBox"
+                    editorOptions={{ min: 0, max: 100, format: '#0.####', showSpinButtons: true, width: '100%' }}
+                  >
+                    <Label text="Disc %" />
+                  </FormItem>
+                  <FormItem
+                    dataField="specialDiscountPct"
+                    editorType="dxNumberBox"
+                    editorOptions={{ min: 0, max: 100, format: '#0.####', showSpinButtons: true, width: '100%' }}
+                  >
+                    <Label text="Special Disc %" />
+                  </FormItem>
+                  <FormItem
+                    dataField="startDate"
+                    editorType="dxDateBox"
+                    editorOptions={{ displayFormat: 'dd/MM/yyyy', openOnFieldClick: true, showClearButton: true, width: '100%' }}
+                  >
+                    <Label text="Starting Date" />
+                  </FormItem>
+                  <FormItem
+                    dataField="endDate"
+                    editorType="dxDateBox"
+                    editorOptions={{ displayFormat: 'dd/MM/yyyy', openOnFieldClick: true, showClearButton: true, width: '100%' }}
+                  >
+                    <Label text="Closing Date" />
+                  </FormItem>
+                </GroupItem>
+
+                {/* Right column — defaults / contact / bank */}
+                <GroupItem colCount={1} cssClass="atlas-acct-col atlas-acct-col-right">
+                  <FormItem dataField="defaultJob" editorOptions={{ maxLength: 100 }}>
+                    <Label text="Default Job" />
+                  </FormItem>
+                  <FormItem dataField="defaultDepartment" editorOptions={{ maxLength: 100 }}>
+                    <Label text="Default Depart." />
+                  </FormItem>
+                  <FormItem dataField="contact" editorOptions={{ maxLength: 255 }}>
+                    <Label text="Contact" />
+                  </FormItem>
+                  <FormItem dataField="category" editorOptions={{ maxLength: 100 }}>
+                    <Label text="Category" />
+                  </FormItem>
+                  <FormItem dataField="refNo" editorOptions={{ maxLength: 100 }}>
+                    <Label text="Ref" />
+                  </FormItem>
+                  <FormItem dataField="address" editorOptions={{ maxLength: 500 }}>
+                    <Label text="Address 1" />
+                  </FormItem>
+                  <FormItem dataField="link" editorOptions={{ maxLength: 500 }}>
+                    <Label text="Link" />
+                  </FormItem>
+                  <FormItem dataField="phone" editorOptions={{ maxLength: 50 }}>
+                    <Label text="Tel 1" />
+                  </FormItem>
+                  <FormItem dataField="regNo" editorOptions={{ maxLength: 100 }}>
+                    <Label text="Reg. No" />
+                  </FormItem>
+                  <FormItem dataField="email" editorOptions={{ maxLength: 255 }}>
+                    <Label text="E-MAIL" />
+                  </FormItem>
+                  <FormItem dataField="attention" editorOptions={{ maxLength: 255 }}>
+                    <Label text="Attention" />
+                  </FormItem>
+                  <FormItem dataField="fax" editorOptions={{ maxLength: 50 }}>
+                    <Label text="FAX" />
+                  </FormItem>
+                  <FormItem dataField="transactionType" editorOptions={{ maxLength: 64 }}>
+                    <Label text="Transaction" />
+                  </FormItem>
+                  <EmptyItem />
+                  <FormItem dataField="bankInfo" editorOptions={{ maxLength: 255 }} cssClass="atlas-acct-bank-head">
+                    <Label text="Bank Info" />
+                  </FormItem>
+                  <FormItem dataField="defaultBank" editorOptions={{ maxLength: 255 }}>
+                    <Label text="Default Bank" />
+                  </FormItem>
+                </GroupItem>
+
+                {/* Auto Billing */}
+                <GroupItem colCount={1} caption="Auto Billing" cssClass="atlas-acct-autobill">
+                  <FormItem dataField="autoBillingActive" editorType="dxCheckBox">
+                    <Label text="Active" />
+                  </FormItem>
+                  <FormItem dataField="autoBillingJob" editorOptions={{ maxLength: 100 }}>
+                    <Label text="Job" />
+                  </FormItem>
+                  <FormItem dataField="autoBillingLines" editorOptions={{ maxLength: 100 }}>
+                    <Label text="Lines" />
+                  </FormItem>
+                  <FormItem dataField="autoBillingContact" editorOptions={{ maxLength: 255 }}>
+                    <Label text="Contact" />
+                  </FormItem>
+                  <FormItem dataField="autoBillingBox" editorOptions={{ maxLength: 100 }}>
+                    <Label text="Box" />
+                  </FormItem>
+                  <FormItem dataField="autoBillingItem" editorOptions={{ maxLength: 100 }}>
+                    <Label text="Item" />
+                  </FormItem>
+                  <FormItem
+                    dataField="autoBillingStartDate"
+                    editorType="dxDateBox"
+                    editorOptions={{ displayFormat: 'dd/MM/yyyy', openOnFieldClick: true, showClearButton: true, width: '100%' }}
+                  >
+                    <Label text="Start Date" />
+                  </FormItem>
+                  <FormItem
+                    dataField="autoBillingBegCounter"
+                    editorType="dxNumberBox"
+                    editorOptions={{ format: '#,##0.####', showSpinButtons: false, width: '100%' }}
+                  >
+                    <Label text="Beg Counter" />
+                  </FormItem>
+                </GroupItem>
+
+                {/* Flags / active */}
+                <GroupItem colCount={1} cssClass="atlas-acct-flags" caption=" ">
+                  <FormItem dataField="jobObligatory" editorType="dxCheckBox">
+                    <Label text="Job Obligatory" />
+                  </FormItem>
+                  <FormItem dataField="departObligatory" editorType="dxCheckBox">
+                    <Label text="Dpart. Obligatory" />
+                  </FormItem>
+                  <FormItem dataField="contactObligatory" editorType="dxCheckBox">
+                    <Label text="Contact Obligatory" />
+                  </FormItem>
+                  <FormItem dataField="isActive" editorType="dxCheckBox">
+                    <Label text="Account Active" />
+                  </FormItem>
+                  <FormItem
+                    dataField="level"
+                    editorType="dxNumberBox"
+                    editorOptions={{ min: 1, max: 20, showSpinButtons: true, width: '100%' }}
+                  >
+                    <Label text="Level" />
+                  </FormItem>
+                  <FormItem
+                    dataField="description"
+                    editorType="dxTextArea"
+                    editorOptions={{ maxLength: 2000, height: 56, placeholder: 'Notes (optional)' }}
+                  >
+                    <Label text="Notes" />
+                  </FormItem>
+                </GroupItem>
               </Form>
             </Editing>
             <Toolbar>
@@ -484,9 +654,37 @@ export function AccountsPage() {
             </Column>
             <Column dataField="category" caption="Category" visible={false} />
             <Column dataField="contact" caption="Contact" visible={false} allowSearch={false} />
-            <Column dataField="phone" caption="Phone" visible={false} allowSearch={false} />
-            <Column dataField="email" caption="Email" visible={false} allowSearch={false} />
-            <Column dataField="address" caption="Address" visible={false} allowSearch={false} />
+            <Column dataField="phone" caption="Tel 1" visible={false} allowSearch={false} />
+            <Column dataField="email" caption="E-MAIL" visible={false} allowSearch={false} />
+            <Column dataField="address" caption="Address 1" visible={false} allowSearch={false} />
+            <Column dataField="priceCategory" caption="Price Category" visible={false} showInColumnChooser />
+            <Column dataField="paymentDays" caption="Days" dataType="number" visible={false} />
+            <Column dataField="creditLimit" caption="C. Limit" dataType="number" visible={false} />
+            <Column dataField="discountPct" caption="Disc %" dataType="number" visible={false} />
+            <Column dataField="specialDiscountPct" caption="Special Disc %" dataType="number" visible={false} />
+            <Column dataField="startDate" caption="Starting Date" dataType="date" visible={false} />
+            <Column dataField="endDate" caption="Closing Date" dataType="date" visible={false} />
+            <Column dataField="defaultJob" caption="Default Job" visible={false} />
+            <Column dataField="defaultDepartment" caption="Default Depart." visible={false} />
+            <Column dataField="refNo" caption="Ref" visible={false} />
+            <Column dataField="link" caption="Link" visible={false} allowSearch={false} />
+            <Column dataField="regNo" caption="Reg. No" visible={false} />
+            <Column dataField="attention" caption="Attention" visible={false} allowSearch={false} />
+            <Column dataField="fax" caption="FAX" visible={false} allowSearch={false} />
+            <Column dataField="transactionType" caption="Transaction" visible={false} />
+            <Column dataField="bankInfo" caption="Bank Info" visible={false} allowSearch={false} />
+            <Column dataField="defaultBank" caption="Default Bank" visible={false} />
+            <Column dataField="autoBillingActive" caption="Auto Bill Active" dataType="boolean" visible={false} />
+            <Column dataField="autoBillingJob" visible={false} showInColumnChooser={false} allowExporting={false} />
+            <Column dataField="autoBillingLines" visible={false} showInColumnChooser={false} allowExporting={false} />
+            <Column dataField="autoBillingContact" visible={false} showInColumnChooser={false} allowExporting={false} />
+            <Column dataField="autoBillingBox" visible={false} showInColumnChooser={false} allowExporting={false} />
+            <Column dataField="autoBillingItem" visible={false} showInColumnChooser={false} allowExporting={false} />
+            <Column dataField="autoBillingStartDate" dataType="date" visible={false} showInColumnChooser={false} allowExporting={false} />
+            <Column dataField="autoBillingBegCounter" dataType="number" visible={false} showInColumnChooser={false} allowExporting={false} />
+            <Column dataField="jobObligatory" caption="Job Obligatory" dataType="boolean" visible={false} />
+            <Column dataField="departObligatory" caption="Dpart. Obligatory" dataType="boolean" visible={false} />
+            <Column dataField="contactObligatory" caption="Contact Obligatory" dataType="boolean" visible={false} />
             <Column
               dataField="sortOrder"
               caption="Sort"

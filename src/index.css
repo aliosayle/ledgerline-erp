@@ -106,26 +106,105 @@ body {
   animation: atlas-fade-up 0.4s ease-out both;
 }
 
+/* ATLAS Account form — Minerva density, ink/steel chrome (no teal) */
 .ledgerline-account-popup .dx-popup-content {
-  padding: 10px 16px 6px !important;
-  min-width: 740px;
+  padding: 8px 12px 4px !important;
+  min-width: 900px;
+  background: #e8edf2;
+}
+.ledgerline-account-popup .dx-popup-title {
+  background: #141820 !important;
+  color: #f4f6f8 !important;
+  font-family: 'Archivo', system-ui, sans-serif;
+  font-size: 14px !important;
+  font-weight: 600;
+  padding: 8px 12px !important;
+  border-bottom: 1px solid #2a3340;
 }
 .ledgerline-account-popup .dx-form-group-content,
 .ledgerline-account-popup .dx-layout-manager {
   padding: 0 !important;
 }
 .ledgerline-account-popup .dx-field-item {
-  padding-top: 4px !important;
-  padding-bottom: 4px !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+  align-items: stretch !important;
+}
+.ledgerline-account-popup .dx-field-item-label {
+  background: #3a6d9b;
+  color: #fff;
+  margin-right: 0 !important;
+  padding: 0 !important;
+  display: flex !important;
+  align-items: center;
+  min-height: 26px;
 }
 .ledgerline-account-popup .dx-field-item-label-text {
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #fff !important;
+  padding: 3px 8px;
+  line-height: 1.2;
 }
 .ledgerline-account-popup .dx-field-item-label-location-left {
-  width: 88px;
-  min-width: 88px;
-  padding-right: 10px;
+  width: 118px;
+  min-width: 118px;
+  max-width: 118px;
+  padding-right: 0 !important;
+}
+.ledgerline-account-popup .atlas-acct-key .dx-field-item-label {
+  background: #141820;
+}
+.ledgerline-account-popup .dx-field-item-content {
+  padding-left: 4px !important;
+}
+.ledgerline-account-popup .dx-textbox .dx-texteditor-input,
+.ledgerline-account-popup .dx-numberbox .dx-texteditor-input,
+.ledgerline-account-popup .dx-datebox .dx-texteditor-input,
+.ledgerline-account-popup .dx-selectbox .dx-texteditor-input,
+.ledgerline-account-popup .dx-textarea .dx-texteditor-input {
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-family: 'Source Sans 3', system-ui, sans-serif;
+  background: #fff;
+}
+.ledgerline-account-popup .dx-texteditor {
+  border-radius: 0 !important;
+  border-color: #1a2330 !important;
+}
+.ledgerline-account-popup .dx-checkbox {
+  margin-top: 3px;
+}
+.ledgerline-account-popup .atlas-acct-col {
+  padding: 2px 4px !important;
+}
+.ledgerline-account-popup .atlas-acct-autobill {
+  margin-top: 6px;
+  border: 1px solid #3a6d9b;
+  background: #f3f6f9;
+  padding: 4px 6px 6px !important;
+}
+.ledgerline-account-popup .atlas-acct-autobill .dx-form-group-caption {
+  color: #141820;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 4px 6px !important;
+  font-family: 'Archivo', system-ui, sans-serif;
+}
+.ledgerline-account-popup .atlas-acct-flags {
+  margin-top: 6px;
+  padding: 8px 6px !important;
+}
+.ledgerline-account-popup .atlas-acct-flags .dx-form-group-caption {
+  display: none;
+}
+.ledgerline-account-popup .atlas-acct-bank-head .dx-field-item-label {
+  background: #2a4f73;
 }
 .ledgerline-account-popup .dx-toolbar.dx-widget {
   padding: 6px 10px !important;
+  background: #e8edf2;
+  border-top: 1px solid #c5d0db;
 }
