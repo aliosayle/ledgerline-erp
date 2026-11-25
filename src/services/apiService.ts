@@ -250,6 +250,37 @@ class ApiService {
       { method: 'DELETE' }
     );
   }
+
+  getStockItems() {
+    return this.request<{ success: boolean; data: any[] }>('/stock-items');
+  }
+
+  getStockItem(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/stock-items/${encodeURIComponent(id)}`
+    );
+  }
+
+  createStockItem(body: any) {
+    return this.request<{ success: boolean; data: any }>('/stock-items', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  updateStockItem(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/stock-items/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+
+  deleteStockItem(id: string) {
+    return this.request<{ success: boolean }>(
+      `/stock-items/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  }
 }
 
 export const apiService = new ApiService();

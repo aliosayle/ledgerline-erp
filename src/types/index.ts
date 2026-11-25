@@ -11,6 +11,8 @@ export type Permission =
   | 'accounts:write'
   | 'sales_orders:read'
   | 'sales_orders:write'
+  | 'stock:read'
+  | 'stock:write'
   | string;
 
 export interface User {
@@ -151,6 +153,40 @@ export interface AccountMovementSummary {
   creditLc: number;
   balanceLc: number;
   count: number;
+}
+
+export interface StockItem {
+  id: string;
+  itemCode: string;
+  description: string;
+  description2?: string | null;
+  price?: number | null;
+  priceA?: number | null;
+  profitPct?: number | null;
+  freeQty: number;
+  reserveQty: number;
+  qty: number;
+  vatPct?: number | null;
+  orderQty: number;
+  bQty: number;
+  salesUnit?: string | null;
+  categoryCode?: string | null;
+  categoryName?: string | null;
+  subcat1?: string | null;
+  subcat1Name?: string | null;
+  subcat2?: string | null;
+  supplierCode?: string | null;
+  supplierName?: string | null;
+  minStock?: number | null;
+  maxStock?: number | null;
+  stockType?: string | null;
+  masdar?: string | null;
+  pack?: number | null;
+  barcode?: string | null;
+  costUs?: number | null;
+  costLc?: number | null;
+  warehouse?: string | null;
+  isActive: boolean;
 }
 
 export type SalesDocType = 'sales_order' | 'sales_invoice' | 'sales_return' | 'credit_note';

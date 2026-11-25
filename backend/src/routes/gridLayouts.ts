@@ -16,6 +16,7 @@ const ALLOWED_GRID_KEYS = new Set([
   'ledgerline-accounts-grid-v6',
   'ledgerline-accounts-grid-v7',
   'ledgerline-sales-orders-grid-v1',
+  'ledgerline-stock-items-grid-v1',
   'ledgerline-account-movements-grid-v1',
   'ledgerline-currencies-grid-v2',
   'ledgerline-users-grid',

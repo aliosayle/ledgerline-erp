@@ -18,10 +18,12 @@ import auditLogRoutes from './routes/auditLogs';
 import currencyRoutes from './routes/currencies';
 import accountRoutes from './routes/accounts';
 import salesOrderRoutes from './routes/salesOrders';
+import stockItemRoutes from './routes/stockItems';
 import gridLayoutRoutes from './routes/gridLayouts';
 import { ensureGridLayoutsTable } from './services/gridLayoutService';
 import { ensureAccountMovementsTable } from './services/accountMovementService';
 import { ensureSalesOrdersSchema } from './services/salesOrderService';
+import { ensureStockItemsSchema } from './services/stockItemService';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3010);
@@ -64,6 +66,7 @@ app.use(`${API_PREFIX}/audit-logs`, auditLogRoutes);
 app.use(`${API_PREFIX}/currencies`, currencyRoutes);
 app.use(`${API_PREFIX}/accounts`, accountRoutes);
 app.use(`${API_PREFIX}/sales-orders`, salesOrderRoutes);
+app.use(`${API_PREFIX}/stock-items`, stockItemRoutes);
 app.use(`${API_PREFIX}/grid-layouts`, gridLayoutRoutes);
 
 app.use(notFoundHandler);
@@ -74,6 +77,7 @@ async function start() {
   await ensureGridLayoutsTable();
   await ensureAccountMovementsTable();
   await ensureSalesOrdersSchema();
+  await ensureStockItemsSchema();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ATLAS ERP API listening on 0.0.0.0:${PORT}${API_PREFIX}`);
   });
