@@ -88,32 +88,9 @@ export function SalesOrdersPage({
     setMode('form');
   };
 
-  const titleBits = [
-    'Sales Orders',
-    customerCode ? `${customerCode}${customerName ? ` — ${customerName}` : ''}` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-
   if (mode === 'form') {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-2 py-1">
-          <button
-            type="button"
-            className="rounded px-2 py-0.5 text-xs font-semibold text-brand-steel hover:bg-slate-100"
-            onClick={() => {
-              setMode('list');
-              setEditingId(null);
-              void load();
-            }}
-          >
-            ← List
-          </button>
-          <span className="text-xs font-semibold text-brand-ink">
-            {editingId ? 'Edit Sales Order' : 'New Sales Order'}
-          </span>
-        </div>
         <div className="min-h-0 flex-1">
           <SalesOrderForm
             orderId={editingId}
@@ -137,16 +114,6 @@ export function SalesOrdersPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col erp-grid-host">
-      <div className="flex items-center justify-between border-b border-slate-200 bg-white px-2 py-1.5">
-        <div className="text-xs font-semibold text-brand-ink">{titleBits}</div>
-        <button
-          type="button"
-          onClick={openNew}
-          className="rounded bg-brand-ink px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-steel"
-        >
-          New Sales Order
-        </button>
-      </div>
       <div className={cn('min-h-0 flex-1', !layoutReady && 'opacity-0')}>
         {layoutReady ? (
           <DataGrid

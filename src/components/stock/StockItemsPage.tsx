@@ -68,9 +68,6 @@ export function StockItemsPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col erp-grid-host">
-      <div className="border-b border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-brand-ink">
-        Stock
-      </div>
       {!layoutReady ? (
         <div className="min-h-0 flex-1" />
       ) : (
