@@ -11,7 +11,7 @@ import DataGrid, {
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import DxDataGrid from 'devextreme/ui/data_grid';
-import { Item as FormItem, GroupItem, EmptyItem, Label, RequiredRule } from 'devextreme-react/form';
+import { Item as FormItem, GroupItem, Label, RequiredRule } from 'devextreme-react/form';
 import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
@@ -362,9 +362,8 @@ export function AccountsPage() {
               <Popup
                 title="New/Edit Account Info"
                 showTitle
-                width={960}
+                width={900}
                 height="auto"
-                maxHeight="92vh"
                 dragEnabled
                 showCloseButton
                 wrapperAttr={{ class: 'ledgerline-account-popup atlas-account-form' }}
@@ -376,24 +375,19 @@ export function AccountsPage() {
                 showRequiredMark
                 showColonAfterLabel={false}
                 alignItemLabels
+                minColWidth={280}
               >
                 {/* Left column — primary account / commercial terms */}
                 <GroupItem colCount={1} cssClass="atlas-acct-col atlas-acct-col-left">
-                  <FormItem dataField="isHeader" editorType="dxCheckBox" cssClass="atlas-acct-key">
+                  <FormItem dataField="isHeader" editorType="dxCheckBox">
                     <Label text="Main" />
                   </FormItem>
-                  <FormItem
-                    dataField="parentId"
-                    editorType="dxSelectBox"
-                    editorOptions={parentEditorOptions}
-                    cssClass="atlas-acct-key"
-                  >
+                  <FormItem dataField="parentId" editorType="dxSelectBox" editorOptions={parentEditorOptions}>
                     <Label text="Main Acc#" />
                   </FormItem>
                   <FormItem
                     dataField="code"
                     isRequired
-                    cssClass="atlas-acct-key"
                     editorOptions={{ maxLength: 32, placeholder: 'e.g. 4110001' }}
                   >
                     <Label text="ACC #" />
@@ -402,18 +396,12 @@ export function AccountsPage() {
                   <FormItem
                     dataField="name"
                     isRequired
-                    cssClass="atlas-acct-key"
                     editorOptions={{ maxLength: 255, placeholder: 'Account name' }}
                   >
                     <Label text="Name" />
                     <RequiredRule message="Required" />
                   </FormItem>
-                  <FormItem
-                    dataField="currencyId"
-                    editorType="dxSelectBox"
-                    editorOptions={currencyEditorOptions}
-                    cssClass="atlas-acct-key"
-                  >
+                  <FormItem dataField="currencyId" editorType="dxSelectBox" editorOptions={currencyEditorOptions}>
                     <Label text="Currency" />
                   </FormItem>
                   <FormItem dataField="priceCategory" editorOptions={{ maxLength: 64 }}>
@@ -422,47 +410,54 @@ export function AccountsPage() {
                   <FormItem
                     dataField="paymentDays"
                     editorType="dxNumberBox"
-                    editorOptions={{ min: 0, max: 9999, showSpinButtons: true, width: '100%' }}
+                    editorOptions={{ min: 0, max: 9999, showSpinButtons: false, width: '100%' }}
                   >
                     <Label text="Days" />
                   </FormItem>
                   <FormItem
                     dataField="creditLimit"
                     editorType="dxNumberBox"
-                    editorOptions={{
-                      min: 0,
-                      format: '#,##0.00',
-                      showSpinButtons: false,
-                      width: '100%',
-                    }}
+                    editorOptions={{ min: 0, format: '#,##0.00', showSpinButtons: false, width: '100%' }}
                   >
                     <Label text="C. Limit/Salary" />
                   </FormItem>
                   <FormItem
                     dataField="discountPct"
                     editorType="dxNumberBox"
-                    editorOptions={{ min: 0, max: 100, format: '#0.####', showSpinButtons: true, width: '100%' }}
+                    editorOptions={{ min: 0, max: 100, format: '#0.####', showSpinButtons: false, width: '100%' }}
                   >
                     <Label text="Disc %" />
                   </FormItem>
                   <FormItem
                     dataField="specialDiscountPct"
                     editorType="dxNumberBox"
-                    editorOptions={{ min: 0, max: 100, format: '#0.####', showSpinButtons: true, width: '100%' }}
+                    editorOptions={{ min: 0, max: 100, format: '#0.####', showSpinButtons: false, width: '100%' }}
                   >
                     <Label text="Special Disc %" />
                   </FormItem>
                   <FormItem
                     dataField="startDate"
                     editorType="dxDateBox"
-                    editorOptions={{ displayFormat: 'dd/MM/yyyy', openOnFieldClick: true, showClearButton: true, width: '100%' }}
+                    editorOptions={{
+                      displayFormat: 'dd/MM/yyyy',
+                      openOnFieldClick: true,
+                      showClearButton: true,
+                      width: '100%',
+                      stylingMode: 'outlined',
+                    }}
                   >
                     <Label text="Starting Date" />
                   </FormItem>
                   <FormItem
                     dataField="endDate"
                     editorType="dxDateBox"
-                    editorOptions={{ displayFormat: 'dd/MM/yyyy', openOnFieldClick: true, showClearButton: true, width: '100%' }}
+                    editorOptions={{
+                      displayFormat: 'dd/MM/yyyy',
+                      openOnFieldClick: true,
+                      showClearButton: true,
+                      width: '100%',
+                      stylingMode: 'outlined',
+                    }}
                   >
                     <Label text="Closing Date" />
                   </FormItem>
@@ -509,8 +504,7 @@ export function AccountsPage() {
                   <FormItem dataField="transactionType" editorOptions={{ maxLength: 64 }}>
                     <Label text="Transaction" />
                   </FormItem>
-                  <EmptyItem />
-                  <FormItem dataField="bankInfo" editorOptions={{ maxLength: 255 }} cssClass="atlas-acct-bank-head">
+                  <FormItem dataField="bankInfo" editorOptions={{ maxLength: 255 }}>
                     <Label text="Bank Info" />
                   </FormItem>
                   <FormItem dataField="defaultBank" editorOptions={{ maxLength: 255 }}>
@@ -518,7 +512,7 @@ export function AccountsPage() {
                   </FormItem>
                 </GroupItem>
 
-                {/* Auto Billing */}
+                {/* Auto Billing — under left */}
                 <GroupItem colCount={1} caption="Auto Billing" cssClass="atlas-acct-autobill">
                   <FormItem dataField="autoBillingActive" editorType="dxCheckBox">
                     <Label text="Active" />
@@ -541,7 +535,12 @@ export function AccountsPage() {
                   <FormItem
                     dataField="autoBillingStartDate"
                     editorType="dxDateBox"
-                    editorOptions={{ displayFormat: 'dd/MM/yyyy', openOnFieldClick: true, showClearButton: true, width: '100%' }}
+                    editorOptions={{
+                      displayFormat: 'dd/MM/yyyy',
+                      openOnFieldClick: true,
+                      showClearButton: true,
+                      width: '100%',
+                    }}
                   >
                     <Label text="Start Date" />
                   </FormItem>
@@ -554,8 +553,8 @@ export function AccountsPage() {
                   </FormItem>
                 </GroupItem>
 
-                {/* Flags / active */}
-                <GroupItem colCount={1} cssClass="atlas-acct-flags" caption=" ">
+                {/* Obligatory flags — single row under right */}
+                <GroupItem colCount={3} cssClass="atlas-acct-flags" caption=" ">
                   <FormItem dataField="jobObligatory" editorType="dxCheckBox">
                     <Label text="Job Obligatory" />
                   </FormItem>
@@ -565,22 +564,8 @@ export function AccountsPage() {
                   <FormItem dataField="contactObligatory" editorType="dxCheckBox">
                     <Label text="Contact Obligatory" />
                   </FormItem>
-                  <FormItem dataField="isActive" editorType="dxCheckBox">
+                  <FormItem dataField="isActive" editorType="dxCheckBox" colSpan={3}>
                     <Label text="Account Active" />
-                  </FormItem>
-                  <FormItem
-                    dataField="level"
-                    editorType="dxNumberBox"
-                    editorOptions={{ min: 1, max: 20, showSpinButtons: true, width: '100%' }}
-                  >
-                    <Label text="Level" />
-                  </FormItem>
-                  <FormItem
-                    dataField="description"
-                    editorType="dxTextArea"
-                    editorOptions={{ maxLength: 2000, height: 56, placeholder: 'Notes (optional)' }}
-                  >
-                    <Label text="Notes" />
                   </FormItem>
                 </GroupItem>
               </Form>

@@ -106,105 +106,155 @@ body {
   animation: atlas-fade-up 0.4s ease-out both;
 }
 
-/* ATLAS Account form — Minerva density, ink/steel chrome (no teal) */
+/* ATLAS Account form — Minerva density (one viewport, no scroll).
+   Ink/steel text accents only — no cyan/blue Minerva label blocks. */
+.ledgerline-account-popup.dx-overlay-wrapper .dx-popup-content,
 .ledgerline-account-popup .dx-popup-content {
-  padding: 8px 12px 4px !important;
-  min-width: 900px;
-  background: #e8edf2;
+  padding: 4px 8px 2px !important;
+  min-width: 860px;
+  max-height: none !important;
+  overflow: visible !important;
+  background: #f4f6f8;
+}
+.ledgerline-account-popup .dx-scrollable,
+.ledgerline-account-popup .dx-scrollable-wrapper,
+.ledgerline-account-popup .dx-scrollable-container,
+.ledgerline-account-popup .dx-scrollview-content {
+  overflow: visible !important;
+  max-height: none !important;
+  height: auto !important;
+}
+.ledgerline-account-popup .dx-scrollbar-vertical,
+.ledgerline-account-popup .dx-scrollable-scroll {
+  display: none !important;
 }
 .ledgerline-account-popup .dx-popup-title {
   background: #141820 !important;
   color: #f4f6f8 !important;
   font-family: 'Archivo', system-ui, sans-serif;
-  font-size: 14px !important;
+  font-size: 12px !important;
   font-weight: 600;
-  padding: 8px 12px !important;
+  padding: 5px 10px !important;
+  min-height: 0 !important;
   border-bottom: 1px solid #2a3340;
 }
 .ledgerline-account-popup .dx-form-group-content,
-.ledgerline-account-popup .dx-layout-manager {
+.ledgerline-account-popup .dx-layout-manager,
+.ledgerline-account-popup .dx-box-item-content {
   padding: 0 !important;
 }
 .ledgerline-account-popup .dx-field-item {
-  padding-top: 2px !important;
-  padding-bottom: 2px !important;
-  align-items: stretch !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin: 0 !important;
+  align-items: center !important;
+  min-height: 20px !important;
 }
 .ledgerline-account-popup .dx-field-item-label {
-  background: #3a6d9b;
-  color: #fff;
+  background: transparent !important;
   margin-right: 0 !important;
   padding: 0 !important;
   display: flex !important;
   align-items: center;
-  min-height: 26px;
+  min-height: 20px;
 }
 .ledgerline-account-popup .dx-field-item-label-text {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  color: #fff !important;
-  padding: 3px 8px;
-  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: #141820 !important;
+  padding: 0 6px 0 0;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 .ledgerline-account-popup .dx-field-item-label-location-left {
-  width: 118px;
-  min-width: 118px;
-  max-width: 118px;
-  padding-right: 0 !important;
-}
-.ledgerline-account-popup .atlas-acct-key .dx-field-item-label {
-  background: #141820;
+  width: 102px;
+  min-width: 102px;
+  max-width: 102px;
+  padding-right: 4px !important;
 }
 .ledgerline-account-popup .dx-field-item-content {
-  padding-left: 4px !important;
+  padding-left: 0 !important;
+  padding-right: 2px !important;
+}
+.ledgerline-account-popup .dx-field-item-content > .dx-field-item-content-wrapper {
+  padding: 0 !important;
+}
+.ledgerline-account-popup .dx-textbox,
+.ledgerline-account-popup .dx-numberbox,
+.ledgerline-account-popup .dx-datebox,
+.ledgerline-account-popup .dx-selectbox {
+  height: 20px !important;
+  min-height: 20px !important;
 }
 .ledgerline-account-popup .dx-textbox .dx-texteditor-input,
 .ledgerline-account-popup .dx-numberbox .dx-texteditor-input,
 .ledgerline-account-popup .dx-datebox .dx-texteditor-input,
-.ledgerline-account-popup .dx-selectbox .dx-texteditor-input,
-.ledgerline-account-popup .dx-textarea .dx-texteditor-input {
-  min-height: 26px;
-  padding: 2px 6px;
-  font-size: 12px;
+.ledgerline-account-popup .dx-selectbox .dx-texteditor-input {
+  min-height: 18px !important;
+  height: 18px !important;
+  padding: 0 4px !important;
+  font-size: 11px;
+  line-height: 18px;
   font-family: 'Source Sans 3', system-ui, sans-serif;
   background: #fff;
 }
 .ledgerline-account-popup .dx-texteditor {
-  border-radius: 0 !important;
-  border-color: #1a2330 !important;
+  border-radius: 2px !important;
+  border-color: #9aabbc !important;
+}
+.ledgerline-account-popup .dx-texteditor.dx-state-focused {
+  border-color: #3a6d9b !important;
 }
 .ledgerline-account-popup .dx-checkbox {
-  margin-top: 3px;
+  margin: 0 !important;
+  transform: scale(0.9);
+  transform-origin: left center;
+}
+.ledgerline-account-popup .dx-checkbox-text {
+  font-size: 10.5px;
+  color: #141820;
 }
 .ledgerline-account-popup .atlas-acct-col {
-  padding: 2px 4px !important;
+  padding: 0 3px !important;
 }
 .ledgerline-account-popup .atlas-acct-autobill {
-  margin-top: 6px;
-  border: 1px solid #3a6d9b;
-  background: #f3f6f9;
-  padding: 4px 6px 6px !important;
+  margin-top: 3px;
+  border: 1px solid #9aabbc;
+  background: #fff;
+  padding: 2px 4px 3px !important;
 }
 .ledgerline-account-popup .atlas-acct-autobill .dx-form-group-caption {
   color: #141820;
-  font-size: 12px;
+  font-size: 10.5px;
   font-weight: 700;
-  padding: 2px 4px 6px !important;
+  padding: 1px 2px 2px !important;
   font-family: 'Archivo', system-ui, sans-serif;
+  border-bottom: 1px solid #c5d0db;
+  margin-bottom: 2px;
 }
 .ledgerline-account-popup .atlas-acct-flags {
   margin-top: 6px;
-  padding: 8px 6px !important;
+  padding: 4px 4px 0 !important;
+  align-self: end;
 }
 .ledgerline-account-popup .atlas-acct-flags .dx-form-group-caption {
   display: none;
 }
-.ledgerline-account-popup .atlas-acct-bank-head .dx-field-item-label {
-  background: #2a4f73;
+.ledgerline-account-popup .atlas-acct-flags .dx-field-item-label-location-left {
+  width: auto;
+  min-width: 0;
+  max-width: none;
 }
 .ledgerline-account-popup .dx-toolbar.dx-widget {
-  padding: 6px 10px !important;
-  background: #e8edf2;
+  padding: 3px 8px !important;
+  min-height: 0 !important;
+  background: #f4f6f8;
   border-top: 1px solid #c5d0db;
+}
+.ledgerline-account-popup .dx-toolbar .dx-button {
+  height: 26px !important;
+}
+.ledgerline-account-popup .dx-form .dx-box-flex {
+  gap: 0 !important;
 }
