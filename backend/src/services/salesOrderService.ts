@@ -1,6 +1,13 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { toMysqlDate } from '../utils/mysqlDate';
+import { ensureAccountMovementsTable, docTypeLabel } from './accountMovementService';
+
+/** Minerva-aligned default sales / VAT CoA when SO header leaves them blank. */
+const DEFAULT_SALES_ACCOUNT_CODE = '7010002';
+const DEFAULT_VAT_ACCOUNT_CODE = '4427002';
+/** ATLAS movements doc_type for posted sales orders (see accountMovementService labels). */
+const SO_MOVEMENT_DOC_TYPE = 2;
 
 const DOC_TYPES = ['sales_order', 'sales_invoice', 'sales_return', 'credit_note'] as const;
 const STATUSES = ['draft', 'confirmed', 'cancelled', 'closed'] as const;
@@ -170,10 +177,24 @@ function mapHeader(row: any, lines?: any[]) {
     discountAmt: n(row.discount_amt),
     taxAmt: n(row.tax_amt),
     netAmt: n(row.net_amt),
+    postedJournalId: row.posted_journal_id != null ? String(row.posted_journal_id) : null,
+    postedAt: row.posted_at || null,
+    postedBy: row.posted_by || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lines: lines ? lines.map(mapLine) : undefined,
   };
+}
+
+async function ensureColumn(table: string, column: string, ddlFragment: string) {
+  const row = await executeQuerySingle<{ c: number }>(
+    `SELECT COUNT(*) AS c FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column]
+  );
+  if (!Number(row?.c)) {
+    await executeQuery(`ALTER TABLE \`${table}\` ADD COLUMN ${ddlFragment}`);
+  }
 }
 
 const SELECT_HEADER = `
@@ -281,6 +302,10 @@ export async function ensureSalesOrdersSchema() {
       INDEX idx_sol_item (item_code)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  await ensureColumn('sales_orders', 'posted_journal_id', 'posted_journal_id BIGINT NULL');
+  await ensureColumn('sales_orders', 'posted_at', 'posted_at DATETIME NULL');
+  await ensureColumn('sales_orders', 'posted_by', 'posted_by VARCHAR(100) NULL');
 
   // Permissions (idempotent)
   const perms = [
@@ -484,6 +509,11 @@ export async function updateSalesOrder(id: string, data: Partial<SalesOrderWrite
   await ensureSalesOrdersSchema();
   const existing = await getSalesOrderById(id);
   if (!existing) throw Object.assign(new Error('Sales order not found'), { status: 404 });
+  if (existing.postedJournalId && data.lines !== undefined) {
+    throw Object.assign(new Error('Posted sales order lines are locked — unpost is not available yet'), {
+      status: 400,
+    });
+  }
 
   let customerId = existing.customerAccountId;
   let customerCode = existing.customerCode;
@@ -563,5 +593,196 @@ export async function updateSalesOrder(id: string, data: Partial<SalesOrderWrite
 
 export async function deleteSalesOrder(id: string) {
   await ensureSalesOrdersSchema();
+  const existing = await getSalesOrderById(id);
+  if (!existing) return;
+  if (existing.postedJournalId) {
+    throw Object.assign(new Error('Cannot delete a posted sales order'), { status: 400 });
+  }
   await executeQuery(`DELETE FROM sales_orders WHERE id = ?`, [id]);
+}
+
+async function resolveAccountByIdOrCode(opts: {
+  id?: string | null;
+  code?: string | null;
+  fallbackCode: string;
+  label: string;
+}) {
+  if (opts.id) {
+    const byId = await executeQuerySingle<{ id: string; code: string; name: string }>(
+      `SELECT id, code, name FROM accounts WHERE id = ? LIMIT 1`,
+      [opts.id]
+    );
+    if (byId) return byId;
+  }
+  const code = (opts.code || opts.fallbackCode || '').trim();
+  if (!code) {
+    throw Object.assign(new Error(`${opts.label} account required`), { status: 400 });
+  }
+  const byCode = await executeQuerySingle<{ id: string; code: string; name: string }>(
+    `SELECT id, code, name FROM accounts WHERE code = ? LIMIT 1`,
+    [code]
+  );
+  if (!byCode) {
+    throw Object.assign(new Error(`${opts.label} account ${code} not found`), { status: 400 });
+  }
+  return byCode;
+}
+
+/**
+ * Post a sales order to account_movements (Minerva-shaped sales journal):
+ * credit sales (subtotal), credit VAT (vat), debit customer (net).
+ * Sets status=confirmed. Idempotent if already posted.
+ */
+export async function postSalesOrder(id: string, postedBy?: string | null) {
+  await ensureSalesOrdersSchema();
+  await ensureAccountMovementsTable();
+
+  const order = await getSalesOrderById(id);
+  if (!order) throw Object.assign(new Error('Sales order not found'), { status: 404 });
+  if (order.status === 'cancelled') {
+    throw Object.assign(new Error('Cannot post a cancelled sales order'), { status: 400 });
+  }
+  if (order.postedJournalId) {
+    return order;
+  }
+
+  const lines = (order.lines || []).filter((l) => String(l.itemCode || '').trim());
+  if (!lines.length) {
+    throw Object.assign(new Error('Add at least one line before posting'), { status: 400 });
+  }
+
+  const net = round4(n(order.netAmt));
+  const subtotal = round4(n(order.subtotal));
+  const vatAmt = round4(n(order.vatAmt));
+  if (net <= 0 && subtotal <= 0) {
+    throw Object.assign(new Error('Nothing to post — net amount is zero'), { status: 400 });
+  }
+
+  const customer = await resolveAccountByIdOrCode({
+    id: order.customerAccountId,
+    code: order.customerCode,
+    fallbackCode: order.customerCode,
+    label: 'Customer',
+  });
+  const salesAcct = await resolveAccountByIdOrCode({
+    id: order.invAccountId,
+    code: order.invAccountCode,
+    fallbackCode: DEFAULT_SALES_ACCOUNT_CODE,
+    label: 'Sales (Inv Acc)',
+  });
+  const vatAcct = await resolveAccountByIdOrCode({
+    id: order.vatAccountId,
+    code: order.vatAccountCode,
+    fallbackCode: DEFAULT_VAT_ACCOUNT_CODE,
+    label: 'VAT',
+  });
+
+  const entryDate = toMysqlDate(order.orderDate) || toMysqlDate(new Date());
+  const valueDate = toMysqlDate(order.dueDate) || entryDate;
+  const rate = order.currRate != null && Number(order.currRate) > 0 ? n(order.currRate) : 1;
+  const transNo = `SO${order.docNo || id.slice(0, 8)}`;
+  const refNo = order.refNo || order.docNo || null;
+  const noteRaw = (order.note || `Sales order ${order.docNo || ''}`).trim();
+  const note = noteRaw ? noteRaw.slice(0, 500) : null;
+  const note2 = `atlas:so:${id}`.slice(0, 500);
+  const label = docTypeLabel(SO_MOVEMENT_DOC_TYPE) || 'Sales order';
+  const who = (postedBy || '').slice(0, 100) || null;
+
+  const maxIds = await executeQuerySingle<{ mj: number | null; mid: number | null }>(
+    `SELECT MAX(journal_id) AS mj, MAX(id) AS mid FROM account_movements`
+  );
+  const journalId = Number(maxIds?.mj || 0) + 1;
+  let nextLineId = Number(maxIds?.mid || 0) + 1;
+
+  const insertLine = async (opts: {
+    accountId: string;
+    accountCode: string;
+    debit: number;
+    credit: number;
+  }) => {
+    const debit = round4(opts.debit);
+    const credit = round4(opts.credit);
+    const debitLc = round4(debit * rate);
+    const creditLc = round4(credit * rate);
+    const lineId = nextLineId++;
+    await executeQuery(
+      `INSERT INTO account_movements (
+        id, journal_id, account_id, account_code, entry_date, value_date,
+        doc_type, doc_type_label, trans_no, ref_no, note, note2,
+        currency_id, currency_code, exchange_rate,
+        debit, credit, debit_lc, credit_lc, qty,
+        posted_by, job_id, contact_id, salesman_id, mgroup_id,
+        is_closing, edited, server_at, auto_no
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        lineId,
+        journalId,
+        opts.accountId,
+        opts.accountCode,
+        entryDate,
+        valueDate,
+        SO_MOVEMENT_DOC_TYPE,
+        label,
+        transNo,
+        refNo,
+        note,
+        note2,
+        order.currencyId || null,
+        order.currencyCode || null,
+        rate,
+        debit,
+        credit,
+        debitLc,
+        creditLc,
+        null,
+        who,
+        order.job || null,
+        order.contact || null,
+        null,
+        null,
+        0,
+        null,
+        new Date(),
+        order.docNo || null,
+      ]
+    );
+  };
+
+  // Mirror Minerva sales invoice journal: credit sales, credit VAT, debit customer.
+  if (subtotal > 0) {
+    await insertLine({
+      accountId: salesAcct.id,
+      accountCode: salesAcct.code,
+      debit: 0,
+      credit: subtotal,
+    });
+  }
+  if (vatAmt > 0) {
+    await insertLine({
+      accountId: vatAcct.id,
+      accountCode: vatAcct.code,
+      debit: 0,
+      credit: vatAmt,
+    });
+  }
+  await insertLine({
+    accountId: customer.id,
+    accountCode: customer.code,
+    debit: net > 0 ? net : round4(subtotal + vatAmt),
+    credit: 0,
+  });
+
+  await executeQuery(
+    `UPDATE sales_orders
+     SET status = 'confirmed',
+         posted_journal_id = ?,
+         posted_at = NOW(),
+         posted_by = ?,
+         inv_account_id = COALESCE(inv_account_id, ?),
+         vat_account_id = COALESCE(vat_account_id, ?)
+     WHERE id = ? AND posted_journal_id IS NULL`,
+    [journalId, who, salesAcct.id, vatAcct.id, id]
+  );
+
+  return getSalesOrderById(id);
 }

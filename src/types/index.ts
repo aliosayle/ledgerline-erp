@@ -252,6 +252,9 @@ export interface SalesOrder {
   discountAmt: number;
   taxAmt: number;
   netAmt: number;
+  postedJournalId?: string | null;
+  postedAt?: string | null;
+  postedBy?: string | null;
   lines?: SalesOrderLine[];
   createdAt?: string;
   updatedAt?: string;

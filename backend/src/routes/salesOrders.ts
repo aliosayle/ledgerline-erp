@@ -4,6 +4,7 @@ import {
   deleteSalesOrder,
   getSalesOrderById,
   listSalesOrders,
+  postSalesOrder,
   updateSalesOrder,
 } from '../services/salesOrderService';
 import { writeAuditLog } from '../services/auditService';
@@ -77,6 +78,30 @@ router.put(
       entityReference: row!.docNo || row!.id,
       page: 'sales-orders',
       newValue: req.body,
+    });
+    res.json({ success: true, data: row });
+  })
+);
+
+router.post(
+  '/:id/post',
+  requirePermission('sales_orders:write'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const row = await postSalesOrder(req.params.id, req.user?.username || req.user?.id);
+    await writeAuditLog({
+      userId: req.user?.id,
+      username: req.user?.username,
+      action: 'post',
+      actionCategory: 'sales_orders',
+      entityType: 'sales_order',
+      entityId: row!.id,
+      entityReference: row!.docNo || row!.id,
+      page: 'sales-orders',
+      newValue: {
+        status: row!.status,
+        postedJournalId: row!.postedJournalId,
+        netAmt: row!.netAmt,
+      },
     });
     res.json({ success: true, data: row });
   })

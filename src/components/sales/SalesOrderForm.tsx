@@ -99,6 +99,9 @@ export function SalesOrderForm({
 }: SalesOrderFormProps) {
   const [loading, setLoading] = useState(Boolean(orderId));
   const [saving, setSaving] = useState(false);
+  const [posting, setPosting] = useState(false);
+  const [currentId, setCurrentId] = useState<string | null>(orderId || null);
+  const [postedJournalId, setPostedJournalId] = useState<string | null>(null);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [header, setHeader] = useState({
     docNo: '',
@@ -132,6 +135,8 @@ export function SalesOrderForm({
   });
   const [lines, setLines] = useState<SalesOrderLine[]>([blankLine(1), blankLine(2), blankLine(3)]);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
+
+  const isPosted = Boolean(postedJournalId);
 
   const totals = useMemo(() => sumLines(lines), [lines]);
 
@@ -197,12 +202,18 @@ export function SalesOrderForm({
   }, []);
 
   useEffect(() => {
-    if (!orderId) return;
+    setCurrentId(orderId || null);
+    if (!orderId) {
+      setPostedJournalId(null);
+      return;
+    }
     setLoading(true);
     void apiService
       .getSalesOrder(orderId)
       .then((r) => {
         const o = r.data as SalesOrder;
+        setCurrentId(o.id);
+        setPostedJournalId(o.postedJournalId || null);
         setHeader({
           docNo: o.docNo || '',
           refNo: o.refNo || '',
@@ -315,15 +326,45 @@ export function SalesOrderForm({
     };
     setSaving(true);
     try {
-      const res = orderId
-        ? await apiService.updateSalesOrder(orderId, body)
+      const id = currentId || orderId;
+      const res = id
+        ? await apiService.updateSalesOrder(id, body)
         : await apiService.createSalesOrder(body);
-      toast.success(orderId ? 'Sales order updated' : 'Sales order created');
-      onSaved?.(res.data);
+      const saved = res.data as SalesOrder;
+      setCurrentId(saved.id);
+      setPostedJournalId(saved.postedJournalId || null);
+      setField('status', saved.status || 'draft');
+      toast.success(id ? 'Sales order updated' : 'Sales order created');
+      onSaved?.(saved);
+      return saved;
     } catch (e: any) {
       toast.error(e.message || 'Save failed');
+      return null;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const post = async () => {
+    if (isPosted) {
+      toast.message('Already posted to statement');
+      return;
+    }
+    setPosting(true);
+    try {
+      const saved = await save();
+      if (!saved?.id) return;
+      const res = await apiService.postSalesOrder(saved.id);
+      const posted = res.data as SalesOrder;
+      setCurrentId(posted.id);
+      setPostedJournalId(posted.postedJournalId || null);
+      setField('status', posted.status || 'confirmed');
+      toast.success('Posted to account statement');
+      onSaved?.(posted);
+    } catch (e: any) {
+      toast.error(e.message || 'Post failed');
+    } finally {
+      setPosting(false);
     }
   };
 
@@ -361,7 +402,17 @@ export function SalesOrderForm({
           {header.customerCode}
           {header.customerName ? ` — ${header.customerName}` : ''}
         </span>
-        <span className="ml-auto text-sm font-bold tracking-wide text-red-300">Sales Order</span>
+        <span className="ml-auto flex items-center gap-2">
+          <span
+            className={cn(
+              'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+              isPosted ? 'bg-emerald-500/20 text-emerald-200' : 'bg-white/10 text-white/80'
+            )}
+          >
+            {isPosted ? 'Posted' : header.status || 'draft'}
+          </span>
+          <span className="text-sm font-bold tracking-wide text-red-300">Sales Order</span>
+        </span>
       </div>
 
       <div className="atlas-so-header grid grid-cols-3 gap-x-3 gap-y-0.5 border-b border-slate-200 px-2 py-1.5">
@@ -572,7 +623,13 @@ export function SalesOrderForm({
             setLines((prev) => prev.filter((l) => l.lineNo !== id));
           }}
         >
-          <Editing mode="cell" allowUpdating allowAdding allowDeleting newRowPosition="last" />
+          <Editing
+            mode="cell"
+            allowUpdating={!isPosted}
+            allowAdding={!isPosted}
+            allowDeleting={!isPosted}
+            newRowPosition="last"
+          />
           <Toolbar>
             <GridItem name="addRowButton" />
           </Toolbar>
@@ -622,11 +679,20 @@ export function SalesOrderForm({
             <CheckBox text="Close Invoice" value={header.closed} onValueChanged={(e) => setField('closed', Boolean(e.value))} />
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || posting || isPosted}
               onClick={() => void save()}
               className="rounded bg-brand-ink px-3 py-1 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
             >
               {saving ? 'Saving…' : 'Save All'}
+            </button>
+            <button
+              type="button"
+              disabled={saving || posting || isPosted}
+              onClick={() => void post()}
+              className="rounded bg-brand-steel px-3 py-1 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
+              title="Post debit/credit lines to the customer account statement (Movements)"
+            >
+              {posting ? 'Posting…' : isPosted ? 'Posted' : 'Post to Statement'}
             </button>
             {onCancel ? (
               <button

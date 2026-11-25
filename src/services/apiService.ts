@@ -244,6 +244,13 @@ class ApiService {
     );
   }
 
+  postSalesOrder(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/sales-orders/${encodeURIComponent(id)}/post`,
+      { method: 'POST' }
+    );
+  }
+
   deleteSalesOrder(id: string) {
     return this.request<{ success: boolean }>(
       `/sales-orders/${encodeURIComponent(id)}`,

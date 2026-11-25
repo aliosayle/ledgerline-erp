@@ -97,9 +97,8 @@ export function SalesOrdersPage({
             customerAccountId={customerAccountId}
             customerCode={customerCode}
             customerName={customerName}
-            onSaved={() => {
-              setMode('list');
-              setEditingId(null);
+            onSaved={(order) => {
+              setEditingId(order.id);
               void load();
             }}
             onCancel={() => {

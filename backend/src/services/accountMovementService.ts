@@ -2,6 +2,7 @@ import { executeQuery, executeQuerySingle } from '../database/connection';
 
 const DOC_TYPE_LABELS: Record<number, string> = {
   1: 'Sales invoice',
+  2: 'Sales order',
   3: 'Purchase invoice',
   5: 'Receipt',
   6: 'Receipt (RH)',
