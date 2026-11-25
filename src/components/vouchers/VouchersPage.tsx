@@ -54,14 +54,14 @@ function todayFrom(v: Date | string) {
 
 export function VouchersPage({
   docType,
-  partyAccountId,
-  partyCode,
-  partyName,
+  partyAccountId = null,
+  partyCode = null,
+  partyName = null,
 }: {
   docType: VoucherDocType;
-  partyAccountId: string;
-  partyCode?: string;
-  partyName?: string;
+  partyAccountId?: string | null;
+  partyCode?: string | null;
+  partyName?: string | null;
 }) {
   const label = LABELS[docType] || docType;
   const isCheque = docType.includes('cheque');
@@ -120,7 +120,11 @@ export function VouchersPage({
 
   const load = useCallback(async () => {
     try {
-      const res = await apiService.getVouchers({ partyAccountId, docType, limit: 500 });
+      const res = await apiService.getVouchers({
+        partyAccountId: partyAccountId || undefined,
+        docType,
+        limit: 500,
+      });
       setRows(res.data || []);
     } catch (e: any) {
       toast.error(e.message || 'Load failed');
@@ -197,11 +201,16 @@ export function VouchersPage({
   };
 
   const save = async () => {
+    const partyId = form.partyAccountId || partyAccountId;
+    if (!partyId) {
+      toast.error('Select a party account');
+      return null;
+    }
     setSaving(true);
     try {
       const body = {
         docType,
-        partyAccountId: form.partyAccountId || partyAccountId,
+        partyAccountId: partyId,
         docNo: form.docNo || null,
         refNo: form.refNo || null,
         voucherDate: form.voucherDate,
@@ -275,6 +284,35 @@ export function VouchersPage({
       <div className="atlas-so-form flex h-full min-h-0 flex-col bg-[#f4f6f8]">
         <div className="flex items-center gap-2 border-b border-slate-300 bg-brand-ink px-3 py-1.5 text-white">
           <span className="text-[11px] font-semibold uppercase tracking-wide text-white/70">Party</span>
+          <div className="min-w-[240px] flex-1">
+            <SelectBox
+              dataSource={accountStore}
+              value={form.partyAccountId || null}
+              valueExpr="id"
+              displayExpr={accountDisplay}
+              searchEnabled
+              searchTimeout={200}
+              showClearButton={!partyAccountId}
+              placeholder=""
+              stylingMode="outlined"
+              height={24}
+              onValueChanged={(e) => {
+                const id = e.value || '';
+                if (!id) {
+                  setForm((f) => ({ ...f, partyAccountId: '', partyCode: '', partyName: '' }));
+                  return;
+                }
+                void apiService.getAccount(String(id)).then((r) => {
+                  setForm((f) => ({
+                    ...f,
+                    partyAccountId: r.data.id,
+                    partyCode: r.data.code,
+                    partyName: r.data.name,
+                  }));
+                });
+              }}
+            />
+          </div>
           <span className="truncate text-xs font-semibold text-white/90">
             {form.partyCode}
             {form.partyName ? ` — ${form.partyName}` : ''}

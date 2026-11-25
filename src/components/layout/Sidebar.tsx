@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, PanelLeftClose, PanelLeft, Search, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTabs } from '../../contexts/TabContext';
 import { useSidebar } from '../../contexts/SidebarContext';
-import { mainNavItems, settingsNavItems, type NavItem } from '../../lib/navRegistry';
+import { mainNavItems, settingsNavItems, type NavChild, type NavItem } from '../../lib/navRegistry';
 import { cn } from '../../lib/utils';
 import { AtlasMark, AtlasWordmark } from '../brand/AtlasMark';
 
@@ -12,26 +12,23 @@ export function Sidebar() {
   const { addTab, activeTabId, tabs } = useTabs();
   const { isCollapsed, toggleSidebar } = useSidebar();
   const [settingsOpen, setSettingsOpen] = useState(true);
+  const [accountsOpen, setAccountsOpen] = useState(true);
   const [navQuery, setNavQuery] = useState('');
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const q = navQuery.trim().toLowerCase();
   const searching = q.length > 0;
 
-  const visible = (item: NavItem) => {
-    if (item.adminOnly && !isAdmin()) return false;
-    if (!item.requiredPermissions?.length) return true;
-    return hasAnyPermission(item.requiredPermissions) || isAdmin();
+  const visible = (perms?: string[], adminOnly?: boolean) => {
+    if (adminOnly && !isAdmin()) return false;
+    if (!perms?.length) return true;
+    return hasAnyPermission(perms as any) || isAdmin();
   };
 
-  const matchesQuery = (item: NavItem) =>
-    !searching || item.label.toLowerCase().includes(q) || item.path.toLowerCase().includes(q);
+  const matchesQuery = (label: string, path: string) =>
+    !searching || label.toLowerCase().includes(q) || path.toLowerCase().includes(q);
 
-  const mainItems = mainNavItems.filter((item) => visible(item) && matchesQuery(item));
-  const adminItems = settingsNavItems.filter((item) => visible(item) && matchesQuery(item));
-  const showAdminSection = searching ? adminItems.length > 0 : true;
-
-  const open = (item: NavItem) => {
+  const openLink = (item: { path: string; label: string; component: ReactNode }) => {
     addTab({
       title: item.label,
       path: item.path,
@@ -41,6 +38,166 @@ export function Sidebar() {
   };
 
   const isActive = (path: string) => activeTab?.path === path;
+  const isAccountsBranchActive = Boolean(
+    activeTab?.path === '/accounts' || activeTab?.path?.startsWith('/accounts/')
+  );
+
+  const mainFlat = useMemo(() => {
+    return mainNavItems.filter((item) => visible(item.requiredPermissions, item.adminOnly));
+  }, [hasAnyPermission, isAdmin]);
+
+  const adminItems = settingsNavItems.filter(
+    (item) => visible(item.requiredPermissions, item.adminOnly) && matchesQuery(item.label, item.path)
+  );
+  const showAdminSection = searching ? adminItems.length > 0 : true;
+
+  const renderChild = (child: NavChild, depth = 0) => {
+    if (child.kind === 'section') {
+      if (searching) return null;
+      return (
+        <div
+          key={`sec-${child.id}`}
+          className="px-3 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/35"
+        >
+          — {child.label} —
+        </div>
+      );
+    }
+    if (child.kind === 'group') {
+      if (searching || !child.label) {
+        return child.label ? null : <div key={`gap-${child.id}`} className="h-1" />;
+      }
+      return (
+        <div
+          key={`grp-${child.id}`}
+          className="px-3 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-brand-steel/80"
+        >
+          — {child.label} —
+        </div>
+      );
+    }
+    if (!visible(child.requiredPermissions)) return null;
+    if (!matchesQuery(child.label, child.path) && !matchesQuery('accounts', child.path)) return null;
+    const Icon = child.icon;
+    const active = isActive(child.path);
+    return (
+      <button
+        key={child.path}
+        type="button"
+        onClick={() => openLink(child)}
+        title={child.label}
+        className={cn(
+          'relative w-full flex items-center gap-2.5 rounded-brand py-1.5 text-[13px] transition',
+          depth > 0 ? 'pl-8 pr-3' : 'px-3',
+          active
+            ? 'bg-white/[0.08] text-white'
+            : 'text-white/65 hover:bg-white/[0.05] hover:text-white'
+        )}
+      >
+        {active && (
+          <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded-sm bg-brand-steel" />
+        )}
+        {Icon ? <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" /> : null}
+        <span className="truncate">{child.label}</span>
+      </button>
+    );
+  };
+
+  const renderExpandable = (item: NavItem) => {
+    const Icon = item.icon;
+    const expanded = searching || accountsOpen;
+    const branchActive = isAccountsBranchActive;
+    const childLinks =
+      item.children?.filter((c) => c.kind === 'link' && visible(c.requiredPermissions)) || [];
+    const matchingChildren = searching
+      ? childLinks.filter((c) => c.kind === 'link' && matchesQuery(c.label, c.path))
+      : item.children || [];
+
+    if (searching && matchingChildren.length === 0 && !matchesQuery(item.label, item.path)) {
+      return null;
+    }
+
+    return (
+      <div key={item.path} className="space-y-0.5">
+        <button
+          type="button"
+          onClick={() => {
+            if (isCollapsed) {
+              openLink(item);
+              return;
+            }
+            if (searching) {
+              openLink(item);
+              return;
+            }
+            setAccountsOpen((v) => !v);
+          }}
+          onDoubleClick={() => openLink(item)}
+          title={item.label}
+          className={cn(
+            'relative w-full flex items-center gap-3 rounded-brand px-3 py-2 text-sm transition',
+            branchActive
+              ? 'bg-white/[0.08] text-white'
+              : 'text-white/70 hover:bg-white/[0.05] hover:text-white',
+            isCollapsed && 'justify-center px-2'
+          )}
+        >
+          {branchActive && (
+            <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-sm bg-brand-steel" />
+          )}
+          <Icon className="h-4 w-4 shrink-0" />
+          {!isCollapsed && (
+            <>
+              <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+              {expanded ? (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-white/45" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/45" />
+              )}
+            </>
+          )}
+        </button>
+        {!isCollapsed && expanded && (
+          <div className="pb-1">
+            {(searching ? matchingChildren : item.children || []).map((child) =>
+              child.kind === 'link'
+                ? renderChild(child, 1)
+                : searching
+                  ? null
+                  : renderChild(child, 1)
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderSimple = (item: NavItem) => {
+    if (!matchesQuery(item.label, item.path)) return null;
+    const Icon = item.icon;
+    const active = isActive(item.path);
+    return (
+      <button
+        key={item.path}
+        type="button"
+        onClick={() => openLink(item)}
+        title={item.label}
+        className={cn(
+          'relative w-full flex items-center gap-3 rounded-brand px-3 py-2 text-sm transition',
+          active
+            ? 'bg-white/[0.08] text-white'
+            : 'text-white/70 hover:bg-white/[0.05] hover:text-white',
+          isCollapsed && 'justify-center px-2'
+        )}
+      >
+        {active && (
+          <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-sm bg-brand-steel" />
+        )}
+        <Icon className="h-4 w-4 shrink-0" />
+        {!isCollapsed && <span className="truncate">{item.label}</span>}
+      </button>
+    );
+  };
 
   return (
     <aside
@@ -88,34 +245,14 @@ export function Sidebar() {
       )}
 
       <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
-        {mainItems.map((item) => {
-          const Icon = item.icon;
-          const active = isActive(item.path);
-          return (
-            <button
-              key={item.path}
-              onClick={() => open(item)}
-              title={item.label}
-              className={cn(
-                'relative w-full flex items-center gap-3 rounded-brand px-3 py-2 text-sm transition',
-                active
-                  ? 'bg-white/[0.08] text-white'
-                  : 'text-white/70 hover:bg-white/[0.05] hover:text-white',
-                isCollapsed && 'justify-center px-2'
-              )}
-            >
-              {active && (
-                <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-sm bg-brand-steel" />
-              )}
-              <Icon className="h-4 w-4 shrink-0" />
-              {!isCollapsed && <span className="truncate">{item.label}</span>}
-            </button>
-          );
-        })}
+        {mainFlat.map((item) =>
+          item.children?.length ? renderExpandable(item) : renderSimple(item)
+        )}
 
         {showAdminSection && (
           <div className="pt-3">
             <button
+              type="button"
               onClick={() => setSettingsOpen((v) => !v)}
               className={cn(
                 'w-full flex items-center gap-2 rounded-brand px-3 py-1.5 text-[10px] uppercase tracking-[0.14em] text-white/40',
@@ -140,7 +277,8 @@ export function Sidebar() {
                 return (
                   <button
                     key={item.path}
-                    onClick={() => open(item)}
+                    type="button"
+                    onClick={() => openLink(item)}
                     title={item.label}
                     className={cn(
                       'relative w-full flex items-center gap-3 rounded-brand px-3 py-2 text-sm transition',
@@ -160,10 +298,6 @@ export function Sidebar() {
               })}
           </div>
         )}
-
-        {!isCollapsed && searching && mainItems.length === 0 && adminItems.length === 0 && (
-          <div className="px-3 py-4 text-xs text-white/40">No menu items match.</div>
-        )}
       </nav>
 
       <div className="border-t border-white/10 p-3 space-y-2">
@@ -175,6 +309,7 @@ export function Sidebar() {
         )}
         <div className={cn('flex gap-2', isCollapsed && 'flex-col items-center')}>
           <button
+            type="button"
             onClick={toggleSidebar}
             className="rounded-brand p-2 hover:bg-white/10 text-white/70"
             title="Toggle sidebar"
@@ -183,6 +318,7 @@ export function Sidebar() {
           </button>
           {!isCollapsed && (
             <button
+              type="button"
               onClick={logout}
               className="flex-1 rounded-brand border border-white/10 hover:border-white/20 hover:bg-white/[0.06] px-3 py-2 text-sm text-white/85"
             >

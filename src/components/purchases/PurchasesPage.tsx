@@ -102,14 +102,14 @@ function sumLines(lines: any[]) {
 
 export function PurchasesPage({
   docType,
-  supplierAccountId,
-  supplierCode,
-  supplierName,
+  supplierAccountId = null,
+  supplierCode = null,
+  supplierName = null,
 }: {
   docType: PurchaseDocType;
-  supplierAccountId: string;
-  supplierCode?: string;
-  supplierName?: string;
+  supplierAccountId?: string | null;
+  supplierCode?: string | null;
+  supplierName?: string | null;
 }) {
   const label = LABELS[docType];
   const storageKey = `ledgerline-purchases-${docType}-grid-v1`;
@@ -152,7 +152,11 @@ export function PurchasesPage({
 
   const load = useCallback(async () => {
     try {
-      const res = await apiService.getPurchaseOrders({ supplierAccountId, docType, limit: 500 });
+      const res = await apiService.getPurchaseOrders({
+        supplierAccountId: supplierAccountId || undefined,
+        docType,
+        limit: 500,
+      });
       setRows(res.data || []);
     } catch (e: any) {
       toast.error(e.message || 'Load failed');
@@ -282,11 +286,16 @@ export function PurchasesPage({
   };
 
   const save = async () => {
+    const supplierId = header.supplierAccountId || supplierAccountId;
+    if (!supplierId) {
+      toast.error('Select a supplier account');
+      return null;
+    }
     setSaving(true);
     try {
       const body = {
         docType,
-        supplierAccountId: header.supplierAccountId || supplierAccountId,
+        supplierAccountId: supplierId,
         docNo: header.docNo || null,
         refNo: header.refNo || null,
         orderDate: header.orderDate,
@@ -356,6 +365,35 @@ export function PurchasesPage({
       <div className="atlas-so-form flex h-full min-h-0 flex-col bg-[#f4f6f8]">
         <div className="flex items-center gap-2 border-b border-slate-300 bg-brand-ink px-3 py-1.5 text-white">
           <span className="text-[11px] font-semibold uppercase tracking-wide text-white/70">Supplier</span>
+          <div className="min-w-[240px] flex-1">
+            <SelectBox
+              dataSource={accountStore}
+              value={header.supplierAccountId || null}
+              valueExpr="id"
+              displayExpr={accountDisplay}
+              searchEnabled
+              searchTimeout={200}
+              showClearButton={!supplierAccountId}
+              placeholder=""
+              stylingMode="outlined"
+              height={24}
+              onValueChanged={(e) => {
+                const id = e.value || '';
+                if (!id) {
+                  setHeader((h) => ({ ...h, supplierAccountId: '', supplierCode: '', supplierName: '' }));
+                  return;
+                }
+                void apiService.getAccount(String(id)).then((r) => {
+                  setHeader((h) => ({
+                    ...h,
+                    supplierAccountId: r.data.id,
+                    supplierCode: r.data.code,
+                    supplierName: r.data.name,
+                  }));
+                });
+              }}
+            />
+          </div>
           <span className="truncate text-xs font-semibold text-white/90">
             {header.supplierCode}
             {header.supplierName ? ` — ${header.supplierName}` : ''}
