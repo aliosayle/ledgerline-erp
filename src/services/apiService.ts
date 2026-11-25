@@ -298,6 +298,119 @@ class ApiService {
       { method: 'DELETE' }
     );
   }
+
+  getVouchers(opts?: { partyAccountId?: string | null; docType?: string | null; limit?: number }) {
+    const params = new URLSearchParams();
+    if (opts?.partyAccountId) params.set('partyAccountId', opts.partyAccountId);
+    if (opts?.docType) params.set('docType', opts.docType);
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(`/vouchers${qs ? `?${qs}` : ''}`);
+  }
+  getVoucher(id: string) {
+    return this.request<{ success: boolean; data: any }>(`/vouchers/${encodeURIComponent(id)}`);
+  }
+  createVoucher(body: any) {
+    return this.request<{ success: boolean; data: any }>('/vouchers', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+  updateVoucher(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(`/vouchers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  }
+  postVoucher(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/vouchers/${encodeURIComponent(id)}/post`,
+      { method: 'POST' }
+    );
+  }
+  deleteVoucher(id: string) {
+    return this.request<{ success: boolean }>(`/vouchers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getPurchaseOrders(opts?: {
+    supplierAccountId?: string | null;
+    docType?: string | null;
+    limit?: number;
+  }) {
+    const params = new URLSearchParams();
+    if (opts?.supplierAccountId) params.set('supplierAccountId', opts.supplierAccountId);
+    if (opts?.docType) params.set('docType', opts.docType);
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/purchase-orders${qs ? `?${qs}` : ''}`
+    );
+  }
+  getPurchaseOrder(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/purchase-orders/${encodeURIComponent(id)}`
+    );
+  }
+  createPurchaseOrder(body: any) {
+    return this.request<{ success: boolean; data: any }>('/purchase-orders', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+  updatePurchaseOrder(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/purchase-orders/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+  postPurchaseOrder(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/purchase-orders/${encodeURIComponent(id)}/post`,
+      { method: 'POST' }
+    );
+  }
+  deletePurchaseOrder(id: string) {
+    return this.request<{ success: boolean }>(
+      `/purchase-orders/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  }
+
+  getJournals(opts?: { docType?: string | null; limit?: number }) {
+    const params = new URLSearchParams();
+    if (opts?.docType) params.set('docType', opts.docType);
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(`/journals${qs ? `?${qs}` : ''}`);
+  }
+  getJournal(id: string) {
+    return this.request<{ success: boolean; data: any }>(`/journals/${encodeURIComponent(id)}`);
+  }
+  createJournal(body: any) {
+    return this.request<{ success: boolean; data: any }>('/journals', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+  updateJournal(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(`/journals/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  }
+  postJournal(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/journals/${encodeURIComponent(id)}/post`,
+      { method: 'POST' }
+    );
+  }
+  deleteJournal(id: string) {
+    return this.request<{ success: boolean }>(`/journals/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
 }
 
 export const apiService = new ApiService();

@@ -8,7 +8,8 @@ import CheckBox from 'devextreme-react/check-box';
 import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
-import type { Account, Currency, SalesOrder, SalesOrderLine, StockItem } from '../../types';
+import type { Account, Currency, SalesDocType, SalesOrder, SalesOrderLine, StockItem } from '../../types';
+import { SALES_DOC_LABELS } from '../../lib/accountOperations';
 import { cn } from '../../lib/utils';
 
 function todayIso() {
@@ -80,6 +81,7 @@ function sumLines(lines: SalesOrderLine[]) {
 }
 
 export type SalesOrderFormProps = {
+  docType?: SalesDocType;
   orderId?: string | null;
   /** Prefill customer when creating from Accounts */
   customerAccountId?: string | null;
@@ -90,6 +92,7 @@ export type SalesOrderFormProps = {
 };
 
 export function SalesOrderForm({
+  docType = 'sales_order',
   orderId,
   customerAccountId,
   customerCode,
@@ -97,6 +100,7 @@ export function SalesOrderForm({
   onSaved,
   onCancel,
 }: SalesOrderFormProps) {
+  const docLabel = SALES_DOC_LABELS[docType];
   const [loading, setLoading] = useState(Boolean(orderId));
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -295,7 +299,7 @@ export function SalesOrderForm({
         };
       });
     const body = {
-      docType: 'sales_order',
+      docType,
       status: header.status,
       docNo: header.docNo || null,
       refNo: header.refNo || null,
@@ -334,7 +338,7 @@ export function SalesOrderForm({
       setCurrentId(saved.id);
       setPostedJournalId(saved.postedJournalId || null);
       setField('status', saved.status || 'draft');
-      toast.success(id ? 'Sales order updated' : 'Sales order created');
+      toast.success(id ? `${docLabel} updated` : `${docLabel} created`);
       onSaved?.(saved);
       return saved;
     } catch (e: any) {
@@ -411,7 +415,7 @@ export function SalesOrderForm({
           >
             {isPosted ? 'Posted' : header.status || 'draft'}
           </span>
-          <span className="text-sm font-bold tracking-wide text-red-300">Sales Order</span>
+          <span className="text-sm font-bold tracking-wide text-red-300">{docLabel}</span>
         </span>
       </div>
 

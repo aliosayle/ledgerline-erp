@@ -189,7 +189,7 @@ export interface StockItem {
   isActive: boolean;
 }
 
-export type SalesDocType = 'sales_order' | 'sales_invoice' | 'sales_return' | 'credit_note';
+export type SalesDocType = 'sales_order' | 'sales_invoice' | 'sales_return';
 export type SalesOrderStatus = 'draft' | 'confirmed' | 'cancelled' | 'closed';
 
 export interface SalesOrderLine {

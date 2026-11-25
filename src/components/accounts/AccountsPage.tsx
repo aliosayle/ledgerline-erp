@@ -18,6 +18,9 @@ import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
 import { AccountMovementsPage } from './AccountMovementsPage';
 import { SalesOrdersPage } from '../sales/SalesOrdersPage';
+import { VouchersPage } from '../vouchers/VouchersPage';
+import { PurchasesPage } from '../purchases/PurchasesPage';
+import { JournalsPage } from '../journals/JournalsPage';
 import {
   ErpActionsColumn,
   ErpGridChrome,
@@ -26,9 +29,14 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import {
+  ACCOUNT_OP_GROUPS,
+  isSalesDocOp,
+  type AccountOpId,
+} from '../../lib/accountOperations';
 import { cn } from '../../lib/utils';
 
-type AccountsView = 'accounts' | 'movements' | 'sales_orders';
+type AccountsView = 'accounts' | 'movements' | 'operation';
 
 const STORAGE_KEY = 'ledgerline-accounts-grid-v7';
 const FORCE_VISIBLE = ['code', 'name', 'category', 'contact', 'phone', 'paymentDays', 'creditLimit'];
@@ -51,9 +59,12 @@ export function AccountsPage() {
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [view, setView] = useState<AccountsView>('accounts');
+  const [activeOp, setActiveOp] = useState<AccountOpId | null>(null);
+  const [opsOpen, setOpsOpen] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   const editingRowIdRef = useRef<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
+  const opsMenuRef = useRef<HTMLDivElement>(null);
 
   const openMovements = useCallback((row: Account | undefined | null) => {
     if (!row?.id) {
@@ -61,17 +72,30 @@ export function AccountsPage() {
       return;
     }
     setSelectedAccount(row);
+    setActiveOp(null);
+    setOpsOpen(false);
     setView('movements');
   }, []);
 
-  const openSalesOrders = useCallback((row: Account | undefined | null) => {
+  const openOperation = useCallback((row: Account | undefined | null, op: AccountOpId) => {
     if (!row?.id) {
       toast.message('Select an account first');
       return;
     }
     setSelectedAccount(row);
-    setView('sales_orders');
+    setActiveOp(op);
+    setOpsOpen(false);
+    setView('operation');
   }, []);
+
+  useEffect(() => {
+    if (!opsOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!opsMenuRef.current?.contains(e.target as Node)) setOpsOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [opsOpen]);
 
   const {
     layoutReady,
@@ -240,31 +264,65 @@ export function AccountsPage() {
       >
         {movementsLabel}
       </button>
-      <button
-        type="button"
-        onClick={() => openSalesOrders(selectedAccount)}
-        title={
-          selectedAccount
-            ? `Sales orders for ${selectedAccount.code}`
-            : 'Select an account first'
-        }
-        className={cn(
-          'rounded-md px-3 py-1 text-xs font-semibold tracking-wide transition',
-          view === 'sales_orders'
-            ? 'bg-brand-steel text-white'
-            : selectedAccount
-              ? 'text-brand-steel hover:bg-slate-100 hover:text-brand-ink'
-              : 'cursor-not-allowed text-slate-400'
-        )}
-      >
-        Sales Orders
-      </button>
+      <div className="relative" ref={opsMenuRef}>
+        <button
+          type="button"
+          onClick={() => {
+            if (!selectedAccount) {
+              toast.message('Select an account first');
+              return;
+            }
+            setOpsOpen((o) => !o);
+          }}
+          title={selectedAccount ? 'Account operations' : 'Select an account first'}
+          className={cn(
+            'rounded-md px-3 py-1 text-xs font-semibold tracking-wide transition',
+            view === 'operation'
+              ? 'bg-brand-steel text-white'
+              : selectedAccount
+                ? 'text-brand-steel hover:bg-slate-100 hover:text-brand-ink'
+                : 'cursor-not-allowed text-slate-400'
+          )}
+        >
+          {activeOp && view === 'operation'
+            ? ACCOUNT_OP_GROUPS.flatMap((g) => g.items).find((i) => i.id === activeOp)?.label ||
+              'Operations'
+            : 'Operations ▾'}
+        </button>
+        {opsOpen ? (
+          <div className="absolute left-0 top-full z-40 mt-1 max-h-[min(70vh,28rem)] w-56 overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg">
+            {ACCOUNT_OP_GROUPS.map((group, gi) => (
+              <div key={group.id}>
+                {gi > 0 ? <div className="my-1 border-t border-slate-100" /> : null}
+                {group.label ? (
+                  <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    ---{group.label}---
+                  </div>
+                ) : null}
+                {group.items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={cn(
+                      'block w-full px-3 py-1.5 text-left text-xs font-semibold text-brand-ink hover:bg-slate-100',
+                      activeOp === item.id && view === 'operation' && 'bg-slate-100'
+                    )}
+                    onClick={() => openOperation(selectedAccount, item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 
   const showAccounts = view === 'accounts';
   const showMovements = view === 'movements' && Boolean(selectedAccount);
-  const showSalesOrders = view === 'sales_orders' && Boolean(selectedAccount);
+  const showOperation = view === 'operation' && Boolean(selectedAccount) && Boolean(activeOp);
 
   // Nested keep-alive: CoA grid stays mounted when opening movements so DX search/filters
   // remain the live session — not a remount that reloads a stale stateStoring snapshot.
@@ -731,18 +789,78 @@ export function AccountsPage() {
         </div>
       ) : null}
 
-      {selectedAccount ? (
+      {selectedAccount && activeOp && isSalesDocOp(activeOp) ? (
         <div
-          className={cn('min-h-0 flex-1 flex flex-col', !showSalesOrders && 'hidden')}
-          hidden={!showSalesOrders}
-          {...(!showSalesOrders ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
-          aria-hidden={!showSalesOrders}
+          className={cn('min-h-0 flex-1 flex flex-col', !(showOperation && isSalesDocOp(activeOp)) && 'hidden')}
+          hidden={!(showOperation && isSalesDocOp(activeOp))}
+          {...(!(showOperation && isSalesDocOp(activeOp))
+            ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>)
+            : {})}
+          aria-hidden={!(showOperation && isSalesDocOp(activeOp))}
         >
           <SalesOrdersPage
-            key={selectedAccount.id}
+            key={`${selectedAccount.id}-${activeOp}`}
+            docType={activeOp}
             customerAccountId={selectedAccount.id}
             customerCode={selectedAccount.code}
             customerName={selectedAccount.name}
+          />
+        </div>
+      ) : null}
+
+      {selectedAccount && activeOp && ['purchase_order', 'purchase_invoice', 'purchase_return'].includes(activeOp) ? (
+        <div
+          className={cn('min-h-0 flex-1 flex flex-col', !showOperation && 'hidden')}
+          hidden={!showOperation}
+          {...(!showOperation ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+          aria-hidden={!showOperation}
+        >
+          <PurchasesPage
+            key={`${selectedAccount.id}-${activeOp}`}
+            docType={activeOp as 'purchase_order' | 'purchase_invoice' | 'purchase_return'}
+            supplierAccountId={selectedAccount.id}
+            supplierCode={selectedAccount.code}
+            supplierName={selectedAccount.name}
+          />
+        </div>
+      ) : null}
+
+      {selectedAccount &&
+      activeOp &&
+      ['receipt', 'receipt_cheque', 'credit_note', 'payment', 'payment_cheque', 'debit_note'].includes(
+        activeOp
+      ) ? (
+        <div
+          className={cn('min-h-0 flex-1 flex flex-col', !showOperation && 'hidden')}
+          hidden={!showOperation}
+          {...(!showOperation ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+          aria-hidden={!showOperation}
+        >
+          <VouchersPage
+            key={`${selectedAccount.id}-${activeOp}`}
+            docType={activeOp as any}
+            partyAccountId={selectedAccount.id}
+            partyCode={selectedAccount.code}
+            partyName={selectedAccount.name}
+          />
+        </div>
+      ) : null}
+
+      {selectedAccount &&
+      activeOp &&
+      ['journal_entry', 'opening_entry', 'multi_credit', 'multi_debit'].includes(activeOp) ? (
+        <div
+          className={cn('min-h-0 flex-1 flex flex-col', !showOperation && 'hidden')}
+          hidden={!showOperation}
+          {...(!showOperation ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+          aria-hidden={!showOperation}
+        >
+          <JournalsPage
+            key={`${selectedAccount.id}-${activeOp}`}
+            docType={activeOp as any}
+            controlAccountId={selectedAccount.id}
+            controlAccountCode={selectedAccount.code}
+            controlAccountName={selectedAccount.name}
           />
         </div>
       ) : null}

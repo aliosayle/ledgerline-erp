@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import DataGrid, {
   Column,
   Button as GridButton,
@@ -7,10 +7,9 @@ import DataGrid, {
   Item as GridItem,
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
-import { useRef } from 'react';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
-import type { SalesOrder } from '../../types';
+import type { SalesDocType, SalesOrder } from '../../types';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -18,29 +17,30 @@ import {
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
 import { SalesOrderForm } from './SalesOrderForm';
+import { SALES_DOC_LABELS } from '../../lib/accountOperations';
 import { cn } from '../../lib/utils';
 
-const STORAGE_KEY = 'ledgerline-sales-orders-grid-v1';
-
 export type SalesOrdersPageProps = {
-  /** Filter / prefill from Accounts */
+  docType?: SalesDocType;
   customerAccountId?: string | null;
   customerCode?: string | null;
   customerName?: string | null;
-  /** Open create form immediately */
   startNew?: boolean;
 };
 
 export function SalesOrdersPage({
+  docType = 'sales_order',
   customerAccountId = null,
   customerCode = null,
   customerName = null,
   startNew = false,
 }: SalesOrdersPageProps) {
+  const storageKey = `ledgerline-sales-docs-${docType}-grid-v1`;
   const [rows, setRows] = useState<SalesOrder[]>([]);
   const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
+  const label = SALES_DOC_LABELS[docType];
 
   const {
     layoutReady,
@@ -50,24 +50,26 @@ export function SalesOrdersPage({
     stateStoringProps,
     saveToolbarOptions,
     resetToolbarOptions,
-  } = useErpGridLayout(STORAGE_KEY, gridRef, true);
+  } = useErpGridLayout(storageKey, gridRef, true);
 
   const load = useCallback(async () => {
     try {
       const res = await apiService.getSalesOrders({
         customerAccountId,
-        docType: 'sales_order',
+        docType,
         limit: 500,
       });
       setRows(res.data || []);
     } catch (e: any) {
-      toast.error(e.message || 'Failed to load sales orders');
+      toast.error(e.message || `Failed to load ${label}`);
     }
-  }, [customerAccountId]);
+  }, [customerAccountId, docType, label]);
 
   useEffect(() => {
+    setMode(startNew ? 'form' : 'list');
+    setEditingId(null);
     void load();
-  }, [load]);
+  }, [load, startNew, docType, customerAccountId]);
 
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
@@ -93,6 +95,7 @@ export function SalesOrdersPage({
       <div className="flex h-full min-h-0 flex-col">
         <div className="min-h-0 flex-1">
           <SalesOrderForm
+            docType={docType}
             orderId={editingId}
             customerAccountId={customerAccountId}
             customerCode={customerCode}
@@ -125,9 +128,9 @@ export function SalesOrdersPage({
             onContentReady={(e) => applyPinToGrid(e.component)}
           >
             <ErpGridChrome
-              storageKey={STORAGE_KEY}
+              storageKey={storageKey}
               defaultPageSize={50}
-              searchPlaceholder="Search doc no / customer…"
+              searchPlaceholder={`Search ${label}…`}
               stateStoringProps={stateStoringProps}
             />
             <Selection mode="single" />
@@ -157,11 +160,7 @@ export function SalesOrdersPage({
             <Column dataField="warehouse" caption="Warehouse" width={110} />
             <Column dataField="job" caption="Job" width={100} />
             <Column type="buttons" width={88} fixed={pinned} fixedPosition="right" caption="Actions">
-              <GridButton
-                icon="edit"
-                hint="Edit"
-                onClick={(e) => openEdit(e.row?.data as SalesOrder)}
-              />
+              <GridButton icon="edit" hint="Edit" onClick={(e) => openEdit(e.row?.data as SalesOrder)} />
               <GridButton
                 icon="trash"
                 hint="Delete"
