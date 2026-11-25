@@ -138,6 +138,25 @@ body {
   min-height: 0 !important;
   border-bottom: 1px solid #2a3340;
 }
+/* Close X — light on ink (was invisible against dark title bar) */
+.ledgerline-account-popup .dx-popup-title .dx-closebutton,
+.ledgerline-account-popup .dx-popup-title .dx-closebutton .dx-button-content,
+.ledgerline-account-popup .dx-popup-title .dx-toolbar-button .dx-button {
+  color: #f4f6f8 !important;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+.ledgerline-account-popup .dx-popup-title .dx-closebutton .dx-icon,
+.ledgerline-account-popup .dx-popup-title .dx-closebutton .dx-icon-close,
+.ledgerline-account-popup .dx-popup-title .dx-icon-close::before,
+.ledgerline-account-popup .dx-popup-title .dx-closebutton .dx-icon::before {
+  color: #f4f6f8 !important;
+  opacity: 1 !important;
+}
+.ledgerline-account-popup .dx-popup-title .dx-closebutton:hover,
+.ledgerline-account-popup .dx-popup-title .dx-closebutton.dx-state-hover {
+  background: rgba(255, 255, 255, 0.12) !important;
+}
 .ledgerline-account-popup .dx-form-group-content,
 .ledgerline-account-popup .dx-layout-manager,
 .ledgerline-account-popup .dx-box-item-content {
@@ -240,11 +259,18 @@ body {
 .ledgerline-account-popup .atlas-acct-col {
   padding: 0 3px !important;
 }
+/* Bottom row: Auto Billing | Obligatory — top-align both panels */
+.ledgerline-account-popup .dx-form .dx-layout-manager .dx-box-item:has(.atlas-acct-autobill),
+.ledgerline-account-popup .dx-form .dx-layout-manager .dx-box-item:has(.atlas-acct-flags) {
+  align-self: flex-start !important;
+  vertical-align: top !important;
+}
 .ledgerline-account-popup .atlas-acct-autobill {
-  margin-top: 3px;
+  margin-top: 4px;
   border: 1px solid #9aabbc;
   background: #fff;
   padding: 2px 4px 3px !important;
+  align-self: flex-start !important;
 }
 .ledgerline-account-popup .atlas-acct-autobill .dx-form-group-caption {
   color: #141820;
@@ -256,9 +282,9 @@ body {
   margin-bottom: 2px;
 }
 .ledgerline-account-popup .atlas-acct-flags {
-  margin-top: 8px;
+  margin-top: 4px;
   padding: 6px 8px !important;
-  align-self: flex-end;
+  align-self: flex-start !important;
   border: 1px solid #c5d0db;
   background: #fff;
   min-width: 180px;
@@ -292,4 +318,8 @@ body {
 }
 .ledgerline-account-popup .dx-form .dx-box-flex {
   gap: 0 !important;
+  align-items: flex-start !important;
+}
+.ledgerline-account-popup .dx-form .dx-box.dx-box-row {
+  align-items: flex-start !important;
 }
