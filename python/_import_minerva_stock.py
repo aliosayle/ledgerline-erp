@@ -176,7 +176,7 @@ def main():
     skipped = 0
     for r in rows:
         code = nz(r.get("ITEM"), 64)
-        if not code:
+        if not code or code.lower() in ("item", "code", "article"):
             skipped += 1
             continue
         qty = num(r.get("QTY"), 0.0) or 0.0
