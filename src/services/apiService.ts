@@ -204,6 +204,52 @@ class ApiService {
       { method: 'DELETE' }
     );
   }
+
+  getSalesOrders(opts?: {
+    customerAccountId?: string | null;
+    customerCode?: string | null;
+    docType?: string | null;
+    status?: string | null;
+    limit?: number;
+  }) {
+    const params = new URLSearchParams();
+    if (opts?.customerAccountId) params.set('customerAccountId', opts.customerAccountId);
+    if (opts?.customerCode) params.set('customerCode', opts.customerCode);
+    if (opts?.docType) params.set('docType', opts.docType);
+    if (opts?.status) params.set('status', opts.status);
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/sales-orders${qs ? `?${qs}` : ''}`
+    );
+  }
+
+  getSalesOrder(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/sales-orders/${encodeURIComponent(id)}`
+    );
+  }
+
+  createSalesOrder(body: any) {
+    return this.request<{ success: boolean; data: any }>('/sales-orders', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  updateSalesOrder(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/sales-orders/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+
+  deleteSalesOrder(id: string) {
+    return this.request<{ success: boolean }>(
+      `/sales-orders/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  }
 }
 
 export const apiService = new ApiService();

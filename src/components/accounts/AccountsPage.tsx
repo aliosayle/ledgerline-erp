@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
 import { AccountMovementsPage } from './AccountMovementsPage';
+import { SalesOrdersPage } from '../sales/SalesOrdersPage';
 import {
   ErpActionsColumn,
   ErpGridChrome,
@@ -25,6 +26,7 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { useTabs } from '../../contexts/TabContext';
 import { cn } from '../../lib/utils';
 
 type AccountsView = 'accounts' | 'movements';
@@ -47,6 +49,7 @@ function parentLabel(row: Account) {
 }
 
 export function AccountsPage() {
+  const { addTab } = useTabs();
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [view, setView] = useState<AccountsView>('accounts');
@@ -199,6 +202,40 @@ export function AccountsPage() {
       },
     }),
     [rows, selectedAccount, openMovements]
+  );
+
+  const salesOrdersToolbarOptions = useMemo(
+    () => ({
+      icon: 'product',
+      text: 'Sales Orders',
+      hint: 'Sales orders for the selected account',
+      onClick: () => {
+        const keys = gridRef.current?.instance()?.getSelectedRowKeys?.() || [];
+        const key = keys[0];
+        const row =
+          rows.find((r) => r.id === key) ||
+          (gridRef.current?.instance()?.getSelectedRowsData?.()?.[0] as Account | undefined) ||
+          selectedAccount;
+        if (!row?.id) {
+          toast.message('Select an account first');
+          return;
+        }
+        addTab({
+          id: `sales-orders-${row.id}`,
+          title: `SO · ${row.code}`,
+          path: `/sales-orders/${row.code}`,
+          component: (
+            <SalesOrdersPage
+              customerAccountId={row.id}
+              customerCode={row.code}
+              customerName={row.name}
+            />
+          ),
+          closable: true,
+        });
+      },
+    }),
+    [rows, selectedAccount, addTab]
   );
 
   const refreshToolbarOptions = useMemo(
@@ -592,6 +629,7 @@ export function AccountsPage() {
               <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={pinToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={movementsToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={salesOrdersToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshToolbarOptions} />
             </Toolbar>
             <Column

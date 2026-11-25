@@ -324,3 +324,38 @@ body {
 .ledgerline-account-popup .dx-form .dx-box-flex {
   gap: 0 !important;
 }
+
+/* ATLAS Sales Order dense form */
+.atlas-so-form .dx-texteditor {
+  border-radius: 2px !important;
+}
+.atlas-so-field {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  gap: 4px;
+}
+.atlas-so-field-wide {
+  width: 100%;
+}
+.atlas-so-label {
+  width: 88px;
+  min-width: 88px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #141820;
+  white-space: nowrap;
+}
+.atlas-so-control {
+  flex: 1;
+  min-width: 0;
+}
+.atlas-so-totals {
+  border: 1px solid #c5d0db;
+  background: #f4f6f8;
+  padding: 4px 8px;
+}
+.atlas-so-header .dx-placeholder,
+.atlas-so-form .dx-placeholder {
+  display: none !important;
+}

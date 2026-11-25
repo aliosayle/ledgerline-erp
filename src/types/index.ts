@@ -9,6 +9,8 @@ export type Permission =
   | 'currencies:write'
   | 'accounts:read'
   | 'accounts:write'
+  | 'sales_orders:read'
+  | 'sales_orders:write'
   | string;
 
 export interface User {
@@ -149,6 +151,74 @@ export interface AccountMovementSummary {
   creditLc: number;
   balanceLc: number;
   count: number;
+}
+
+export type SalesDocType = 'sales_order' | 'sales_invoice' | 'sales_return' | 'credit_note';
+export type SalesOrderStatus = 'draft' | 'confirmed' | 'cancelled' | 'closed';
+
+export interface SalesOrderLine {
+  id?: string;
+  salesOrderId?: string;
+  lineNo: number;
+  itemCode: string;
+  description?: string | null;
+  qty: number;
+  frac: number;
+  pack: number;
+  price: number;
+  discountPct: number;
+  discount2Pct: number;
+  totalQty: number;
+  vatPct: number;
+  lineTotal: number;
+  warehouse?: string | null;
+  onPrice?: number | null;
+  extraNote?: string | null;
+  sortOrder?: number;
+}
+
+export interface SalesOrder {
+  id: string;
+  docType: SalesDocType;
+  status: SalesOrderStatus;
+  docNo?: string | null;
+  refNo?: string | null;
+  orderDate?: string | null;
+  dueDate?: string | null;
+  customerAccountId: string;
+  customerCode: string;
+  customerName?: string | null;
+  currencyId?: string | null;
+  currencyCode?: string | null;
+  currRate?: number | null;
+  rate2?: number | null;
+  job?: string | null;
+  contact?: string | null;
+  department?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  warehouse?: string | null;
+  priceCategory?: string | null;
+  shipName?: string | null;
+  invAccountId?: string | null;
+  invAccountCode?: string | null;
+  vatAccountId?: string | null;
+  vatAccountCode?: string | null;
+  transactionType?: string | null;
+  orderNo?: string | null;
+  overCostPct?: number | null;
+  note?: string | null;
+  extraNote?: string | null;
+  toPrint?: boolean;
+  closed?: boolean;
+  subtotal: number;
+  vatAmt: number;
+  discountAmt: number;
+  taxAmt: number;
+  netAmt: number;
+  lines?: SalesOrderLine[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface AuditLog {

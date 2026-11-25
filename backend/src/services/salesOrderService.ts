@@ -1,0 +1,567 @@
+import { v4 as uuidv4 } from 'uuid';
+import { executeQuery, executeQuerySingle } from '../database/connection';
+import { toMysqlDate } from '../utils/mysqlDate';
+
+const DOC_TYPES = ['sales_order', 'sales_invoice', 'sales_return', 'credit_note'] as const;
+const STATUSES = ['draft', 'confirmed', 'cancelled', 'closed'] as const;
+
+export type SalesDocType = (typeof DOC_TYPES)[number];
+export type SalesOrderStatus = (typeof STATUSES)[number];
+
+export type SalesOrderLineInput = {
+  id?: string;
+  lineNo?: number;
+  itemCode: string;
+  description?: string | null;
+  qty?: number;
+  frac?: number;
+  pack?: number;
+  price?: number;
+  discountPct?: number;
+  discount2Pct?: number;
+  totalQty?: number;
+  vatPct?: number;
+  lineTotal?: number;
+  warehouse?: string | null;
+  onPrice?: number | null;
+  extraNote?: string | null;
+  sortOrder?: number;
+};
+
+export type SalesOrderWrite = {
+  docType?: SalesDocType;
+  status?: SalesOrderStatus;
+  docNo?: string | null;
+  refNo?: string | null;
+  orderDate?: string | null;
+  dueDate?: string | null;
+  customerAccountId: string;
+  currencyId?: string | null;
+  currRate?: number | null;
+  rate2?: number | null;
+  job?: string | null;
+  contact?: string | null;
+  department?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  warehouse?: string | null;
+  priceCategory?: string | null;
+  shipName?: string | null;
+  invAccountId?: string | null;
+  vatAccountId?: string | null;
+  transactionType?: string | null;
+  orderNo?: string | null;
+  overCostPct?: number | null;
+  note?: string | null;
+  extraNote?: string | null;
+  toPrint?: boolean;
+  closed?: boolean;
+  lines?: SalesOrderLineInput[];
+};
+
+function n(v: unknown, fallback = 0): number {
+  const x = Number(v);
+  return Number.isFinite(x) ? x : fallback;
+}
+
+function lineTotals(line: SalesOrderLineInput) {
+  const qty = n(line.qty);
+  const frac = n(line.frac);
+  const pack = n(line.pack, 1) || 1;
+  const price = n(line.price);
+  const d1 = n(line.discountPct);
+  const d2 = n(line.discount2Pct);
+  const vatPct = n(line.vatPct);
+  const totalQty = line.totalQty != null ? n(line.totalQty) : qty * pack + frac;
+  let base = totalQty * price;
+  base *= 1 - d1 / 100;
+  base *= 1 - d2 / 100;
+  const vatAmt = base * (vatPct / 100);
+  const lineTotal = line.lineTotal != null ? n(line.lineTotal) : base + vatAmt;
+  return { qty, frac, pack, price, d1, d2, vatPct, totalQty, lineTotal, vatAmt, base };
+}
+
+function headerTotals(lines: SalesOrderLineInput[]) {
+  let subtotal = 0;
+  let vat_amt = 0;
+  let discount_amt = 0;
+  for (const line of lines) {
+    const t = lineTotals(line);
+    const gross = t.totalQty * t.price;
+    discount_amt += gross - t.base;
+    subtotal += t.base;
+    vat_amt += t.vatAmt;
+  }
+  const tax_amt = 0;
+  const net_amt = subtotal + vat_amt + tax_amt;
+  return {
+    subtotal: round4(subtotal),
+    vat_amt: round4(vat_amt),
+    discount_amt: round4(discount_amt),
+    tax_amt: round4(tax_amt),
+    net_amt: round4(net_amt),
+  };
+}
+
+function round4(x: number) {
+  return Math.round(x * 10000) / 10000;
+}
+
+function mapLine(row: any) {
+  return {
+    id: row.id,
+    salesOrderId: row.sales_order_id,
+    lineNo: Number(row.line_no ?? 1),
+    itemCode: row.item_code,
+    description: row.description || null,
+    qty: n(row.qty),
+    frac: n(row.frac),
+    pack: n(row.pack, 1),
+    price: n(row.price),
+    discountPct: n(row.discount_pct),
+    discount2Pct: n(row.discount2_pct),
+    totalQty: n(row.total_qty),
+    vatPct: n(row.vat_pct),
+    lineTotal: n(row.line_total),
+    warehouse: row.warehouse || null,
+    onPrice: row.on_price != null ? n(row.on_price) : null,
+    extraNote: row.extra_note || null,
+    sortOrder: Number(row.sort_order ?? 0),
+  };
+}
+
+function mapHeader(row: any, lines?: any[]) {
+  return {
+    id: row.id,
+    docType: row.doc_type,
+    status: row.status,
+    docNo: row.doc_no || null,
+    refNo: row.ref_no || null,
+    orderDate: row.order_date || null,
+    dueDate: row.due_date || null,
+    customerAccountId: row.customer_account_id,
+    customerCode: row.customer_code,
+    customerName: row.customer_name || null,
+    currencyId: row.currency_id || null,
+    currencyCode: row.currency_code || null,
+    currRate: row.curr_rate != null ? n(row.curr_rate) : null,
+    rate2: row.rate2 != null ? n(row.rate2) : null,
+    job: row.job || null,
+    contact: row.contact || null,
+    department: row.department || null,
+    address: row.address || null,
+    phone: row.phone || null,
+    warehouse: row.warehouse || null,
+    priceCategory: row.price_category || null,
+    shipName: row.ship_name || null,
+    invAccountId: row.inv_account_id || null,
+    invAccountCode: row.inv_account_code || null,
+    vatAccountId: row.vat_account_id || null,
+    vatAccountCode: row.vat_account_code || null,
+    transactionType: row.transaction_type || null,
+    orderNo: row.order_no || null,
+    overCostPct: row.over_cost_pct != null ? n(row.over_cost_pct) : null,
+    note: row.note || null,
+    extraNote: row.extra_note || null,
+    toPrint: Boolean(row.to_print),
+    closed: Boolean(row.closed),
+    subtotal: n(row.subtotal),
+    vatAmt: n(row.vat_amt),
+    discountAmt: n(row.discount_amt),
+    taxAmt: n(row.tax_amt),
+    netAmt: n(row.net_amt),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lines: lines ? lines.map(mapLine) : undefined,
+  };
+}
+
+const SELECT_HEADER = `
+  SELECT so.*,
+         a.name AS customer_name,
+         c.code AS currency_code,
+         inv.code AS inv_account_code,
+         vat.code AS vat_account_code
+  FROM sales_orders so
+  LEFT JOIN accounts a ON a.id = so.customer_account_id
+  LEFT JOIN currencies c ON c.id = so.currency_id
+  LEFT JOIN accounts inv ON inv.id = so.inv_account_id
+  LEFT JOIN accounts vat ON vat.id = so.vat_account_id
+`;
+
+let ensured = false;
+
+export async function ensureSalesOrdersSchema() {
+  if (ensured) return;
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS sales_doc_types (
+      code VARCHAR(32) PRIMARY KEY,
+      label VARCHAR(64) NOT NULL,
+      sort_order INT NOT NULL DEFAULT 0,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await executeQuery(`
+    INSERT IGNORE INTO sales_doc_types (code, label, sort_order) VALUES
+      ('sales_order', 'Sales Order', 10),
+      ('sales_invoice', 'Sales Invoice', 20),
+      ('sales_return', 'Sales Return', 30),
+      ('credit_note', 'Credit Note', 40)
+  `);
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS sales_orders (
+      id VARCHAR(36) PRIMARY KEY,
+      doc_type VARCHAR(32) NOT NULL DEFAULT 'sales_order',
+      status VARCHAR(24) NOT NULL DEFAULT 'draft',
+      doc_no VARCHAR(32) NULL,
+      ref_no VARCHAR(64) NULL,
+      order_date DATE NULL,
+      due_date DATE NULL,
+      customer_account_id VARCHAR(36) NOT NULL,
+      customer_code VARCHAR(32) NOT NULL,
+      currency_id VARCHAR(36) NULL,
+      curr_rate DECIMAL(18, 8) NULL,
+      rate2 DECIMAL(18, 8) NULL,
+      job VARCHAR(64) NULL,
+      contact VARCHAR(255) NULL,
+      department VARCHAR(100) NULL,
+      address VARCHAR(500) NULL,
+      phone VARCHAR(50) NULL,
+      warehouse VARCHAR(64) NULL,
+      price_category VARCHAR(64) NULL,
+      ship_name VARCHAR(255) NULL,
+      inv_account_id VARCHAR(36) NULL,
+      vat_account_id VARCHAR(36) NULL,
+      transaction_type VARCHAR(64) NULL,
+      order_no VARCHAR(64) NULL,
+      over_cost_pct DECIMAL(8, 4) NULL,
+      note TEXT NULL,
+      extra_note TEXT NULL,
+      to_print BOOLEAN NOT NULL DEFAULT FALSE,
+      closed BOOLEAN NOT NULL DEFAULT FALSE,
+      subtotal DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      vat_amt DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      discount_amt DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      tax_amt DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      net_amt DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      source_id VARCHAR(64) NULL,
+      source_ftype SMALLINT NULL,
+      created_by VARCHAR(36) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_so_source (source_id),
+      INDEX idx_so_doc_type_status (doc_type, status, order_date),
+      INDEX idx_so_customer (customer_account_id, order_date),
+      INDEX idx_so_customer_code (customer_code),
+      INDEX idx_so_doc_no (doc_no)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS sales_order_lines (
+      id VARCHAR(36) PRIMARY KEY,
+      sales_order_id VARCHAR(36) NOT NULL,
+      line_no INT NOT NULL DEFAULT 1,
+      item_code VARCHAR(64) NOT NULL,
+      description VARCHAR(500) NULL,
+      qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      frac DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      pack DECIMAL(18, 4) NOT NULL DEFAULT 1,
+      price DECIMAL(18, 6) NOT NULL DEFAULT 0,
+      discount_pct DECIMAL(8, 4) NOT NULL DEFAULT 0,
+      discount2_pct DECIMAL(8, 4) NOT NULL DEFAULT 0,
+      total_qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      vat_pct DECIMAL(8, 4) NOT NULL DEFAULT 0,
+      line_total DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      warehouse VARCHAR(64) NULL,
+      on_price DECIMAL(18, 6) NULL,
+      extra_note VARCHAR(500) NULL,
+      source_id VARCHAR(64) NULL,
+      sort_order INT NOT NULL DEFAULT 0,
+      INDEX idx_sol_order (sales_order_id, sort_order),
+      INDEX idx_sol_item (item_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  // Permissions (idempotent)
+  const perms = [
+    ['sales_orders:read', 'View sales orders', 'sales_orders', 'read'],
+    ['sales_orders:write', 'Create/edit sales orders', 'sales_orders', 'write'],
+  ];
+  for (const [name, description, resource, action] of perms) {
+    const existing = await executeQuerySingle<{ id: string }>(
+      `SELECT id FROM permissions WHERE name = ? LIMIT 1`,
+      [name]
+    );
+    const pid = existing?.id || uuidv4();
+    if (!existing) {
+      await executeQuery(
+        `INSERT INTO permissions (id, name, description, resource, action) VALUES (?, ?, ?, ?, ?)`,
+        [pid, name, description, resource, action]
+      );
+    }
+    // Grant to admins
+    await executeQuery(
+      `INSERT IGNORE INTO user_permissions (user_id, permission_id, granted_by)
+       SELECT u.id, ?, u.id FROM users u WHERE u.role = 'admin'`,
+      [pid]
+    );
+  }
+  ensured = true;
+}
+
+async function resolveCustomer(accountId: string) {
+  const row = await executeQuerySingle<{ id: string; code: string; name: string }>(
+    `SELECT id, code, name FROM accounts WHERE id = ? LIMIT 1`,
+    [accountId]
+  );
+  if (!row) throw Object.assign(new Error('Customer account not found'), { status: 400 });
+  return row;
+}
+
+async function nextDocNo(): Promise<string> {
+  const row = await executeQuerySingle<{ m: number | null }>(
+    `SELECT MAX(CAST(doc_no AS UNSIGNED)) AS m FROM sales_orders WHERE doc_no REGEXP '^[0-9]+$'`
+  );
+  const next = (Number(row?.m) || 100000) + 1;
+  return String(next);
+}
+
+export async function listSalesOrders(opts: {
+  customerAccountId?: string | null;
+  customerCode?: string | null;
+  docType?: string | null;
+  status?: string | null;
+  limit?: number;
+}) {
+  await ensureSalesOrdersSchema();
+  const where: string[] = [];
+  const params: any[] = [];
+  if (opts.customerAccountId) {
+    where.push('so.customer_account_id = ?');
+    params.push(opts.customerAccountId);
+  }
+  if (opts.customerCode) {
+    where.push('so.customer_code = ?');
+    params.push(opts.customerCode);
+  }
+  if (opts.docType) {
+    where.push('so.doc_type = ?');
+    params.push(opts.docType);
+  }
+  if (opts.status) {
+    where.push('so.status = ?');
+    params.push(opts.status);
+  }
+  const limit = Math.min(Math.max(Number(opts.limit) || 200, 1), 1000);
+  params.push(limit);
+  const sql = `${SELECT_HEADER}
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY so.order_date DESC, so.created_at DESC
+    LIMIT ?`;
+  const rows = await executeQuery(sql, params);
+  return rows.map((r) => mapHeader(r));
+}
+
+export async function getSalesOrderById(id: string) {
+  await ensureSalesOrdersSchema();
+  const rows = await executeQuery(`${SELECT_HEADER} WHERE so.id = ? LIMIT 1`, [id]);
+  if (!rows[0]) return null;
+  const lines = await executeQuery(
+    `SELECT * FROM sales_order_lines WHERE sales_order_id = ? ORDER BY sort_order ASC, line_no ASC`,
+    [id]
+  );
+  return mapHeader(rows[0], lines);
+}
+
+async function replaceLines(orderId: string, lines: SalesOrderLineInput[]) {
+  await executeQuery(`DELETE FROM sales_order_lines WHERE sales_order_id = ?`, [orderId]);
+  let i = 0;
+  for (const line of lines) {
+    i += 1;
+    const code = String(line.itemCode || '').trim();
+    if (!code) continue;
+    const t = lineTotals(line);
+    await executeQuery(
+      `INSERT INTO sales_order_lines
+        (id, sales_order_id, line_no, item_code, description, qty, frac, pack, price,
+         discount_pct, discount2_pct, total_qty, vat_pct, line_total, warehouse, on_price, extra_note, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        line.id || uuidv4(),
+        orderId,
+        line.lineNo ?? i,
+        code,
+        line.description || null,
+        t.qty,
+        t.frac,
+        t.pack,
+        t.price,
+        t.d1,
+        t.d2,
+        t.totalQty,
+        t.vatPct,
+        t.lineTotal,
+        line.warehouse || null,
+        line.onPrice != null ? n(line.onPrice) : null,
+        line.extraNote || null,
+        line.sortOrder ?? i,
+      ]
+    );
+  }
+}
+
+export async function createSalesOrder(data: SalesOrderWrite, createdBy?: string | null) {
+  await ensureSalesOrdersSchema();
+  if (!data.customerAccountId) {
+    throw Object.assign(new Error('customerAccountId required'), { status: 400 });
+  }
+  const customer = await resolveCustomer(data.customerAccountId);
+  const docType = (data.docType || 'sales_order') as SalesDocType;
+  if (!DOC_TYPES.includes(docType)) {
+    throw Object.assign(new Error('Invalid docType'), { status: 400 });
+  }
+  const status = (data.status || 'draft') as SalesOrderStatus;
+  if (!STATUSES.includes(status)) {
+    throw Object.assign(new Error('Invalid status'), { status: 400 });
+  }
+  const lines = data.lines || [];
+  const totals = headerTotals(lines);
+  const id = uuidv4();
+  const docNo = (data.docNo || '').trim() || (await nextDocNo());
+
+  await executeQuery(
+    `INSERT INTO sales_orders (
+      id, doc_type, status, doc_no, ref_no, order_date, due_date,
+      customer_account_id, customer_code, currency_id, curr_rate, rate2,
+      job, contact, department, address, phone, warehouse, price_category, ship_name,
+      inv_account_id, vat_account_id, transaction_type, order_no, over_cost_pct,
+      note, extra_note, to_print, closed,
+      subtotal, vat_amt, discount_amt, tax_amt, net_amt, created_by
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [
+      id,
+      docType,
+      status,
+      docNo,
+      data.refNo || null,
+      toMysqlDate(data.orderDate),
+      toMysqlDate(data.dueDate),
+      customer.id,
+      customer.code,
+      data.currencyId || null,
+      data.currRate != null ? n(data.currRate) : null,
+      data.rate2 != null ? n(data.rate2) : null,
+      data.job || null,
+      data.contact || null,
+      data.department || null,
+      data.address || null,
+      data.phone || null,
+      data.warehouse || null,
+      data.priceCategory || null,
+      data.shipName || null,
+      data.invAccountId || null,
+      data.vatAccountId || null,
+      data.transactionType || null,
+      data.orderNo || null,
+      data.overCostPct != null ? n(data.overCostPct) : null,
+      data.note || null,
+      data.extraNote || null,
+      Boolean(data.toPrint),
+      Boolean(data.closed),
+      totals.subtotal,
+      totals.vat_amt,
+      totals.discount_amt,
+      totals.tax_amt,
+      totals.net_amt,
+      createdBy || null,
+    ]
+  );
+  await replaceLines(id, lines);
+  return getSalesOrderById(id);
+}
+
+export async function updateSalesOrder(id: string, data: Partial<SalesOrderWrite>) {
+  await ensureSalesOrdersSchema();
+  const existing = await getSalesOrderById(id);
+  if (!existing) throw Object.assign(new Error('Sales order not found'), { status: 404 });
+
+  let customerId = existing.customerAccountId;
+  let customerCode = existing.customerCode;
+  if (data.customerAccountId) {
+    const customer = await resolveCustomer(data.customerAccountId);
+    customerId = customer.id;
+    customerCode = customer.code;
+  }
+
+  const lines = data.lines !== undefined ? data.lines : existing.lines || [];
+  const totals = headerTotals(lines);
+
+  if (data.docType && !DOC_TYPES.includes(data.docType as SalesDocType)) {
+    throw Object.assign(new Error('Invalid docType'), { status: 400 });
+  }
+  if (data.status && !STATUSES.includes(data.status as SalesOrderStatus)) {
+    throw Object.assign(new Error('Invalid status'), { status: 400 });
+  }
+
+  await executeQuery(
+    `UPDATE sales_orders SET
+      doc_type = ?, status = ?, doc_no = ?, ref_no = ?, order_date = ?, due_date = ?,
+      customer_account_id = ?, customer_code = ?, currency_id = ?, curr_rate = ?, rate2 = ?,
+      job = ?, contact = ?, department = ?, address = ?, phone = ?, warehouse = ?,
+      price_category = ?, ship_name = ?, inv_account_id = ?, vat_account_id = ?,
+      transaction_type = ?, order_no = ?, over_cost_pct = ?, note = ?, extra_note = ?,
+      to_print = ?, closed = ?,
+      subtotal = ?, vat_amt = ?, discount_amt = ?, tax_amt = ?, net_amt = ?
+     WHERE id = ?`,
+    [
+      data.docType ?? existing.docType,
+      data.status ?? existing.status,
+      data.docNo !== undefined ? data.docNo : existing.docNo,
+      data.refNo !== undefined ? data.refNo : existing.refNo,
+      data.orderDate !== undefined ? toMysqlDate(data.orderDate) : existing.orderDate,
+      data.dueDate !== undefined ? toMysqlDate(data.dueDate) : existing.dueDate,
+      customerId,
+      customerCode,
+      data.currencyId !== undefined ? data.currencyId : existing.currencyId,
+      data.currRate !== undefined ? (data.currRate != null ? n(data.currRate) : null) : existing.currRate,
+      data.rate2 !== undefined ? (data.rate2 != null ? n(data.rate2) : null) : existing.rate2,
+      data.job !== undefined ? data.job : existing.job,
+      data.contact !== undefined ? data.contact : existing.contact,
+      data.department !== undefined ? data.department : existing.department,
+      data.address !== undefined ? data.address : existing.address,
+      data.phone !== undefined ? data.phone : existing.phone,
+      data.warehouse !== undefined ? data.warehouse : existing.warehouse,
+      data.priceCategory !== undefined ? data.priceCategory : existing.priceCategory,
+      data.shipName !== undefined ? data.shipName : existing.shipName,
+      data.invAccountId !== undefined ? data.invAccountId : existing.invAccountId,
+      data.vatAccountId !== undefined ? data.vatAccountId : existing.vatAccountId,
+      data.transactionType !== undefined ? data.transactionType : existing.transactionType,
+      data.orderNo !== undefined ? data.orderNo : existing.orderNo,
+      data.overCostPct !== undefined
+        ? data.overCostPct != null
+          ? n(data.overCostPct)
+          : null
+        : existing.overCostPct,
+      data.note !== undefined ? data.note : existing.note,
+      data.extraNote !== undefined ? data.extraNote : existing.extraNote,
+      data.toPrint !== undefined ? Boolean(data.toPrint) : existing.toPrint,
+      data.closed !== undefined ? Boolean(data.closed) : existing.closed,
+      totals.subtotal,
+      totals.vat_amt,
+      totals.discount_amt,
+      totals.tax_amt,
+      totals.net_amt,
+      id,
+    ]
+  );
+
+  if (data.lines !== undefined) {
+    await replaceLines(id, lines);
+  }
+  return getSalesOrderById(id);
+}
+
+export async function deleteSalesOrder(id: string) {
+  await ensureSalesOrdersSchema();
+  await executeQuery(`DELETE FROM sales_orders WHERE id = ?`, [id]);
+}

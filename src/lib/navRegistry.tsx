@@ -6,6 +6,7 @@ import {
   ScrollText,
   Coins,
   Landmark,
+  ClipboardList,
 } from 'lucide-react';
 import { Dashboard } from '../components/dashboard/Dashboard';
 import { UsersPage } from '../components/users/UsersPage';
@@ -13,6 +14,7 @@ import { PermissionsPage } from '../components/users/PermissionsPage';
 import { AuditLogsPage } from '../components/admin/AuditLogsPage';
 import { CurrenciesPage } from '../components/currencies/CurrenciesPage';
 import { AccountsPage } from '../components/accounts/AccountsPage';
+import { SalesOrdersPage } from '../components/sales/SalesOrdersPage';
 import type { Permission } from '../types';
 
 export interface NavItem {
@@ -44,6 +46,13 @@ export const mainNavItems: NavItem[] = [
     label: 'Accounts',
     requiredPermissions: ['accounts:read'],
     component: <AccountsPage />,
+  },
+  {
+    path: '/sales-orders',
+    icon: ClipboardList,
+    label: 'Sales Orders',
+    requiredPermissions: ['sales_orders:read'],
+    component: <SalesOrdersPage />,
   },
 ];
 

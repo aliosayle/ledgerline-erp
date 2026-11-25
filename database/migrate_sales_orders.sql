@@ -1,0 +1,92 @@
+-- ATLAS sales documents (SO-first; expandable doc types)
+USE ledgerline_erp;
+
+CREATE TABLE IF NOT EXISTS sales_doc_types (
+  code VARCHAR(32) PRIMARY KEY,
+  label VARCHAR(64) NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO sales_doc_types (code, label, sort_order) VALUES
+  ('sales_order', 'Sales Order', 10),
+  ('sales_invoice', 'Sales Invoice', 20),
+  ('sales_return', 'Sales Return', 30),
+  ('credit_note', 'Credit Note', 40);
+
+CREATE TABLE IF NOT EXISTS sales_orders (
+  id VARCHAR(36) PRIMARY KEY,
+  doc_type VARCHAR(32) NOT NULL DEFAULT 'sales_order',
+  status VARCHAR(24) NOT NULL DEFAULT 'draft',
+  doc_no VARCHAR(32) NULL,
+  ref_no VARCHAR(64) NULL,
+  order_date DATE NULL,
+  due_date DATE NULL,
+  customer_account_id VARCHAR(36) NOT NULL,
+  customer_code VARCHAR(32) NOT NULL,
+  currency_id VARCHAR(36) NULL,
+  curr_rate DECIMAL(18, 8) NULL,
+  rate2 DECIMAL(18, 8) NULL,
+  job VARCHAR(64) NULL,
+  contact VARCHAR(255) NULL,
+  department VARCHAR(100) NULL,
+  address VARCHAR(500) NULL,
+  phone VARCHAR(50) NULL,
+  warehouse VARCHAR(64) NULL,
+  price_category VARCHAR(64) NULL,
+  ship_name VARCHAR(255) NULL,
+  inv_account_id VARCHAR(36) NULL,
+  vat_account_id VARCHAR(36) NULL,
+  transaction_type VARCHAR(64) NULL,
+  order_no VARCHAR(64) NULL,
+  over_cost_pct DECIMAL(8, 4) NULL,
+  note TEXT NULL,
+  extra_note TEXT NULL,
+  to_print BOOLEAN NOT NULL DEFAULT FALSE,
+  closed BOOLEAN NOT NULL DEFAULT FALSE,
+  subtotal DECIMAL(18, 4) NOT NULL DEFAULT 0,
+  vat_amt DECIMAL(18, 4) NOT NULL DEFAULT 0,
+  discount_amt DECIMAL(18, 4) NOT NULL DEFAULT 0,
+  tax_amt DECIMAL(18, 4) NOT NULL DEFAULT 0,
+  net_amt DECIMAL(18, 4) NOT NULL DEFAULT 0,
+  source_id VARCHAR(64) NULL,
+  source_ftype SMALLINT NULL,
+  created_by VARCHAR(36) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_so_source (source_id),
+  INDEX idx_so_doc_type_status (doc_type, status, order_date),
+  INDEX idx_so_customer (customer_account_id, order_date),
+  INDEX idx_so_customer_code (customer_code),
+  INDEX idx_so_doc_no (doc_no),
+  CONSTRAINT fk_so_doc_type FOREIGN KEY (doc_type) REFERENCES sales_doc_types(code),
+  CONSTRAINT fk_so_customer FOREIGN KEY (customer_account_id) REFERENCES accounts(id),
+  CONSTRAINT fk_so_currency FOREIGN KEY (currency_id) REFERENCES currencies(id) ON DELETE SET NULL,
+  CONSTRAINT fk_so_inv_acc FOREIGN KEY (inv_account_id) REFERENCES accounts(id) ON DELETE SET NULL,
+  CONSTRAINT fk_so_vat_acc FOREIGN KEY (vat_account_id) REFERENCES accounts(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sales_order_lines (
+  id VARCHAR(36) PRIMARY KEY,
+  sales_order_id VARCHAR(36) NOT NULL,
+  line_no INT NOT NULL DEFAULT 1,
+  item_code VARCHAR(64) NOT NULL,
+  description VARCHAR(500) NULL,
+  qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
+  frac DECIMAL(18, 4) NOT NULL DEFAULT 0,
+  pack DECIMAL(18, 4) NOT NULL DEFAULT 1,
+  price DECIMAL(18, 6) NOT NULL DEFAULT 0,
+  discount_pct DECIMAL(8, 4) NOT NULL DEFAULT 0,
+  discount2_pct DECIMAL(8, 4) NOT NULL DEFAULT 0,
+  total_qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
+  vat_pct DECIMAL(8, 4) NOT NULL DEFAULT 0,
+  line_total DECIMAL(18, 4) NOT NULL DEFAULT 0,
+  warehouse VARCHAR(64) NULL,
+  on_price DECIMAL(18, 6) NULL,
+  extra_note VARCHAR(500) NULL,
+  source_id VARCHAR(64) NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  INDEX idx_sol_order (sales_order_id, sort_order),
+  INDEX idx_sol_item (item_code),
+  CONSTRAINT fk_sol_order FOREIGN KEY (sales_order_id) REFERENCES sales_orders(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

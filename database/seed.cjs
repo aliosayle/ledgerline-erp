@@ -33,6 +33,8 @@ const PERMS = [
   ['currencies:write', 'Manage currencies', 'currencies', 'write'],
   ['accounts:read', 'View chart of accounts', 'accounts', 'read'],
   ['accounts:write', 'Manage chart of accounts', 'accounts', 'write'],
+  ['sales_orders:read', 'View sales orders', 'sales_orders', 'read'],
+  ['sales_orders:write', 'Create/edit sales orders', 'sales_orders', 'write'],
 ];
 
 async function main() {
