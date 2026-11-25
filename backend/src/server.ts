@@ -30,6 +30,7 @@ import { ensureStockItemsSchema } from './services/stockItemService';
 import { ensureVouchersSchema } from './services/voucherService';
 import { ensurePurchaseOrdersSchema } from './services/purchaseOrderService';
 import { ensureJournalsSchema } from './services/journalService';
+import { ensureMinervaOpsImportSchema } from './services/minervaOpsImportService';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3010);
@@ -90,6 +91,7 @@ async function start() {
   await ensureVouchersSchema();
   await ensurePurchaseOrdersSchema();
   await ensureJournalsSchema();
+  await ensureMinervaOpsImportSchema();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ATLAS ERP API listening on 0.0.0.0:${PORT}${API_PREFIX}`);
   });
