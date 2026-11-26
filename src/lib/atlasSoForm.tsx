@@ -432,6 +432,8 @@ function caretEdgeState(input: HTMLInputElement | null | undefined): {
 export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesArrowOpts): void {
   const key = eventKey(e);
   if (key === 'Enter') {
+    // If list already open, let DX pick the highlighted item.
+    if (isLookupListVisible()) return;
     const pos = focusedCellPos(e.component as dxDataGrid);
     if (!pos) return;
     const field = columnField(e.component as dxDataGrid, pos.columnIndex);
@@ -444,6 +446,8 @@ export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesAr
     return;
   }
   if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+  // List open → browse items; do not append/move rows.
+  if (isLookupListVisible()) return;
   const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts);
   if (!handled) return;
   e.event?.preventDefault?.();
@@ -505,14 +509,14 @@ export function attachLinesArrowOnEditorPreparing(
     const editor = args?.component;
     const listOpen = isLookupCol && isLookupListVisible();
 
-    // Arrow Down always moves/appends a row (Ali) — never browse the stock list.
-    if (key === 'ArrowDown') {
-      if (listOpen) closeEditorDropdown(editor);
-      const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts, dataField);
-      if (handled) {
-        stopKey(args);
-        return;
+    // List open: ↑/↓ browse items, Enter picks — do NOT append rows.
+    if (listOpen && (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter')) {
+      try {
+        prevKeyDown?.(args);
+      } catch {
+        /* ignore */
       }
+      return;
     }
 
     if (key === 'ArrowLeft' || key === 'ArrowRight') {
@@ -541,16 +545,6 @@ export function attachLinesArrowOnEditorPreparing(
       }
     }
 
-    // While the lookup list is visible: Enter picks / Up browses — leave to DX.
-    if (listOpen) {
-      try {
-        prevKeyDown?.(args);
-      } catch {
-        /* ignore */
-      }
-      return;
-    }
-
     if (key === 'Enter' && isLookupCol) {
       if (openEditorDropdown(editor)) {
         stopKey(args);
@@ -558,7 +552,8 @@ export function attachLinesArrowOnEditorPreparing(
       }
     }
 
-    if (key === 'ArrowUp') {
+    // List closed: ↑/↓ move rows / append on last row.
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
       const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts, dataField);
       if (handled) {
         stopKey(args);
