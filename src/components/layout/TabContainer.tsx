@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Columns2, Rows2, X } from 'lucide-react';
 import {
   HEAVY_ALIVE_CAP,
@@ -30,6 +30,8 @@ export function TabContainer() {
   const { getTabWeight, weights } = useTabWeightRegistry();
   const [menu, setMenu] = useState<MenuState>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const tabsStripRef = useRef<HTMLDivElement>(null);
+  const [tabNotch, setTabNotch] = useState<{ left: number; width: number } | null>(null);
 
   const visibleIds = visibleTabIds(activeTabId, tileLayout);
 
@@ -104,9 +106,50 @@ export function TabContainer() {
 
   const otherTabs = (tabId: string) => tabs.filter((t) => t.id !== tabId);
 
+  // White notch outside overflow-x scroll so the strip rule is broken under the active tab.
+  useLayoutEffect(() => {
+    const measure = () => {
+      const strip = tabsStripRef.current;
+      if (!strip) {
+        setTabNotch(null);
+        return;
+      }
+      const active = strip.querySelector<HTMLElement>('.atlas-shell-tab[data-active-tab="1"]');
+      if (!active) {
+        setTabNotch(null);
+        return;
+      }
+      const sr = strip.getBoundingClientRect();
+      const ar = active.getBoundingClientRect();
+      setTabNotch({
+        left: Math.round(ar.left - sr.left),
+        width: Math.round(ar.width),
+      });
+    };
+    measure();
+    const strip = tabsStripRef.current;
+    const scroller = strip?.querySelector('.atlas-shell-tabs-scroll');
+    window.addEventListener('resize', measure);
+    scroller?.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      window.removeEventListener('resize', measure);
+      scroller?.removeEventListener('scroll', measure);
+    };
+  }, [activeTabId, tabs, tileLayout.mode, tileLayout.primaryId, tileLayout.secondaryId]);
+
   return (
     <div className="flex flex-1 flex-col min-h-0">
-      <div className="atlas-shell-tabs flex items-center gap-0.5 border-b border-slate-200 bg-slate-100/80 px-1 overflow-x-auto shrink-0">
+      <div ref={tabsStripRef} className="atlas-shell-tabs relative shrink-0 bg-slate-100/80">
+        {/* Full-width rule; active-tab notch (sibling, not inside overflow) covers a segment. */}
+        <div className="atlas-shell-tabs-rule pointer-events-none absolute inset-x-0 bottom-0 z-0 h-px bg-slate-200" aria-hidden />
+        {tabNotch ? (
+          <div
+            className="atlas-shell-tab-notch pointer-events-none absolute bottom-0 z-[2] h-[2px] bg-white"
+            style={{ left: tabNotch.left, width: tabNotch.width }}
+            aria-hidden
+          />
+        ) : null}
+        <div className="atlas-shell-tabs-scroll relative z-[1] flex items-end gap-0.5 overflow-x-auto px-1">
         {tabs.map((tab) => {
           const inPrimary = isSplit && tileLayout.primaryId === tab.id;
           const inSecondary = isSplit && tileLayout.secondaryId === tab.id;
@@ -120,10 +163,10 @@ export function TabContainer() {
               title="Right-click to tile"
               data-active-tab={isActiveStrip ? '1' : '0'}
               className={cn(
-                'atlas-shell-tab group flex items-center gap-1.5 border px-2.5 py-1.5 text-xs whitespace-nowrap transition',
+                'atlas-shell-tab group flex items-center gap-1.5 border border-b-0 px-2.5 py-1.5 text-xs whitespace-nowrap transition',
                 isActiveStrip
-                  ? 'atlas-shell-tab-active relative z-[1] -mb-px border-brand-line border-b-white bg-white text-brand-ink'
-                  : 'border-transparent border-b-transparent bg-transparent text-brand-slate hover:bg-white/70',
+                  ? 'atlas-shell-tab-active relative z-[2] border-brand-line bg-white text-brand-ink'
+                  : 'border-transparent bg-transparent text-brand-slate hover:bg-white/70',
                 inPrimary && 'ring-1 ring-inset ring-brand-steel/40',
                 inSecondary && 'ring-1 ring-inset ring-brand-ink/25'
               )}
@@ -172,6 +215,7 @@ export function TabContainer() {
             </button>
           </div>
         )}
+        </div>
       </div>
 
       <div

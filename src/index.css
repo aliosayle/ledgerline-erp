@@ -325,12 +325,17 @@ body {
   gap: 0 !important;
 }
 
-/* Shell tabs: active tab “opens down” into the white page (covers strip border). */
+/* Shell tabs: active tab “opens down” into the white page.
+   Strip rule is a full-width layer; .atlas-shell-tab-notch (outside overflow-x)
+   paints white over the rule under the active tab only. */
 .atlas-shell-tabs {
   position: relative;
 }
 .atlas-shell-tab-active {
-  border-bottom-color: #ffffff !important;
+  border-bottom: none !important;
+}
+.atlas-shell-tab-notch {
+  background: #ffffff;
 }
 
 /* ATLAS document forms (sales / purchase / voucher / journal)
@@ -424,7 +429,8 @@ body {
   font-size: 12px;
 }
 .atlas-so-header {
-  background: #f4f6f8;
+  /* White so active shell tab can open down into the form without a gray seam */
+  background: #ffffff;
   flex-shrink: 0;
 }
 .atlas-so-header .dx-placeholder,
