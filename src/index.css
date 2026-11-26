@@ -483,6 +483,45 @@ body {
   border-left: none;
   border-right: none;
 }
+/* No DX toolbar band — + lives in the first column header */
+.atlas-so-body .dx-datagrid-header-panel {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+.atlas-so-col-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.atlas-so-col-head-label {
+  font-weight: 600;
+}
+.atlas-so-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid #9aa8b8;
+  border-radius: 2px;
+  background: #ffffff;
+  color: #141820;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.atlas-so-add-btn:hover {
+  background: #eef1f5;
+  border-color: #5b6573;
+}
 .atlas-so-body .dx-datagrid,
 .atlas-so-body .dx-datagrid-rowsview,
 .atlas-so-body .dx-scrollable-wrapper,

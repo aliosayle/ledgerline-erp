@@ -14,6 +14,33 @@ export function atlasSoField(label: string, child: ReactNode, className?: string
   );
 }
 
+/** Column header with an inline + (no dedicated toolbar strip). */
+export function atlasSoAddLineHeader(
+  caption: string,
+  onAdd: () => void,
+  opts?: { disabled?: boolean; title?: string }
+) {
+  return (
+    <div className="atlas-so-col-head">
+      <span className="atlas-so-col-head-label">{caption}</span>
+      {opts?.disabled ? null : (
+        <button
+          type="button"
+          className="atlas-so-add-btn"
+          title={opts?.title || 'Add line'}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onAdd();
+          }}
+        >
+          +
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function isStockLineEmpty(row: {
   itemCode?: string | null;
   description?: string | null;

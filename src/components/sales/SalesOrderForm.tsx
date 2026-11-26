@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import DataGrid, { Column, Editing, Lookup, Toolbar, Item as GridItem } from 'devextreme-react/data-grid';
+import DataGrid, { Column, Editing, Lookup } from 'devextreme-react/data-grid';
 import SelectBox from 'devextreme-react/select-box';
 import DateBox from 'devextreme-react/date-box';
 import NumberBox from 'devextreme-react/number-box';
@@ -11,6 +11,7 @@ import apiService from '../../services/apiService';
 import type { Account, Currency, SalesDocType, SalesOrder, SalesOrderLine, StockItem } from '../../types';
 import { SALES_DOC_LABELS } from '../../lib/accountOperations';
 import {
+  atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
   confirmLineDeleteIfNeeded,
@@ -385,14 +386,16 @@ export function SalesOrderForm({
 
   const field = atlasSoField;
 
+  const appendLine = () => {
+    const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
+    setLines((prev) => [...prev, blankLine(nextNo)]);
+    return lines.length;
+  };
+
   const linesArrowOpts = {
     isPosted,
     leftmostDataField: 'itemCode',
-    onAppend: () => {
-      const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
-      setLines((prev) => [...prev, blankLine(nextNo)]);
-      return lines.length;
-    },
+    onAppend: appendLine,
   };
 
   return (
@@ -628,18 +631,21 @@ export function SalesOrderForm({
           <Editing
             mode="cell"
             allowUpdating={!isPosted}
-            allowAdding={!isPosted}
+            allowAdding={false}
             allowDeleting={!isPosted}
             confirmDelete={false}
             newRowPosition="last"
           />
-          <Toolbar>
-            <GridItem name="addRowButton" />
-          </Toolbar>
           <Column
             dataField="itemCode"
             caption="ITEM"
             width={110}
+            headerCellRender={() =>
+              atlasSoAddLineHeader('ITEM', () => void appendLine(), {
+                disabled: isPosted,
+                title: 'Add line',
+              })
+            }
             setCellValue={(rowData, value) => applyStockToLine(rowData as Record<string, unknown>, value)}
           >
             <Lookup

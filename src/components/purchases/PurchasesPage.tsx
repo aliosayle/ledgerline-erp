@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency, StockItem } from '../../types';
 import {
+  atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
   confirmLineDeleteIfNeeded,
@@ -385,14 +386,16 @@ export function PurchasesPage({
 
   const field = atlasSoField;
 
+  const appendLine = () => {
+    const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
+    setLines((prev) => [...prev, blankLine(nextNo)]);
+    return lines.length;
+  };
+
   const linesArrowOpts = {
     isPosted: posted,
     leftmostDataField: 'itemCode',
-    onAppend: () => {
-      const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
-      setLines((prev) => [...prev, blankLine(nextNo)]);
-      return lines.length;
-    },
+    onAppend: appendLine,
   };
 
   if (mode === 'form') {
@@ -596,18 +599,21 @@ export function PurchasesPage({
             <Editing
               mode="cell"
               allowUpdating={!posted}
-              allowAdding={!posted}
+              allowAdding={false}
               allowDeleting={!posted}
               confirmDelete={false}
               newRowPosition="last"
             />
-            <Toolbar>
-              <GridItem name="addRowButton" />
-            </Toolbar>
             <Column
               dataField="itemCode"
               caption="ITEM"
               width={110}
+              headerCellRender={() =>
+                atlasSoAddLineHeader('ITEM', () => void appendLine(), {
+                  disabled: posted,
+                  title: 'Add line',
+                })
+              }
               setCellValue={(rowData, value) => applyStockToLine(rowData as Record<string, unknown>, value)}
             >
               <Lookup

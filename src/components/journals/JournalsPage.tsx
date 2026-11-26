@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account } from '../../types';
 import {
+  atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
   confirmLineDeleteIfNeeded,
@@ -265,14 +266,16 @@ export function JournalsPage({
   const sumD = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
   const sumC = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
 
+  const appendLine = () => {
+    const next = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
+    setLines((prev) => [...prev, blankLine(next)]);
+    return lines.length;
+  };
+
   const linesArrowOpts = {
     isPosted: posted,
     leftmostDataField: 'accountId',
-    onAppend: () => {
-      const next = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
-      setLines((prev) => [...prev, blankLine(next)]);
-      return lines.length;
-    },
+    onAppend: appendLine,
   };
 
   if (mode === 'form') {
@@ -405,19 +408,22 @@ export function JournalsPage({
             <Editing
               mode="cell"
               allowUpdating={!posted}
-              allowAdding={!posted}
+              allowAdding={false}
               allowDeleting={!posted}
               confirmDelete={false}
               newRowPosition="last"
             />
-            <Toolbar>
-              <GridItem name="addRowButton" />
-            </Toolbar>
             <Column dataField="accountCode" caption="Code" width={100} allowEditing={false} />
             <Column
               dataField="accountId"
               caption="Account"
               minWidth={220}
+              headerCellRender={() =>
+                atlasSoAddLineHeader('Account', () => void appendLine(), {
+                  disabled: posted,
+                  title: 'Add line',
+                })
+              }
               calculateDisplayValue={(r: any) =>
                 r.accountCode ? `${r.accountCode}${r.accountName ? ` — ${r.accountName}` : ''}` : ''
               }
