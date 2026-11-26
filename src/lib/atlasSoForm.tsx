@@ -41,6 +41,39 @@ export function atlasSoAddLineHeader(
   );
 }
 
+/** Display label for stock ITEM cells / lookup rows: "CODE — Description". */
+export function formatStockItemLabel(
+  itemCode?: string | null,
+  description?: string | null
+): string {
+  const code = String(itemCode || '').trim();
+  if (!code) return '';
+  const desc = String(description || '').trim();
+  return desc ? `${code} — ${desc}` : code;
+}
+
+/** Lookup displayExpr that tolerates object rows or raw itemCode strings. */
+export function stockLookupDisplayExpr(
+  row: { itemCode?: string | null; description?: string | null } | string | null | undefined,
+  cache?: Map<string, { itemCode?: string | null; description?: string | null }>
+): string {
+  if (row == null || row === '') return '';
+  if (typeof row === 'string') {
+    const cached = cache?.get(row.trim());
+    if (cached) return formatStockItemLabel(cached.itemCode || row, cached.description);
+    return row.trim();
+  }
+  return formatStockItemLabel(row.itemCode, row.description);
+}
+
+/** Non-edit cell text from the line row (avoids Lookup byKey blank-on-blur). */
+export function stockLineDisplayValue(rowData: {
+  itemCode?: string | null;
+  description?: string | null;
+}): string {
+  return formatStockItemLabel(rowData?.itemCode, rowData?.description);
+}
+
 export function isStockLineEmpty(row: {
   itemCode?: string | null;
   description?: string | null;

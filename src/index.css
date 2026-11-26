@@ -535,24 +535,62 @@ body {
   border-top: 1px solid #c5d0db;
   background: #ffffff;
   box-shadow: 0 -4px 12px rgba(20, 24, 32, 0.06);
-  padding: 6px 10px 4px;
+  padding: 3px 8px;
 }
 .atlas-so-footer-dense {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px 12px;
-  align-items: end;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-height: 28px;
+}
+.atlas-so-footer-note {
+  flex: 1 1 160px;
+  min-width: 120px;
+  max-width: 36%;
+}
+.atlas-so-footer-note .dx-textbox,
+.atlas-so-footer-note .dx-texteditor {
+  width: 100%;
 }
 .atlas-so-footer-dense .atlas-so-footer-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: 6px 8px;
+  flex: 0 0 auto;
+}
+.atlas-so-footer-dense .atlas-so-footer-actions .dx-checkbox {
+  margin: 0;
+}
+.atlas-so-footer-dense .atlas-so-footer-actions .dx-checkbox-text {
+  font-size: 11px;
+  padding-left: 4px;
+}
+.atlas-so-totals-inline {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 10px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #141820;
+  white-space: nowrap;
+}
+.atlas-so-totals-inline .k {
+  font-weight: 600;
+  color: #5b6573;
+  margin-right: 3px;
+}
+.atlas-so-totals-inline .net .k,
+.atlas-so-totals-inline .net .tabular-nums {
+  font-weight: 700;
+  color: #141820;
 }
 .atlas-so-footer-dense .atlas-so-totals {
-  padding: 4px 8px;
+  padding: 2px 6px;
   font-size: 11px;
-  align-self: stretch;
 }
 .atlas-so-dual {
   display: flex;

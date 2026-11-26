@@ -24,6 +24,8 @@ import {
   confirmLineDeleteIfNeeded,
   handleLinesArrowKey,
   isStockLineEmpty,
+  stockLineDisplayValue,
+  stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
 import {
   ErpGridChrome,
@@ -214,10 +216,10 @@ export function PurchasesPage({
 
   const stockCacheRef = useRef(new Map<string, StockItem>());
 
-  const stockDisplay = useCallback((s: StockItem | null | undefined) => {
-    if (!s) return '';
-    return s.description ? `${s.itemCode} — ${s.description}` : s.itemCode;
-  }, []);
+  const stockDisplay = useCallback(
+    (s: StockItem | string | null | undefined) => stockLookupDisplayExpr(s, stockCacheRef.current),
+    []
+  );
 
   const stockStore = useMemo(
     () =>
@@ -247,8 +249,33 @@ export function PurchasesPage({
   const applyStockToLine = useCallback((rowData: Record<string, unknown>, itemCode: string | null | undefined) => {
     const code = String(itemCode || '').trim();
     rowData.itemCode = code;
-    const item = code ? stockCacheRef.current.get(code) : undefined;
-    if (!item) return;
+    if (!code) {
+      rowData.description = '';
+      return;
+    }
+    const item = stockCacheRef.current.get(code);
+    if (!item) {
+      void apiService.getStockItemByCode(code).then((r) => {
+        const fetched = r.data as StockItem;
+        if (!fetched?.itemCode) return;
+        stockCacheRef.current.set(fetched.itemCode, fetched);
+        setLines((prev) =>
+          prev.map((l) =>
+            l.itemCode === code
+              ? {
+                  ...l,
+                  description: fetched.description || '',
+                  price: Number(fetched.price) || l.price,
+                  vatPct: Number(fetched.vatPct) || l.vatPct,
+                  pack: fetched.pack != null && Number(fetched.pack) > 0 ? Number(fetched.pack) : l.pack,
+                  warehouse: fetched.warehouse || l.warehouse,
+                }
+              : l
+          )
+        );
+      });
+      return;
+    }
     rowData.description = item.description || '';
     rowData.price = Number(item.price) || 0;
     rowData.vatPct = Number(item.vatPct) || 0;
@@ -623,7 +650,9 @@ export function PurchasesPage({
             <Column
               dataField="itemCode"
               caption="ITEM"
-              width={110}
+              minWidth={220}
+              width={280}
+              calculateDisplayValue={stockLineDisplayValue}
               headerCellRender={() =>
                 atlasSoAddLineHeader('ITEM', () => void appendLine(), {
                   disabled: posted,
@@ -642,7 +671,7 @@ export function PurchasesPage({
                 allowClearing
               />
             </Column>
-            <Column dataField="description" caption="Description" minWidth={160} />
+            <Column dataField="description" caption="Description" visible={false} allowEditing={false} />
             <Column dataField="qty" caption="QTY" dataType="number" width={64} />
             <Column dataField="frac" caption="FRAC" dataType="number" width={56} />
             <Column dataField="pack" caption="PACK" dataType="number" width={56} />
@@ -663,57 +692,62 @@ export function PurchasesPage({
         </div>
 
         <div className="atlas-so-footer atlas-so-footer-dense">
-          <div className="min-w-0">
-            {field(
-              'Note',
-              <TextBox
-                value={header.note}
-                height={22}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('note', e.value || '')}
-              />,
-              'atlas-so-field-wide'
-            )}
-            <div className="atlas-so-footer-actions mt-1">
+          <div className="atlas-so-footer-note">
+            <TextBox
+              value={header.note}
+              height={22}
+              stylingMode="outlined"
+              placeholder="Note"
+              onValueChanged={(e) => setField('note', e.value || '')}
+            />
+          </div>
+          <div className="atlas-so-footer-actions">
+            <button
+              type="button"
+              disabled={saving || posting || posted}
+              onClick={() => void save()}
+              className="rounded bg-brand-ink px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+            >
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+            {docType !== 'purchase_order' ? (
               <button
                 type="button"
                 disabled={saving || posting || posted}
-                onClick={() => void save()}
-                className="rounded bg-brand-ink px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                onClick={() => void post()}
+                className="rounded bg-brand-steel px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
               >
-                {saving ? 'Saving…' : 'Save All'}
+                {posting ? 'Posting…' : posted ? 'Posted' : 'Post'}
               </button>
-              {docType !== 'purchase_order' ? (
-                <button
-                  type="button"
-                  disabled={saving || posting || posted}
-                  onClick={() => void post()}
-                  className="rounded bg-brand-steel px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
-                >
-                  {posting ? 'Posting…' : posted ? 'Posted' : 'Post'}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('list');
-                  setEditingId(null);
-                }}
-                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-ink hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-            </div>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                setMode('list');
+                setEditingId(null);
+              }}
+              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-brand-ink hover:bg-slate-50"
+            >
+              Cancel
+            </button>
           </div>
-          <div className="atlas-so-totals grid w-[210px] grid-cols-[1fr_auto] gap-x-2 gap-y-0.5">
-            <span className="font-semibold text-brand-ink">Sub Total</span>
-            <span className="text-right tabular-nums">{totals.subtotal.toFixed(3)}</span>
-            <span className="font-semibold text-brand-ink">Vat</span>
-            <span className="text-right tabular-nums">{totals.vatAmt.toFixed(3)}</span>
-            <span className="font-semibold text-brand-ink">Discount</span>
-            <span className="text-right tabular-nums">{totals.discountAmt.toFixed(3)}</span>
-            <span className="font-bold text-brand-ink">Net</span>
-            <span className="text-right font-bold tabular-nums">{totals.netAmt.toFixed(3)}</span>
+          <div className="atlas-so-totals-inline">
+            <span>
+              <span className="k">Sub</span>
+              <span className="tabular-nums">{totals.subtotal.toFixed(3)}</span>
+            </span>
+            <span>
+              <span className="k">Vat</span>
+              <span className="tabular-nums">{totals.vatAmt.toFixed(3)}</span>
+            </span>
+            <span>
+              <span className="k">Disc</span>
+              <span className="tabular-nums">{totals.discountAmt.toFixed(3)}</span>
+            </span>
+            <span className="net">
+              <span className="k">Net</span>
+              <span className="tabular-nums">{totals.netAmt.toFixed(3)}</span>
+            </span>
           </div>
         </div>
       </div>
