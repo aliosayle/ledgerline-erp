@@ -53,17 +53,20 @@ export function JournalsPage({
   controlAccountId,
   controlAccountCode,
   controlAccountName,
+  startNew = false,
 }: {
   docType: JournalDocType;
   controlAccountId?: string;
   controlAccountCode?: string;
   controlAccountName?: string;
+  /** Open on blank New form (sidebar document ops). */
+  startNew?: boolean;
 }) {
   const label = LABELS[docType];
   const isMulti = docType === 'multi_credit' || docType === 'multi_debit';
   const storageKey = `ledgerline-journals-${docType}-grid-v1`;
   const [rows, setRows] = useState<any[]>([]);
-  const [mode, setMode] = useState<'list' | 'form'>('list');
+  const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -116,10 +119,23 @@ export function JournalsPage({
   }, [docType]);
 
   useEffect(() => {
-    setMode('list');
+    setMode(startNew ? 'form' : 'list');
     setEditingId(null);
+    if (startNew) {
+      setHeader({
+        docNo: '',
+        journalDate: today(),
+        note: '',
+        controlAccountId: controlAccountId || '',
+        controlAccountCode: controlAccountCode || '',
+        controlAccountName: controlAccountName || '',
+        status: 'draft',
+        postedJournalId: null,
+      });
+      setLines([blankLine(1), blankLine(2), blankLine(3)]);
+    }
     void load();
-  }, [load, docType]);
+  }, [load, docType, controlAccountId, controlAccountCode, controlAccountName, startNew]);
 
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());

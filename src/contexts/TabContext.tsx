@@ -35,7 +35,7 @@ interface TabContextType {
   aliveTabIds: string[];
   /** Last activation timestamps for LRU. */
   lastActiveAt: Record<string, number>;
-  addTab: (tab: Omit<TabItem, 'id'> & { id?: string }) => void;
+  addTab: (tab: Omit<TabItem, 'id'> & { id?: string; remount?: boolean }) => void;
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
   /** Ensure a tab panel is mounted (re-alive after LRU dispose). */
@@ -125,10 +125,10 @@ export function TabProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addTab = useCallback(
-    (tab: Omit<TabItem, 'id'> & { id?: string }) => {
+    (tab: Omit<TabItem, 'id'> & { id?: string; remount?: boolean }) => {
       setTabs((prev) => {
         const existing = prev.find((t) => t.path === tab.path);
-        if (existing) {
+        if (existing && !tab.remount) {
           activate(existing.id);
           setTileLayout((layout) => {
             if (layout.mode !== 'split') return layout;
@@ -163,6 +163,17 @@ export function TabProvider({ children }: { children: React.ReactNode }) {
         activate(id);
         setTileLayout((layout) => {
           if (layout.mode !== 'split') return layout;
+          // Remount: keep the same pane slot if this path was tiled.
+          if (existing && layout.primaryId === existing.id) {
+            const updated = { ...layout, primaryId: id, focusedPane: 'primary' as const };
+            saveTileLayout(updated);
+            return updated;
+          }
+          if (existing && layout.secondaryId === existing.id) {
+            const updated = { ...layout, secondaryId: id, focusedPane: 'secondary' as const };
+            saveTileLayout(updated);
+            return updated;
+          }
           const updated =
             layout.focusedPane === 'primary'
               ? { ...layout, primaryId: id }
@@ -170,6 +181,14 @@ export function TabProvider({ children }: { children: React.ReactNode }) {
           saveTileLayout(updated);
           return updated;
         });
+        if (existing) {
+          // Drop keep-alive for the old instance so the New form remounts cleanly.
+          setAliveTabIds((alive) => {
+            const without = alive.filter((x) => x !== existing.id);
+            return without.includes(id) ? without : [...without, id];
+          });
+          return prev.map((t) => (t.id === existing.id ? next : t));
+        }
         return [...prev, next];
       });
     },

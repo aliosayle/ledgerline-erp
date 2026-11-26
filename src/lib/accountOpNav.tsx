@@ -10,28 +10,29 @@ export function accountOpPath(op: AccountOpId): string {
   return `/accounts/ops/${op}`;
 }
 
+/** Sidebar ops open on the New form (document entry), not the list. */
 export function accountOpComponent(op: AccountOpId): React.ReactNode {
   switch (op) {
     case 'sales_order':
     case 'sales_invoice':
     case 'sales_return':
-      return <SalesOrdersPage docType={op} />;
+      return <SalesOrdersPage docType={op} startNew />;
     case 'purchase_order':
     case 'purchase_invoice':
     case 'purchase_return':
-      return <PurchasesPage docType={op} />;
+      return <PurchasesPage docType={op} startNew />;
     case 'receipt':
     case 'receipt_cheque':
     case 'credit_note':
     case 'payment':
     case 'payment_cheque':
     case 'debit_note':
-      return <VouchersPage docType={op} />;
+      return <VouchersPage docType={op} startNew />;
     case 'journal_entry':
     case 'opening_entry':
     case 'multi_credit':
     case 'multi_debit':
-      return <JournalsPage docType={op} />;
+      return <JournalsPage docType={op} startNew />;
     default:
       return null;
   }

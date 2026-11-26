@@ -57,17 +57,20 @@ export function VouchersPage({
   partyAccountId = null,
   partyCode = null,
   partyName = null,
+  startNew = false,
 }: {
   docType: VoucherDocType;
   partyAccountId?: string | null;
   partyCode?: string | null;
   partyName?: string | null;
+  /** Open on blank New form (sidebar document ops). */
+  startNew?: boolean;
 }) {
   const label = LABELS[docType] || docType;
   const isCheque = docType.includes('cheque');
   const storageKey = `ledgerline-vouchers-${docType}-grid-v1`;
   const [rows, setRows] = useState<any[]>([]);
-  const [mode, setMode] = useState<'list' | 'form'>('list');
+  const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -132,10 +135,30 @@ export function VouchersPage({
   }, [partyAccountId, docType]);
 
   useEffect(() => {
-    setMode('list');
+    setMode(startNew ? 'form' : 'list');
     setEditingId(null);
+    if (startNew) {
+      setForm({
+        docNo: '',
+        refNo: '',
+        voucherDate: today(),
+        partyAccountId: partyAccountId || '',
+        partyCode: partyCode || '',
+        partyName: partyName || '',
+        cashAccountId: '',
+        currencyId: '',
+        currRate: null,
+        amount: 0,
+        note: '',
+        chequeNo: '',
+        chequeBank: '',
+        chequeDueDate: '',
+        status: 'draft',
+        postedJournalId: null,
+      });
+    }
     void load();
-  }, [load, docType, partyAccountId]);
+  }, [load, docType, partyAccountId, partyCode, partyName, startNew]);
 
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));

@@ -34,6 +34,8 @@ export function Sidebar() {
       path: item.path,
       component: item.component,
       closable: item.path !== '/dashboard',
+      // Sidebar document ops remount so startNew form shows again.
+      remount: item.path.startsWith('/accounts/ops/'),
     });
   };
 

@@ -105,16 +105,19 @@ export function PurchasesPage({
   supplierAccountId = null,
   supplierCode = null,
   supplierName = null,
+  startNew = false,
 }: {
   docType: PurchaseDocType;
   supplierAccountId?: string | null;
   supplierCode?: string | null;
   supplierName?: string | null;
+  /** Open on blank New form (sidebar document ops). */
+  startNew?: boolean;
 }) {
   const label = LABELS[docType];
   const storageKey = `ledgerline-purchases-${docType}-grid-v1`;
   const [rows, setRows] = useState<any[]>([]);
-  const [mode, setMode] = useState<'list' | 'form'>('list');
+  const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
@@ -164,10 +167,30 @@ export function PurchasesPage({
   }, [supplierAccountId, docType]);
 
   useEffect(() => {
-    setMode('list');
+    setMode(startNew ? 'form' : 'list');
     setEditingId(null);
+    if (startNew) {
+      setHeader({
+        docNo: '',
+        refNo: '',
+        orderDate: today(),
+        dueDate: today(),
+        supplierAccountId: supplierAccountId || '',
+        supplierCode: supplierCode || '',
+        supplierName: supplierName || '',
+        currencyId: '',
+        currRate: null,
+        warehouse: '',
+        invAccountId: '',
+        vatAccountId: '',
+        note: '',
+        status: 'draft',
+        postedJournalId: null,
+      });
+      setLines([blankLine(1), blankLine(2), blankLine(3)]);
+    }
     void load();
-  }, [load, docType, supplierAccountId]);
+  }, [load, docType, supplierAccountId, supplierCode, supplierName, startNew]);
 
   useEffect(() => {
     void apiService.getStockItems().then((r) => {
