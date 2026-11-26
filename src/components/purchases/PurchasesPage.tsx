@@ -19,8 +19,9 @@ import apiService from '../../services/apiService';
 import type { Account, Currency, StockItem } from '../../types';
 import {
   atlasSoField,
+  attachLinesArrowOnEditorPreparing,
   confirmLineDeleteIfNeeded,
-  handleLinesArrowDown,
+  handleLinesArrowKey,
   isStockLineEmpty,
 } from '../../lib/atlasSoForm';
 import {
@@ -384,10 +385,20 @@ export function PurchasesPage({
 
   const field = atlasSoField;
 
+  const linesArrowOpts = {
+    isPosted: posted,
+    leftmostDataField: 'itemCode',
+    onAppend: () => {
+      const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
+      setLines((prev) => [...prev, blankLine(nextNo)]);
+      return lines.length;
+    },
+  };
+
   if (mode === 'form') {
     return (
-      <div className="atlas-so-form flex h-full min-h-0 flex-col bg-[#f4f6f8]">
-        <div className="atlas-so-party-bar flex items-center gap-3 border-b border-black/20 px-3 py-2">
+      <div className="atlas-so-form">
+        <div className="atlas-so-party-bar flex items-center gap-3 px-3 py-2">
           <span className="atlas-so-party-title">Supplier</span>
           <div className="atlas-so-party-editor min-w-[240px] max-w-xl flex-1">
             <SelectBox
@@ -426,7 +437,7 @@ export function PurchasesPage({
             <span
               className={cn(
                 'rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
-                posted ? 'bg-emerald-500/25 text-emerald-100' : 'bg-white/15 text-white/90'
+                posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'
               )}
             >
               {posted ? 'Posted' : header.status || 'draft'}
@@ -550,7 +561,7 @@ export function PurchasesPage({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 px-1 py-1">
+        <div className="atlas-so-body px-1 py-1">
           <DataGrid
             dataSource={lines}
             keyExpr="lineNo"
@@ -558,18 +569,9 @@ export function PurchasesPage({
             showBorders
             columnAutoWidth={false}
             repaintChangesOnly
-            keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'row' }}
-            onKeyDown={(e) =>
-              handleLinesArrowDown(e, {
-                isPosted: posted,
-                leftmostDataField: 'itemCode',
-                onAppend: () => {
-                  const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
-                  setLines((prev) => [...prev, blankLine(nextNo)]);
-                  return lines.length;
-                },
-              })
-            }
+            keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'column' }}
+            onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
+            onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
             onRowUpdated={(e) => {
               const updated = recalc(e.data);
               setLines((prev) => prev.map((l) => (l.lineNo === updated.lineNo ? updated : l)));

@@ -300,8 +300,8 @@ export function VouchersPage({
 
   if (mode === 'form') {
     return (
-      <div className="atlas-so-form flex h-full min-h-0 flex-col bg-[#f4f6f8]">
-        <div className="atlas-so-party-bar flex items-center gap-3 border-b border-black/20 px-3 py-2">
+      <div className="atlas-so-form">
+        <div className="atlas-so-party-bar flex items-center gap-3 px-3 py-2">
           <span className="atlas-so-party-title">Party</span>
           <div className="atlas-so-party-editor min-w-[240px] max-w-xl flex-1">
             <SelectBox
@@ -340,7 +340,7 @@ export function VouchersPage({
             <span
               className={cn(
                 'rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
-                posted ? 'bg-emerald-500/25 text-emerald-100' : 'bg-white/15 text-white/90'
+                posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'
               )}
             >
               {posted ? 'Posted' : form.status || 'draft'}
@@ -505,7 +505,7 @@ export function VouchersPage({
           </div>
         ) : null}
 
-        <div className="min-h-0 flex-1" />
+        <div className="atlas-so-body" />
 
         <div className="atlas-so-footer flex items-end gap-3 px-3 py-2">
           <div className="min-w-0 flex-1">

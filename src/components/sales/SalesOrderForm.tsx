@@ -12,8 +12,9 @@ import type { Account, Currency, SalesDocType, SalesOrder, SalesOrderLine, Stock
 import { SALES_DOC_LABELS } from '../../lib/accountOperations';
 import {
   atlasSoField,
+  attachLinesArrowOnEditorPreparing,
   confirmLineDeleteIfNeeded,
-  handleLinesArrowDown,
+  handleLinesArrowKey,
   isStockLineEmpty,
 } from '../../lib/atlasSoForm';
 import { cn } from '../../lib/utils';
@@ -384,9 +385,19 @@ export function SalesOrderForm({
 
   const field = atlasSoField;
 
+  const linesArrowOpts = {
+    isPosted,
+    leftmostDataField: 'itemCode',
+    onAppend: () => {
+      const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
+      setLines((prev) => [...prev, blankLine(nextNo)]);
+      return lines.length;
+    },
+  };
+
   return (
-    <div className="atlas-so-form flex h-full min-h-0 flex-col bg-[#f4f6f8]">
-      <div className="atlas-so-party-bar flex items-center gap-3 border-b border-black/20 px-3 py-2">
+    <div className="atlas-so-form">
+      <div className="atlas-so-party-bar flex items-center gap-3 px-3 py-2">
         <span className="atlas-so-party-title">Account</span>
         <div className="atlas-so-party-editor min-w-[280px] max-w-xl flex-1">
           <SelectBox
@@ -407,11 +418,11 @@ export function SalesOrderForm({
           {header.customerCode}
           {header.customerName ? ` — ${header.customerName}` : ''}
         </span>
-        <span className="ml-auto flex items-center gap-2 shrink-0">
+        <span className="ml-auto flex shrink-0 items-center gap-2">
           <span
             className={cn(
               'rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
-              isPosted ? 'bg-emerald-500/25 text-emerald-100' : 'bg-white/15 text-white/90'
+              isPosted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'
             )}
           >
             {isPosted ? 'Posted' : header.status || 'draft'}
@@ -581,7 +592,7 @@ export function SalesOrderForm({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 px-1 py-1">
+      <div className="atlas-so-body px-1 py-1">
         <DataGrid
           dataSource={lines}
           keyExpr="lineNo"
@@ -589,18 +600,9 @@ export function SalesOrderForm({
           showBorders
           columnAutoWidth={false}
           repaintChangesOnly
-          keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'row' }}
-          onKeyDown={(e) =>
-            handleLinesArrowDown(e, {
-              isPosted,
-              leftmostDataField: 'itemCode',
-              onAppend: () => {
-                const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
-                setLines((prev) => [...prev, blankLine(nextNo)]);
-                return lines.length;
-              },
-            })
-          }
+          keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'column' }}
+          onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
+          onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
           onRowUpdated={(e) => {
             const updated = recalcLine(e.data as SalesOrderLine);
             setLines((prev) => prev.map((l) => (l.lineNo === updated.lineNo ? updated : l)));

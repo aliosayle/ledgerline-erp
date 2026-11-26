@@ -328,6 +328,11 @@ body {
 /* ATLAS document forms (sales / purchase / voucher / journal) */
 .atlas-so-form {
   font-size: 12.5px;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f4f6f8;
 }
 .atlas-so-form .dx-texteditor {
   border-radius: 2px !important;
@@ -378,23 +383,25 @@ body {
 }
 .atlas-so-header {
   background: #eef1f5;
+  flex-shrink: 0;
 }
 .atlas-so-header .dx-placeholder,
 .atlas-so-form .dx-placeholder {
   display: none !important;
 }
-/* Party / account picker on ink bar — light chrome, readable text */
+/* Party / account row — light surface (no heavy ink bar) */
 .atlas-so-party-bar {
-  background: var(--brand-ink);
-  color: #fff;
+  flex-shrink: 0;
+  background: #ffffff;
+  color: #141820;
+  border-bottom: 1px solid #c5d0db;
 }
 .atlas-so-party-bar .atlas-so-party-editor .dx-texteditor,
 .atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-editor-outlined,
 .atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-state-focused {
   background: #ffffff !important;
-  border-color: #c5d0db !important;
+  border-color: #9aa8b8 !important;
   color: #141820 !important;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
 }
 .atlas-so-party-bar .atlas-so-party-editor .dx-texteditor-input,
 .atlas-so-party-bar .atlas-so-party-editor .dx-selectbox .dx-texteditor-input {
@@ -415,23 +422,29 @@ body {
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.78);
+  color: #5b6573;
 }
 .atlas-so-party-meta {
   font-size: 13px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.95);
+  color: #141820;
 }
 .atlas-so-doc-title {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #fca5a5;
+  color: #b91c1c;
+}
+.atlas-so-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .atlas-so-footer {
-  flex-shrink: 0;
-  position: sticky;
-  bottom: 0;
+  flex: 0 0 auto;
+  margin-top: auto;
   z-index: 20;
   border-top: 1px solid #c5d0db;
   background: #ffffff;

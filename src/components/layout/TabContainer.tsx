@@ -216,10 +216,10 @@ export function TabContainer() {
               alive={alive}
               style={order != null ? { order } : undefined}
               className={cn(
-                visible && 'overflow-auto p-2',
+                visible && 'overflow-hidden p-2',
                 visible && isSplit && 'flex-1 min-h-0 min-w-0 bg-white',
                 visible && isSplit && focused && 'ring-2 ring-inset ring-brand-steel/45',
-                visible && !isSplit && 'flex-1'
+                visible && !isSplit && 'flex-1 min-h-0'
               )}
             >
               {isSplit && visible && (
@@ -233,7 +233,10 @@ export function TabContainer() {
                 </div>
               )}
               <div
-                className={cn('min-h-0 min-w-0', visible && isSplit && 'flex-1')}
+                className={cn(
+                  'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+                  visible && isSplit && 'flex-1'
+                )}
                 onMouseDown={
                   isSplit && visible
                     ? () => setFocusedPane(isPrimary ? 'primary' : 'secondary')

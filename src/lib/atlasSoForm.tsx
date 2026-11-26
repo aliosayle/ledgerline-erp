@@ -51,46 +51,149 @@ export function confirmLineDeleteIfNeeded(isEmpty: boolean, label = 'this line')
   return window.confirm(`Delete ${label}?`);
 }
 
-type ArrowDownOpts = {
+export type LinesArrowOpts = {
   isPosted?: boolean;
   leftmostDataField: string;
-  onAppend: () => number; // returns new row index (0-based visible)
+  /** Append a blank line; return the new 0-based visible row index. */
+  onAppend: () => number;
 };
 
-/**
- * Arrow Down on last editable row → append a blank line and focus leftmost cell.
- * Otherwise let DX move to the cell below.
- */
-export function handleLinesArrowDown(
-  e: DataGridTypes.KeyDownEvent,
-  opts: ArrowDownOpts
-): void {
-  if (opts.isPosted) return;
-  const key = e.event?.key;
-  if (key !== 'ArrowDown') return;
-
-  const grid = e.component as dxDataGrid;
+function focusedCellPos(grid: dxDataGrid): { rowIndex: number; columnIndex: number } | null {
   const nav = (grid as any).getController?.('keyboardNavigation');
   const pos = nav?._focusedCellPosition as { rowIndex?: number; columnIndex?: number } | undefined;
-  if (!pos || pos.rowIndex == null) return;
+  if (!pos || pos.rowIndex == null || pos.columnIndex == null) return null;
+  return { rowIndex: pos.rowIndex, columnIndex: pos.columnIndex };
+}
 
-  const visible = grid.getVisibleRows().filter((r) => r.rowType === 'data');
-  if (pos.rowIndex < visible.length - 1) return;
+function dataRowCount(grid: dxDataGrid): number {
+  return grid.getVisibleRows().filter((r) => r.rowType === 'data').length;
+}
 
-  e.event?.preventDefault?.();
-  e.event?.stopPropagation?.();
-
-  const newIndex = opts.onAppend();
-  requestAnimationFrame(() => {
+function focusEditCell(grid: dxDataGrid, rowIndex: number, dataFieldOrCol: string | number) {
+  const run = () => {
     try {
-      grid.focus(grid.getCellElement(newIndex, opts.leftmostDataField) as any);
-      grid.editCell(newIndex, opts.leftmostDataField);
+      const el = grid.getCellElement(rowIndex, dataFieldOrCol as any);
+      if (el) grid.focus(el as any);
+      grid.editCell(rowIndex, dataFieldOrCol as any);
     } catch {
       try {
-        grid.editCell(newIndex, 0);
+        grid.editCell(rowIndex, 0);
       } catch {
         /* ignore */
       }
     }
-  });
+  };
+  requestAnimationFrame(() => requestAnimationFrame(run));
 }
+
+function columnField(grid: dxDataGrid, columnIndex: number): string | number {
+  try {
+    const col = grid.getVisibleColumns()?.[columnIndex] as { dataField?: string } | undefined;
+    return col?.dataField ?? columnIndex;
+  } catch {
+    return columnIndex;
+  }
+}
+
+/**
+ * Arrow Up/Down while editing or focused in the lines grid.
+ * Down on last row → append blank line and focus leftmost cell.
+ * Returns true if the event was handled.
+ */
+export function navigateLinesArrow(
+  grid: dxDataGrid,
+  key: string,
+  opts: LinesArrowOpts
+): boolean {
+  if (opts.isPosted) return false;
+  if (key !== 'ArrowDown' && key !== 'ArrowUp') return false;
+
+  const pos = focusedCellPos(grid);
+  if (!pos) return false;
+
+  const rows = dataRowCount(grid);
+  if (rows <= 0) return false;
+
+  const field = columnField(grid, pos.columnIndex);
+
+  if (key === 'ArrowUp') {
+    if (pos.rowIndex <= 0) return false;
+    try {
+      grid.closeEditCell();
+    } catch {
+      /* ignore */
+    }
+    focusEditCell(grid, pos.rowIndex - 1, field);
+    return true;
+  }
+
+  // ArrowDown
+  if (pos.rowIndex < rows - 1) {
+    try {
+      grid.closeEditCell();
+    } catch {
+      /* ignore */
+    }
+    focusEditCell(grid, pos.rowIndex + 1, field);
+    return true;
+  }
+
+  const newIndex = opts.onAppend();
+  try {
+    grid.closeEditCell();
+  } catch {
+    /* ignore */
+  }
+  focusEditCell(grid, newIndex, opts.leftmostDataField);
+  return true;
+}
+
+function eventKey(e: any): string {
+  if (e?.key) return String(e.key);
+  return String(e?.event?.key || '');
+}
+
+/** DataGrid onKeyDown — works when cell is focused but not always while typing in an editor. */
+export function handleLinesArrowKey(
+  e: DataGridTypes.KeyDownEvent,
+  opts: LinesArrowOpts
+): void {
+  const key = eventKey(e);
+  if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+  const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts);
+  if (!handled) return;
+  e.event?.preventDefault?.();
+  e.event?.stopPropagation?.();
+  e.event?.stopImmediatePropagation?.();
+}
+
+/**
+ * Hook into cell editors so Arrow Up/Down work while editing (DX swallows grid onKeyDown).
+ */
+export function attachLinesArrowOnEditorPreparing(
+  e: DataGridTypes.EditorPreparingEvent,
+  opts: LinesArrowOpts
+): void {
+  if (opts.isPosted) return;
+  if (e.parentType !== 'dataRow') return;
+  if (!e.editorOptions) return;
+
+  const prev = e.editorOptions.onKeyDown;
+  e.editorOptions.onKeyDown = (args: any) => {
+    try {
+      prev?.(args);
+    } catch {
+      /* ignore */
+    }
+    const key = eventKey(args);
+    if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+    const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts);
+    if (!handled) return;
+    args?.event?.preventDefault?.();
+    args?.event?.stopPropagation?.();
+    args?.event?.stopImmediatePropagation?.();
+  };
+}
+
+/** @deprecated use handleLinesArrowKey */
+export const handleLinesArrowDown = handleLinesArrowKey;

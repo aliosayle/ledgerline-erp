@@ -93,24 +93,22 @@ export function SalesOrdersPage({
 
   if (mode === 'form') {
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="min-h-0 flex-1">
-          <SalesOrderForm
-            docType={docType}
-            orderId={editingId}
-            customerAccountId={customerAccountId}
-            customerCode={customerCode}
-            customerName={customerName}
-            onSaved={(order) => {
-              setEditingId(order.id);
-              void load();
-            }}
-            onCancel={() => {
-              setMode('list');
-              setEditingId(null);
-            }}
-          />
-        </div>
+      <div className="flex h-full min-h-0 flex-col overflow-hidden">
+        <SalesOrderForm
+          docType={docType}
+          orderId={editingId}
+          customerAccountId={customerAccountId}
+          customerCode={customerCode}
+          customerName={customerName}
+          onSaved={(order) => {
+            setEditingId(order.id);
+            void load();
+          }}
+          onCancel={() => {
+            setMode('list');
+            setEditingId(null);
+          }}
+        />
       </div>
     );
   }
