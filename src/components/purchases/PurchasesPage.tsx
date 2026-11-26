@@ -127,7 +127,6 @@ export function PurchasesPage({
   const [rows, setRows] = useState<any[]>([]);
   const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [stockItems, setStockItems] = useState<StockItem[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -201,9 +200,6 @@ export function PurchasesPage({
   }, [load, docType, supplierAccountId, supplierCode, supplierName, startNew]);
 
   useEffect(() => {
-    void apiService.getStockItems().then((r) => {
-      setStockItems((r.data || []).filter((s: StockItem) => s.isActive !== false));
-    });
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
   }, []);
 
@@ -216,31 +212,49 @@ export function PurchasesPage({
     [pinned, togglePinned]
   );
 
-  const stockByCode = useMemo(() => {
-    const m = new Map<string, StockItem>();
-    for (const s of stockItems) m.set(s.itemCode, s);
-    return m;
-  }, [stockItems]);
+  const stockCacheRef = useRef(new Map<string, StockItem>());
 
   const stockDisplay = useCallback((s: StockItem | null | undefined) => {
     if (!s) return '';
     return s.description ? `${s.itemCode} — ${s.description}` : s.itemCode;
   }, []);
 
-  const applyStockToLine = useCallback(
-    (rowData: Record<string, unknown>, itemCode: string | null | undefined) => {
-      const code = String(itemCode || '').trim();
-      rowData.itemCode = code;
-      const item = code ? stockByCode.get(code) : undefined;
-      if (!item) return;
-      rowData.description = item.description || '';
-      rowData.price = Number(item.price) || 0;
-      rowData.vatPct = Number(item.vatPct) || 0;
-      if (item.pack != null && Number(item.pack) > 0) rowData.pack = Number(item.pack);
-      if (item.warehouse) rowData.warehouse = item.warehouse;
-    },
-    [stockByCode]
+  const stockStore = useMemo(
+    () =>
+      new CustomStore({
+        key: 'itemCode',
+        useDefaultSearch: false,
+        byKey: async (key: string) => {
+          const code = String(key || '').trim();
+          const cached = stockCacheRef.current.get(code);
+          if (cached) return cached;
+          const res = await apiService.getStockItemByCode(code);
+          const item = res.data as StockItem;
+          if (item?.itemCode) stockCacheRef.current.set(item.itemCode, item);
+          return item;
+        },
+        load: async (opts) => {
+          const q = String(opts.searchValue ?? '').trim();
+          const res = await apiService.searchStockItems(q, { limit: 200 });
+          const rows = (res.data || []) as StockItem[];
+          for (const s of rows) if (s?.itemCode) stockCacheRef.current.set(s.itemCode, s);
+          return rows;
+        },
+      }),
+    []
   );
+
+  const applyStockToLine = useCallback((rowData: Record<string, unknown>, itemCode: string | null | undefined) => {
+    const code = String(itemCode || '').trim();
+    rowData.itemCode = code;
+    const item = code ? stockCacheRef.current.get(code) : undefined;
+    if (!item) return;
+    rowData.description = item.description || '';
+    rowData.price = Number(item.price) || 0;
+    rowData.vatPct = Number(item.vatPct) || 0;
+    if (item.pack != null && Number(item.pack) > 0) rowData.pack = Number(item.pack);
+    if (item.warehouse) rowData.warehouse = item.warehouse;
+  }, []);
 
   const accountStore = useMemo(
     () =>
@@ -402,57 +416,57 @@ export function PurchasesPage({
     return (
       <div className="atlas-so-host">
       <div className="atlas-so-form">
-        <div className="atlas-so-party-bar flex items-center gap-3 px-3 py-2">
-          <span className="atlas-so-party-title">Supplier</span>
-          <div className="atlas-so-party-editor min-w-[240px] max-w-xl flex-1">
-            <SelectBox
-              dataSource={accountStore}
-              value={header.supplierAccountId || null}
-              valueExpr="id"
-              displayExpr={accountDisplay}
-              searchEnabled
-              searchTimeout={200}
-              showClearButton={!supplierAccountId}
-              placeholder="Select supplier…"
-              stylingMode="outlined"
-              height={28}
-              onValueChanged={(e) => {
-                const id = e.value || '';
-                if (!id) {
-                  setHeader((h) => ({ ...h, supplierAccountId: '', supplierCode: '', supplierName: '' }));
-                  return;
-                }
-                void apiService.getAccount(String(id)).then((r) => {
-                  setHeader((h) => ({
-                    ...h,
-                    supplierAccountId: r.data.id,
-                    supplierCode: r.data.code,
-                    supplierName: r.data.name,
-                  }));
-                });
-              }}
-            />
-          </div>
-          <span className="atlas-so-party-meta min-w-0 flex-1 truncate">
-            {header.supplierCode}
-            {header.supplierName ? ` — ${header.supplierName}` : ''}
+        <div className="atlas-so-meta-row">
+          <span
+            className={cn(
+              'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+              posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
+            )}
+          >
+            {posted ? 'Posted' : header.status || 'draft'}
           </span>
-          <span className="ml-auto flex shrink-0 items-center gap-2">
-            <span
-              className={cn(
-                'rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
-                posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'
-              )}
-            >
-              {posted ? 'Posted' : header.status || 'draft'}
+          <span className="atlas-so-doc-title text-[13px]">{label}</span>
+          {header.supplierCode ? (
+            <span className="max-w-[280px] truncate text-[11px] text-slate-600">
+              {header.supplierCode}
+              {header.supplierName ? ` — ${header.supplierName}` : ''}
             </span>
-            <span className="atlas-so-doc-title">{label}</span>
-          </span>
+          ) : null}
         </div>
 
-        <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
-          <div className="flex flex-col gap-1">
+        <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-1.5">
+          <div className="flex flex-col gap-0.5">
             <div className="atlas-so-section-label">Document</div>
+            {field(
+              'Account',
+              <SelectBox
+                dataSource={accountStore}
+                value={header.supplierAccountId || null}
+                valueExpr="id"
+                displayExpr={accountDisplay}
+                searchEnabled
+                searchTimeout={200}
+                showClearButton={!supplierAccountId}
+                placeholder="Select supplier…"
+                stylingMode="outlined"
+                height={24}
+                onValueChanged={(e) => {
+                  const id = e.value || '';
+                  if (!id) {
+                    setHeader((h) => ({ ...h, supplierAccountId: '', supplierCode: '', supplierName: '' }));
+                    return;
+                  }
+                  void apiService.getAccount(String(id)).then((r) => {
+                    setHeader((h) => ({
+                      ...h,
+                      supplierAccountId: r.data.id,
+                      supplierCode: r.data.code,
+                      supplierName: r.data.name,
+                    }));
+                  });
+                }}
+              />
+            )}
             {field(
               'No',
               <TextBox
@@ -494,34 +508,36 @@ export function PurchasesPage({
               />
             )}
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-0.5">
             <div className="atlas-so-section-label">Party / ship</div>
-            {field(
-              'Curr.',
-              <SelectBox
-                dataSource={currencies}
-                value={header.currencyId || null}
-                valueExpr="id"
-                displayExpr={(c: Currency) => (c ? c.code : '')}
-                searchEnabled
-                showClearButton
-                height={24}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('currencyId', e.value || '')}
-              />
-            )}
-            {field(
-              'Rate',
-              <NumberBox
-                value={header.currRate}
-                height={24}
-                stylingMode="outlined"
-                showSpinButtons={false}
-                className="atlas-so-num"
-                onValueChanged={(e) => setField('currRate', e.value)}
-              />,
-              'atlas-so-field-num'
-            )}
+            <div className="atlas-so-dual">
+              {field(
+                'Curr.',
+                <SelectBox
+                  dataSource={currencies}
+                  value={header.currencyId || null}
+                  valueExpr="id"
+                  displayExpr={(c: Currency) => (c ? c.code : '')}
+                  searchEnabled
+                  showClearButton
+                  height={24}
+                  stylingMode="outlined"
+                  onValueChanged={(e) => setField('currencyId', e.value || '')}
+                />
+              )}
+              {field(
+                'Rate',
+                <NumberBox
+                  value={header.currRate}
+                  height={24}
+                  stylingMode="outlined"
+                  showSpinButtons={false}
+                  className="atlas-so-num"
+                  onValueChanged={(e) => setField('currRate', e.value)}
+                />,
+                'atlas-so-field-num'
+              )}
+            </div>
             {field(
               'Ware House',
               <TextBox
@@ -532,7 +548,7 @@ export function PurchasesPage({
               />
             )}
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-0.5">
             <div className="atlas-so-section-label">Posting</div>
             {field(
               'Inv Account',
@@ -617,7 +633,7 @@ export function PurchasesPage({
               setCellValue={(rowData, value) => applyStockToLine(rowData as Record<string, unknown>, value)}
             >
               <Lookup
-                dataSource={stockItems}
+                dataSource={stockStore}
                 valueExpr="itemCode"
                 displayExpr={stockDisplay}
                 searchEnabled
@@ -646,24 +662,24 @@ export function PurchasesPage({
           </DataGrid>
         </div>
 
-        <div className="atlas-so-footer flex items-end gap-3">
-          <div className="min-w-0 flex-1">
+        <div className="atlas-so-footer atlas-so-footer-dense">
+          <div className="min-w-0">
             {field(
               'Note',
               <TextBox
                 value={header.note}
-                height={26}
+                height={22}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('note', e.value || '')}
               />,
               'atlas-so-field-wide'
             )}
-            <div className="mt-1.5 flex flex-wrap items-center gap-3">
+            <div className="atlas-so-footer-actions mt-1">
               <button
                 type="button"
                 disabled={saving || posting || posted}
                 onClick={() => void save()}
-                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                className="rounded bg-brand-ink px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
               >
                 {saving ? 'Saving…' : 'Save All'}
               </button>
@@ -672,9 +688,9 @@ export function PurchasesPage({
                   type="button"
                   disabled={saving || posting || posted}
                   onClick={() => void post()}
-                  className="rounded bg-brand-steel px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
+                  className="rounded bg-brand-steel px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
                 >
-                  {posting ? 'Posting…' : posted ? 'Posted' : 'Post to Statement'}
+                  {posting ? 'Posting…' : posted ? 'Posted' : 'Post'}
                 </button>
               ) : null}
               <button
@@ -683,7 +699,7 @@ export function PurchasesPage({
                   setMode('list');
                   setEditingId(null);
                 }}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-ink hover:bg-slate-50"
               >
                 Cancel
               </button>

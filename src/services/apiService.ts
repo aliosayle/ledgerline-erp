@@ -278,6 +278,12 @@ class ApiService {
     );
   }
 
+  getStockItemByCode(itemCode: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}`
+    );
+  }
+
   createStockItem(body: any) {
     return this.request<{ success: boolean; data: any }>('/stock-items', {
       method: 'POST',

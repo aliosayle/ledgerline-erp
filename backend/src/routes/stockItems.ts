@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import {
   createStockItem,
   deleteStockItem,
+  getStockItemByCode,
   getStockItemById,
   listStockItems,
   searchStockItems,
@@ -27,8 +28,21 @@ router.get(
   requirePermission('stock:read', 'sales_orders:read'),
   asyncHandler(async (req, res: Response) => {
     const q = String(req.query.q ?? '');
-    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 40));
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 40));
     res.json({ success: true, data: await searchStockItems(q, limit) });
+  })
+);
+
+router.get(
+  '/by-code/:code',
+  requirePermission('stock:read', 'sales_orders:read'),
+  asyncHandler(async (req, res: Response) => {
+    const row = await getStockItemByCode(decodeURIComponent(req.params.code));
+    if (!row) {
+      res.status(404).json({ success: false, error: 'Stock item not found' });
+      return;
+    }
+    res.json({ success: true, data: row });
   })
 );
 

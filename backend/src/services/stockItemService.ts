@@ -274,7 +274,8 @@ export async function listStockItems() {
 export async function searchStockItems(q: string, limit = 40) {
   await ensureStockItemsSchema();
   const term = String(q || '').trim();
-  const lim = Math.min(100, Math.max(1, Number(limit) || 40));
+  // Allow larger pages for ITEM lookup against big catalogues (still capped).
+  const lim = Math.min(500, Math.max(1, Number(limit) || 40));
   if (!term) {
     const rows = await executeQuery(
       `SELECT * FROM stock_items WHERE is_active = 1 ORDER BY item_code ASC LIMIT ?`,
@@ -290,7 +291,8 @@ export async function searchStockItems(q: string, limit = 40) {
      WHERE is_active = 1
        AND (item_code LIKE ?
          OR description LIKE ?
-         OR IFNULL(description2, '') LIKE ?)
+         OR IFNULL(description2, '') LIKE ?
+         OR IFNULL(barcode, '') LIKE ?)
      ORDER BY
        CASE
          WHEN item_code = ? THEN 0
@@ -299,9 +301,17 @@ export async function searchStockItems(q: string, limit = 40) {
        END,
        item_code ASC
      LIMIT ?`,
-    [like, like, like, term, prefix, lim]
+    [like, like, like, like, term, prefix, lim]
   );
   return rows.map(map);
+}
+
+export async function getStockItemByCode(itemCode: string) {
+  await ensureStockItemsSchema();
+  const code = String(itemCode || '').trim();
+  if (!code) return null;
+  const rows = await executeQuery(`SELECT * FROM stock_items WHERE item_code = ? LIMIT 1`, [code]);
+  return rows[0] ? map(rows[0]) : null;
 }
 
 export async function getStockItemById(id: string) {

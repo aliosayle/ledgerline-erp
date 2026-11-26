@@ -535,7 +535,49 @@ body {
   border-top: 1px solid #c5d0db;
   background: #ffffff;
   box-shadow: 0 -4px 12px rgba(20, 24, 32, 0.06);
-  padding: 8px 12px 6px;
+  padding: 6px 10px 4px;
+}
+.atlas-so-footer-dense {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: end;
+}
+.atlas-so-footer-dense .atlas-so-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.atlas-so-footer-dense .atlas-so-totals {
+  padding: 4px 8px;
+  font-size: 11px;
+  align-self: stretch;
+}
+.atlas-so-dual {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+.atlas-so-dual .atlas-so-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.atlas-so-dual .atlas-so-label {
+  width: auto;
+  min-width: 0;
+  margin-right: 4px;
+}
+.atlas-so-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 2px 12px 0;
+  background: #eef1f5;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
 }
 .atlas-so-section-label {
   font-size: 11px;
