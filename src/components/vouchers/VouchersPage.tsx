@@ -337,17 +337,6 @@ export function VouchersPage({
             {form.partyCode}
             {form.partyName ? ` — ${form.partyName}` : ''}
           </span>
-          <span className="ml-auto flex shrink-0 items-center gap-2">
-            <span
-              className={cn(
-                'rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
-                posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'
-              )}
-            >
-              {posted ? 'Posted' : form.status || 'draft'}
-            </span>
-            <span className="atlas-so-doc-title">{label}</span>
-          </span>
         </div>
 
         <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
@@ -511,6 +500,15 @@ export function VouchersPage({
         <div className="atlas-so-footer flex items-end gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-3">
+              <span
+                className={cn(
+                  'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                  posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
+                )}
+              >
+                {posted ? 'Posted' : form.status || 'draft'}
+              </span>
+              <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
               <button
                 type="button"
                 disabled={saving || posting || posted}

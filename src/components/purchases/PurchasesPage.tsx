@@ -10,6 +10,7 @@ import DataGrid, {
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import TextBox from 'devextreme-react/text-box';
+import TextArea from 'devextreme-react/text-area';
 import DateBox from 'devextreme-react/date-box';
 import NumberBox from 'devextreme-react/number-box';
 import SelectBox from 'devextreme-react/select-box';
@@ -443,25 +444,7 @@ export function PurchasesPage({
     return (
       <div className="atlas-so-host">
       <div className="atlas-so-form">
-        <div className="atlas-so-meta-row">
-          <span
-            className={cn(
-              'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-              posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
-            )}
-          >
-            {posted ? 'Posted' : header.status || 'draft'}
-          </span>
-          <span className="atlas-so-doc-title text-[13px]">{label}</span>
-          {header.supplierCode ? (
-            <span className="max-w-[280px] truncate text-[11px] text-slate-600">
-              {header.supplierCode}
-              {header.supplierName ? ` — ${header.supplierName}` : ''}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-1.5">
+        <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
           <div className="flex flex-col gap-0.5">
             <div className="atlas-so-section-label">Document</div>
             {field(
@@ -693,20 +676,34 @@ export function PurchasesPage({
 
         <div className="atlas-so-footer atlas-so-footer-dense">
           <div className="atlas-so-footer-note">
-            <TextBox
+            <TextArea
               value={header.note}
-              height={26}
+              height={44}
+              minHeight={44}
               stylingMode="outlined"
               placeholder="Note"
+              autoResizeEnabled={false}
               onValueChanged={(e) => setField('note', e.value || '')}
             />
           </div>
           <div className="atlas-so-footer-actions">
+            <span
+              className={cn(
+                'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
+              )}
+            >
+              {posted ? 'Posted' : header.status || 'draft'}
+            </span>
+            <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
+            {header.supplierCode ? (
+              <span className="max-w-[160px] truncate text-[11px] text-slate-600">{header.supplierCode}</span>
+            ) : null}
             <button
               type="button"
               disabled={saving || posting || posted}
               onClick={() => void save()}
-              className="rounded bg-brand-ink px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+              className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
             >
               {saving ? 'Saving…' : 'Save'}
             </button>
@@ -715,7 +712,7 @@ export function PurchasesPage({
                 type="button"
                 disabled={saving || posting || posted}
                 onClick={() => void post()}
-                className="rounded bg-brand-steel px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
+                className="rounded bg-brand-steel px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
               >
                 {posting ? 'Posting…' : posted ? 'Posted' : 'Post'}
               </button>
@@ -726,7 +723,7 @@ export function PurchasesPage({
                 setMode('list');
                 setEditingId(null);
               }}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-ink hover:bg-slate-50"
+              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
             >
               Cancel
             </button>

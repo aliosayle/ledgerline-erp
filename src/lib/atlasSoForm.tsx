@@ -117,16 +117,21 @@ export type LinesArrowOpts = {
   /** Focus this field on a newly appended row (ITEM / Account). */
   leftmostDataField: string;
   /**
-   * Columns where Arrow Down opens the lookup dropdown instead of leaving the cell.
+   * Columns where Enter opens the lookup dropdown.
    * Defaults to `[leftmostDataField]`.
+   * (Arrow Down never opens the list — it moves / appends a row.)
    */
+  lookupDataFields?: string[];
+  /** @deprecated use lookupDataFields */
   dropdownDataFields?: string[];
   /** Append a blank line; return the new 0-based visible row index. */
   onAppend: () => number;
 };
 
-function dropdownFields(opts: LinesArrowOpts): string[] {
-  return opts.dropdownDataFields?.length ? opts.dropdownDataFields : [opts.leftmostDataField];
+function lookupFields(opts: LinesArrowOpts): string[] {
+  if (opts.lookupDataFields?.length) return opts.lookupDataFields;
+  if (opts.dropdownDataFields?.length) return opts.dropdownDataFields;
+  return [opts.leftmostDataField];
 }
 
 function focusedCellPos(grid: dxDataGrid): { rowIndex: number; columnIndex: number } | null {
@@ -180,6 +185,19 @@ function columnField(grid: dxDataGrid, columnIndex: number): string {
   }
 }
 
+function visibleEditableColumnIndexes(grid: dxDataGrid): number[] {
+  const cols = grid.getVisibleColumns() || [];
+  const out: number[] = [];
+  cols.forEach((col: any, index: number) => {
+    if (col?.type === 'buttons' || col?.command) return;
+    if (col?.allowEditing === false) return;
+    if (col?.visible === false) return;
+    // Skip calculated display-only totals when allowEditing false already covered
+    out.push(index);
+  });
+  return out;
+}
+
 function openLookupInCell(grid: dxDataGrid, rowIndex: number, dataField: string) {
   try {
     grid.editCell(rowIndex, dataField);
@@ -191,7 +209,9 @@ function openLookupInCell(grid: dxDataGrid, rowIndex: number, dataField: string)
       const cell = grid.getCellElement(rowIndex, dataField) as HTMLElement | undefined;
       const node = cell?.querySelector?.('.dx-selectbox, .dx-dropdowneditor, .dx-texteditor');
       if (!node) return false;
-      const dx = SelectBox.getInstance(node as Element) as { open?: () => void; option?: (n: string, v?: unknown) => unknown } | undefined;
+      const dx = SelectBox.getInstance(node as Element) as
+        | { open?: () => void; option?: (n: string, v?: unknown) => unknown }
+        | undefined;
       if (dx?.open) {
         dx.open();
         return true;
@@ -213,7 +233,7 @@ function openLookupInCell(grid: dxDataGrid, rowIndex: number, dataField: string)
 function openEditorDropdown(editor: any): boolean {
   if (!editor) return false;
   try {
-    if (editor.option?.('opened')) return true; // already open — let list handle keys
+    if (isLookupListVisible()) return true;
     if (typeof editor.open === 'function') {
       editor.open();
       return true;
@@ -226,11 +246,69 @@ function openEditorDropdown(editor: any): boolean {
 }
 
 /**
+ * True only when the lookup shows real list rows in the viewport.
+ * DX often leaves a tiny empty popup shell (or off-screen recycled items) —
+ * that must NOT swallow navigation keys.
+ */
+function isLookupListVisible(): boolean {
+  const items = document.querySelectorAll(
+    '.dx-overlay-wrapper:not(.dx-state-invisible) .dx-list-item, .dx-selectbox-popup-wrapper:not(.dx-state-invisible) .dx-list-item'
+  );
+  const vh = window.innerHeight || 800;
+  for (const item of items) {
+    const r = (item as HTMLElement).getBoundingClientRect();
+    if (r.width > 8 && r.height > 8 && r.bottom > 0 && r.top < vh) return true;
+  }
+  return false;
+}
+
+function closeEditorDropdown(editor: any) {
+  try {
+    if (typeof editor?.close === 'function') editor.close();
+    else editor?.option?.('opened', false);
+  } catch {
+    /* ignore */
+  }
+}
+
+function selectEditorContents(editor: any, element?: HTMLElement | null) {
+  const run = () => {
+    try {
+      const el =
+        (typeof editor?.element === 'function' ? editor.element() : editor?.element) || element;
+      const fromEditor =
+        editor?._$textEditorInputElement?.[0] ||
+        el?.querySelector?.('input.dx-texteditor-input');
+      const input =
+        (fromEditor as HTMLInputElement | undefined) ||
+        (element?.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null) ||
+        (document.activeElement as HTMLInputElement | null);
+      if (input && typeof input.select === 'function' && String(input.value ?? '').length > 0) {
+        input.select();
+        return true;
+      }
+    } catch {
+      /* ignore */
+    }
+    return false;
+  };
+  // DX Lookup often adjusts caret after focus — retry briefly.
+  if (!run()) requestAnimationFrame(() => run());
+  window.setTimeout(run, 0);
+  window.setTimeout(run, 40);
+  window.setTimeout(run, 120);
+}
+
+function stopKey(args: any) {
+  args?.event?.preventDefault?.();
+  args?.event?.stopPropagation?.();
+  args?.event?.stopImmediatePropagation?.();
+}
+
+/**
  * Arrow Up/Down while editing or focused in the lines grid.
- *
- * Arrow Down on a lookup/ITEM column → open dropdown (do not append / change cell).
- * Arrow Down on other columns → same column below, or append + focus ITEM on new last row.
- * Arrow Up → same column above (unless dropdown is open — caller should skip).
+ * Arrow Down always moves down / appends a row (never opens lookup).
+ * New rows focus leftmostDataField (ITEM / Account).
  */
 export function navigateLinesArrow(
   grid: dxDataGrid,
@@ -248,13 +326,6 @@ export function navigateLinesArrow(
   if (rows <= 0) return false;
 
   const field = activeDataField || columnField(grid, pos.columnIndex);
-  const isDropdownCol = field !== '' && dropdownFields(opts).includes(field);
-
-  // ITEM / lookup: Arrow Down opens list — never append or leave the cell.
-  if (key === 'ArrowDown' && isDropdownCol) {
-    openLookupInCell(grid, pos.rowIndex, field);
-    return true;
-  }
 
   if (key === 'ArrowUp') {
     if (pos.rowIndex <= 0) return false;
@@ -267,7 +338,7 @@ export function navigateLinesArrow(
     return true;
   }
 
-  // ArrowDown on non-lookup columns
+  // ArrowDown — same column below, or append + focus ITEM/Account
   if (pos.rowIndex < rows - 1) {
     try {
       grid.closeEditCell();
@@ -288,17 +359,90 @@ export function navigateLinesArrow(
   return true;
 }
 
+/** Move to previous/next editable column on the same row. */
+export function navigateLinesHorizontal(
+  grid: dxDataGrid,
+  direction: -1 | 1,
+  opts: LinesArrowOpts,
+  activeDataField?: string | null,
+  rowIndexHint?: number | null
+): boolean {
+  if (opts.isPosted) return false;
+  const pos = focusedCellPos(grid);
+  const rowIndex = rowIndexHint != null && rowIndexHint >= 0 ? rowIndexHint : pos?.rowIndex;
+  if (rowIndex == null || rowIndex < 0) return false;
+
+  const cols = (grid.getVisibleColumns() || []) as any[];
+  const editableIdx: number[] = [];
+  const editableFields: (string | number)[] = [];
+  cols.forEach((col, index) => {
+    if (col?.type === 'buttons' || col?.command) return;
+    if (col?.allowEditing === false) return;
+    if (col?.visible === false) return;
+    editableIdx.push(index);
+    editableFields.push(col?.dataField || index);
+  });
+  if (!editableFields.length) return false;
+
+  let from = -1;
+  if (activeDataField) {
+    from = editableFields.findIndex((f) => f === activeDataField);
+  }
+  if (from < 0 && pos?.columnIndex != null) {
+    from = editableIdx.indexOf(pos.columnIndex);
+  }
+  if (from < 0) from = 0;
+
+  const next = from + direction;
+  if (next < 0 || next >= editableFields.length) return false;
+
+  try {
+    grid.closeEditCell();
+  } catch {
+    /* ignore */
+  }
+  focusEditCell(grid, rowIndex, editableFields[next]);
+  return true;
+}
+
 function eventKey(e: any): string {
   if (e?.key) return String(e.key);
   return String(e?.event?.key || '');
 }
 
+function caretEdgeState(input: HTMLInputElement | null | undefined): {
+  atStart: boolean;
+  atEnd: boolean;
+  allSelected: boolean;
+} {
+  if (!input || input.selectionStart == null) {
+    return { atStart: false, atEnd: false, allSelected: false };
+  }
+  const start = input.selectionStart;
+  const end = input.selectionEnd ?? start;
+  const len = String(input.value ?? '').length;
+  return {
+    atStart: start === end && start === 0,
+    atEnd: start === end && start === len,
+    allSelected: len > 0 && start === 0 && end === len,
+  };
+}
+
 /** DataGrid onKeyDown — when cell focused (may not be editing yet). */
-export function handleLinesArrowKey(
-  e: DataGridTypes.KeyDownEvent,
-  opts: LinesArrowOpts
-): void {
+export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesArrowOpts): void {
   const key = eventKey(e);
+  if (key === 'Enter') {
+    const pos = focusedCellPos(e.component as dxDataGrid);
+    if (!pos) return;
+    const field = columnField(e.component as dxDataGrid, pos.columnIndex);
+    if (field && lookupFields(opts).includes(field)) {
+      openLookupInCell(e.component as dxDataGrid, pos.rowIndex, field);
+      e.event?.preventDefault?.();
+      e.event?.stopPropagation?.();
+      e.event?.stopImmediatePropagation?.();
+    }
+    return;
+  }
   if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
   const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts);
   if (!handled) return;
@@ -308,8 +452,11 @@ export function handleLinesArrowKey(
 }
 
 /**
- * Hook into cell editors so Arrow Up/Down work while editing (DX swallows grid onKeyDown).
- * On lookup/ITEM columns, Arrow Down opens the dropdown; if already open, leave keys to the list.
+ * Hook into cell editors:
+ * - Arrow Down/Up → move rows / append (ITEM Down never opens list)
+ * - Enter on lookup columns → open stock/account list
+ * - Focus on lookup columns → select all text
+ * - Arrow Left/Right at caret edges (or full selection) → previous/next column
  */
 export function attachLinesArrowOnEditorPreparing(
   e: DataGridTypes.EditorPreparingEvent,
@@ -320,38 +467,110 @@ export function attachLinesArrowOnEditorPreparing(
   if (!e.editorOptions) return;
 
   const dataField = String(e.dataField || '');
-  const isDropdownCol = dataField !== '' && dropdownFields(opts).includes(dataField);
-  const prev = e.editorOptions.onKeyDown;
+  const isLookupCol = dataField !== '' && lookupFields(opts).includes(dataField);
+  const editorRowIndex =
+    (e as any).row?.rowIndex ?? (e as any).rowIndex ?? focusedCellPos(e.component as dxDataGrid)?.rowIndex ?? 0;
+  const prevKeyDown = e.editorOptions.onKeyDown;
+  const prevFocusIn = e.editorOptions.onFocusIn;
+
+  if (isLookupCol) {
+    // Enter opens the list — not focus / field click.
+    e.editorOptions.openOnFieldClick = false;
+    e.editorOptions.onFocusIn = (args: any) => {
+      try {
+        prevFocusIn?.(args);
+      } catch {
+        /* ignore */
+      }
+      closeEditorDropdown(args?.component);
+      selectEditorContents(args?.component, args?.element);
+    };
+    const prevInit = e.editorOptions.onInitialized;
+    e.editorOptions.onInitialized = (args: any) => {
+      try {
+        prevInit?.(args);
+      } catch {
+        /* ignore */
+      }
+      try {
+        args?.component?.on?.('focusIn', () => selectEditorContents(args.component));
+      } catch {
+        /* ignore */
+      }
+    };
+  }
 
   e.editorOptions.onKeyDown = (args: any) => {
-    try {
-      prev?.(args);
-    } catch {
-      /* ignore */
-    }
     const key = eventKey(args);
-    if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
-
     const editor = args?.component;
-    const opened = !!(editor?.option?.('opened') || editor?.option?.('opened') === true);
+    const listOpen = isLookupCol && isLookupListVisible();
 
-    // While dropdown list is open, Arrow keys navigate the list — do not steal.
-    if (opened && isDropdownCol) return;
+    // Arrow Down always moves/appends a row (Ali) — never browse the stock list.
+    if (key === 'ArrowDown') {
+      if (listOpen) closeEditorDropdown(editor);
+      const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts, dataField);
+      if (handled) {
+        stopKey(args);
+        return;
+      }
+    }
 
-    if (key === 'ArrowDown' && isDropdownCol) {
-      if (openEditorDropdown(editor)) {
-        args?.event?.preventDefault?.();
-        args?.event?.stopPropagation?.();
-        args?.event?.stopImmediatePropagation?.();
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      // Read caret BEFORE DX default (which collapses a full selection).
+      const input =
+        (args?.event?.target as HTMLInputElement | undefined) ||
+        (document.activeElement as HTMLInputElement | null);
+      const { atStart, atEnd, allSelected } = caretEdgeState(input);
+      const empty = !String(input?.value ?? '').length;
+      const leaveLeft = key === 'ArrowLeft' && (atStart || allSelected || empty);
+      const leaveRight = key === 'ArrowRight' && (atEnd || allSelected || empty);
+      if (leaveLeft || leaveRight) {
+        if (listOpen) closeEditorDropdown(editor);
+        if (
+          navigateLinesHorizontal(
+            e.component as dxDataGrid,
+            key === 'ArrowLeft' ? -1 : 1,
+            opts,
+            dataField,
+            editorRowIndex
+          )
+        ) {
+          stopKey(args);
+          return;
+        }
+      }
+    }
+
+    // While the lookup list is visible: Enter picks / Up browses — leave to DX.
+    if (listOpen) {
+      try {
+        prevKeyDown?.(args);
+      } catch {
+        /* ignore */
       }
       return;
     }
 
-    const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts, dataField);
-    if (!handled) return;
-    args?.event?.preventDefault?.();
-    args?.event?.stopPropagation?.();
-    args?.event?.stopImmediatePropagation?.();
+    if (key === 'Enter' && isLookupCol) {
+      if (openEditorDropdown(editor)) {
+        stopKey(args);
+        return;
+      }
+    }
+
+    if (key === 'ArrowUp') {
+      const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts, dataField);
+      if (handled) {
+        stopKey(args);
+        return;
+      }
+    }
+
+    try {
+      prevKeyDown?.(args);
+    } catch {
+      /* ignore */
+    }
   };
 }
 
