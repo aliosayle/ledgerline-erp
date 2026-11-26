@@ -93,7 +93,7 @@ export function SalesOrdersPage({
 
   if (mode === 'form') {
     return (
-      <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="atlas-so-host">
         <SalesOrderForm
           docType={docType}
           orderId={editingId}

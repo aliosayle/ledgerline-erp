@@ -300,6 +300,7 @@ export function VouchersPage({
 
   if (mode === 'form') {
     return (
+      <div className="atlas-so-host">
       <div className="atlas-so-form">
         <div className="atlas-so-party-bar flex items-center gap-3 px-3 py-2">
           <span className="atlas-so-party-title">Party</span>
@@ -507,7 +508,7 @@ export function VouchersPage({
 
         <div className="atlas-so-body" />
 
-        <div className="atlas-so-footer flex items-end gap-3 px-3 py-2">
+        <div className="atlas-so-footer flex items-end gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -545,6 +546,7 @@ export function VouchersPage({
             </span>
           </div>
         </div>
+      </div>
       </div>
     );
   }

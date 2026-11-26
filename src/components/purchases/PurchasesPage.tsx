@@ -397,6 +397,7 @@ export function PurchasesPage({
 
   if (mode === 'form') {
     return (
+      <div className="atlas-so-host">
       <div className="atlas-so-form">
         <div className="atlas-so-party-bar flex items-center gap-3 px-3 py-2">
           <span className="atlas-so-party-title">Supplier</span>
@@ -639,7 +640,7 @@ export function PurchasesPage({
           </DataGrid>
         </div>
 
-        <div className="atlas-so-footer flex items-end gap-3 px-3 py-2">
+        <div className="atlas-so-footer flex items-end gap-3">
           <div className="min-w-0 flex-1">
             {field(
               'Note',
@@ -693,6 +694,7 @@ export function PurchasesPage({
             <span className="text-right font-bold tabular-nums">{totals.netAmt.toFixed(3)}</span>
           </div>
         </div>
+      </div>
       </div>
     );
   }
