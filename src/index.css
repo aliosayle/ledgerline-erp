@@ -328,34 +328,30 @@ body {
 /* ATLAS document forms (sales / purchase / voucher / journal)
    Absolute fill inside the tab panel — footer stays flush to the
    visible bottom even when the lines grid has one row.
-   Host/form use a cool ink/steel mist so the ops surface reads
-   apart from white tab/shell chrome (subtle, same palette). */
+   Separation from shell: paper-gray host + white form card
+   (border + soft shadow) — no cool mist / steel rail. */
 .atlas-so-host {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  background:
-    linear-gradient(180deg, rgba(58, 109, 155, 0.07) 0%, rgba(20, 24, 32, 0.03) 28%, transparent 55%),
-    #e8edf3;
-  box-shadow: inset 3px 0 0 0 rgba(58, 109, 155, 0.55);
+  background: var(--brand-paper);
 }
 .atlas-so-form {
   position: absolute;
-  inset: 0;
+  inset: 6px 8px 8px 8px;
   font-size: 12.5px;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #eef2f6;
+  background: #ffffff;
   overflow: hidden;
-  box-shadow: inset 0 2px 0 0 rgba(58, 109, 155, 0.28);
-}
-.atlas-so-host > .atlas-so-form {
-  /* when nested, host carries the left steel rail; form keeps top accent */
-  left: 0;
-  right: 0;
+  border: 1px solid var(--brand-line);
+  border-radius: 2px;
+  box-shadow:
+    0 1px 2px rgba(20, 24, 32, 0.05),
+    0 4px 12px rgba(20, 24, 32, 0.04);
 }
 .atlas-so-form .dx-texteditor {
   border-radius: 2px !important;
@@ -426,9 +422,8 @@ body {
   font-size: 12px;
 }
 .atlas-so-header {
-  background: linear-gradient(180deg, #e4eaf1 0%, #e8edf3 100%);
+  background: #f4f6f8;
   flex-shrink: 0;
-  border-bottom-color: rgba(58, 109, 155, 0.22);
 }
 .atlas-so-header .dx-placeholder,
 .atlas-so-form .dx-placeholder {
