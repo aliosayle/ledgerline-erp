@@ -224,7 +224,19 @@ export function SalesOrderForm({
           return item;
         },
         load: async (loadOptions) => {
-          const q = String(loadOptions.searchValue ?? '').trim();
+          let q = String(loadOptions.searchValue ?? '').trim();
+          if (!q && Array.isArray(loadOptions.filter)) {
+            const walk = (node: unknown): string => {
+              if (!Array.isArray(node)) return '';
+              if (typeof node[0] === 'string' && node.length >= 3) return String(node[2] ?? '');
+              for (const part of node) {
+                const found = walk(part);
+                if (found) return found;
+              }
+              return '';
+            };
+            q = walk(loadOptions.filter).trim();
+          }
           const res = await apiService.searchStockItems(q, { limit: 200 });
           const rows = (res.data || []) as StockItem[];
           rememberStock(rows);
@@ -604,10 +616,8 @@ export function SalesOrderForm({
                 height={24}
                 stylingMode="outlined"
                 showSpinButtons={false}
-                className="atlas-so-num"
                 onValueChanged={(e) => setField('currRate', e.value)}
-              />,
-              'atlas-so-field-num'
+              />
             )}
             {field(
               'Over%',
@@ -616,10 +626,8 @@ export function SalesOrderForm({
                 height={24}
                 stylingMode="outlined"
                 showSpinButtons={false}
-                className="atlas-so-num-sm"
                 onValueChanged={(e) => setField('overCostPct', e.value)}
-              />,
-              'atlas-so-field-num'
+              />
             )}
           </div>
         </div>
@@ -716,7 +724,7 @@ export function SalesOrderForm({
             onValueChanged={(e) => setField('note', e.value || '')}
           />
         </div>
-        <div className="atlas-so-footer-actions">
+        <div className="atlas-so-footer-mid">
           <span
             className={cn(
               'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
@@ -727,16 +735,32 @@ export function SalesOrderForm({
           </span>
           <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{docLabel}</span>
           {header.customerCode ? (
-            <span className="max-w-[160px] truncate text-[11px] text-slate-600">
-              {header.customerCode}
-            </span>
+            <span className="max-w-[140px] truncate text-[11px] text-slate-600">{header.customerCode}</span>
           ) : null}
           <CheckBox
             text="Print"
             value={header.toPrint}
+            iconSize={14}
             onValueChanged={(e) => setField('toPrint', Boolean(e.value))}
           />
-          <CheckBox text="Close" value={header.closed} onValueChanged={(e) => setField('closed', Boolean(e.value))} />
+          <CheckBox
+            text="Close"
+            value={header.closed}
+            iconSize={14}
+            onValueChanged={(e) => setField('closed', Boolean(e.value))}
+          />
+        </div>
+        <div className="atlas-so-totals atlas-so-totals-table">
+          <span className="k">Sub</span>
+          <span className="tabular-nums v">{totals.subtotal.toFixed(3)}</span>
+          <span className="k">Vat</span>
+          <span className="tabular-nums v">{totals.vatAmt.toFixed(3)}</span>
+          <span className="k">Disc</span>
+          <span className="tabular-nums v">{totals.discountAmt.toFixed(3)}</span>
+          <span className="k net">Net</span>
+          <span className="tabular-nums v net">{totals.netAmt.toFixed(3)}</span>
+        </div>
+        <div className="atlas-so-footer-buttons">
           <button
             type="button"
             disabled={saving || posting || isPosted}
@@ -763,24 +787,6 @@ export function SalesOrderForm({
               Cancel
             </button>
           ) : null}
-        </div>
-        <div className="atlas-so-totals-inline">
-          <span>
-            <span className="k">Sub</span>
-            <span className="tabular-nums">{totals.subtotal.toFixed(3)}</span>
-          </span>
-          <span>
-            <span className="k">Vat</span>
-            <span className="tabular-nums">{totals.vatAmt.toFixed(3)}</span>
-          </span>
-          <span>
-            <span className="k">Disc</span>
-            <span className="tabular-nums">{totals.discountAmt.toFixed(3)}</span>
-          </span>
-          <span className="net">
-            <span className="k">Net</span>
-            <span className="tabular-nums">{totals.netAmt.toFixed(3)}</span>
-          </span>
         </div>
       </div>
     </div>

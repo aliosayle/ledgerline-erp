@@ -237,7 +237,19 @@ export function PurchasesPage({
           return item;
         },
         load: async (opts) => {
-          const q = String(opts.searchValue ?? '').trim();
+          let q = String(opts.searchValue ?? '').trim();
+          if (!q && Array.isArray(opts.filter)) {
+            const walk = (node: unknown): string => {
+              if (!Array.isArray(node)) return '';
+              if (typeof node[0] === 'string' && node.length >= 3) return String(node[2] ?? '');
+              for (const part of node) {
+                const found = walk(part);
+                if (found) return found;
+              }
+              return '';
+            };
+            q = walk(opts.filter).trim();
+          }
           const res = await apiService.searchStockItems(q, { limit: 200 });
           const rows = (res.data || []) as StockItem[];
           for (const s of rows) if (s?.itemCode) stockCacheRef.current.set(s.itemCode, s);
@@ -542,10 +554,8 @@ export function PurchasesPage({
                   height={24}
                   stylingMode="outlined"
                   showSpinButtons={false}
-                  className="atlas-so-num"
                   onValueChanged={(e) => setField('currRate', e.value)}
-                />,
-                'atlas-so-field-num'
+                />
               )}
             </div>
             {field(
@@ -686,7 +696,7 @@ export function PurchasesPage({
               onValueChanged={(e) => setField('note', e.value || '')}
             />
           </div>
-          <div className="atlas-so-footer-actions">
+          <div className="atlas-so-footer-mid">
             <span
               className={cn(
                 'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
@@ -697,8 +707,20 @@ export function PurchasesPage({
             </span>
             <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
             {header.supplierCode ? (
-              <span className="max-w-[160px] truncate text-[11px] text-slate-600">{header.supplierCode}</span>
+              <span className="max-w-[140px] truncate text-[11px] text-slate-600">{header.supplierCode}</span>
             ) : null}
+          </div>
+          <div className="atlas-so-totals atlas-so-totals-table">
+            <span className="k">Sub</span>
+            <span className="tabular-nums v">{totals.subtotal.toFixed(3)}</span>
+            <span className="k">Vat</span>
+            <span className="tabular-nums v">{totals.vatAmt.toFixed(3)}</span>
+            <span className="k">Disc</span>
+            <span className="tabular-nums v">{totals.discountAmt.toFixed(3)}</span>
+            <span className="k net">Net</span>
+            <span className="tabular-nums v net">{totals.netAmt.toFixed(3)}</span>
+          </div>
+          <div className="atlas-so-footer-buttons">
             <button
               type="button"
               disabled={saving || posting || posted}
@@ -727,24 +749,6 @@ export function PurchasesPage({
             >
               Cancel
             </button>
-          </div>
-          <div className="atlas-so-totals-inline">
-            <span>
-              <span className="k">Sub</span>
-              <span className="tabular-nums">{totals.subtotal.toFixed(3)}</span>
-            </span>
-            <span>
-              <span className="k">Vat</span>
-              <span className="tabular-nums">{totals.vatAmt.toFixed(3)}</span>
-            </span>
-            <span>
-              <span className="k">Disc</span>
-              <span className="tabular-nums">{totals.discountAmt.toFixed(3)}</span>
-            </span>
-            <span className="net">
-              <span className="k">Net</span>
-              <span className="tabular-nums">{totals.netAmt.toFixed(3)}</span>
-            </span>
           </div>
         </div>
       </div>

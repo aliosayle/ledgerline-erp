@@ -480,6 +480,23 @@ export function attachLinesArrowOnEditorPreparing(
   if (isLookupCol) {
     // Enter opens the list — not focus / field click.
     e.editorOptions.openOnFieldClick = false;
+    e.editorOptions.searchEnabled = true;
+    e.editorOptions.searchTimeout = 200;
+    e.editorOptions.searchMode = 'contains';
+    e.editorOptions.minSearchLength = 0;
+    e.editorOptions.showDataBeforeSearch = true;
+    e.editorOptions.searchExpr = e.editorOptions.searchExpr || [
+      'itemCode',
+      'description',
+      'description2',
+      'code',
+      'name',
+    ];
+    e.editorOptions.dropDownOptions = {
+      ...(e.editorOptions.dropDownOptions || {}),
+      maxHeight: 360,
+      width: Math.max(320, Number((e.editorOptions.dropDownOptions as any)?.width) || 0) || '100%',
+    };
     e.editorOptions.onFocusIn = (args: any) => {
       try {
         prevFocusIn?.(args);
@@ -497,7 +514,10 @@ export function attachLinesArrowOnEditorPreparing(
         /* ignore */
       }
       try {
-        args?.component?.on?.('focusIn', () => selectEditorContents(args.component));
+        args?.component?.on?.('focusIn', () => {
+          closeEditorDropdown(args.component);
+          selectEditorContents(args.component);
+        });
       } catch {
         /* ignore */
       }
