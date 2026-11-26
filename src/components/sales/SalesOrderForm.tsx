@@ -642,11 +642,12 @@ export function SalesOrderForm({
         </div>
       </div>
 
-      <div className="atlas-so-body px-1 py-1">
+      <div className="atlas-so-body">
         <DataGrid
           dataSource={lines}
           keyExpr="lineNo"
           height="100%"
+          width="100%"
           showBorders
           columnAutoWidth={false}
           repaintChangesOnly
@@ -686,8 +687,7 @@ export function SalesOrderForm({
           <Column
             dataField="itemCode"
             caption="ITEM"
-            minWidth={220}
-            width={280}
+            minWidth={200}
             calculateDisplayValue={stockLineDisplayValue}
             headerCellRender={() =>
               atlasSoAddLineHeader('ITEM', () => void appendLine(), {
@@ -725,7 +725,7 @@ export function SalesOrderForm({
         <div className="atlas-so-footer-note">
           <TextBox
             value={header.note}
-            height={22}
+            height={26}
             stylingMode="outlined"
             placeholder="Note"
             onValueChanged={(e) => setField('note', e.value || '')}
@@ -742,7 +742,7 @@ export function SalesOrderForm({
             type="button"
             disabled={saving || posting || isPosted}
             onClick={() => void save()}
-            className="rounded bg-brand-ink px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+            className="rounded bg-brand-ink px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
           >
             {saving ? 'Saving…' : 'Save'}
           </button>
@@ -750,7 +750,7 @@ export function SalesOrderForm({
             type="button"
             disabled={saving || posting || isPosted}
             onClick={() => void post()}
-            className="rounded bg-brand-steel px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
+            className="rounded bg-brand-steel px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
             title="Post debit/credit lines to the customer account statement (Movements)"
           >
             {posting ? 'Posting…' : isPosted ? 'Posted' : 'Post'}
@@ -759,7 +759,7 @@ export function SalesOrderForm({
             <button
               type="button"
               onClick={onCancel}
-              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-brand-ink hover:bg-slate-50"
+              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-ink hover:bg-slate-50"
             >
               Cancel
             </button>

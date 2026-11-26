@@ -527,6 +527,13 @@ body {
 .atlas-so-body .dx-scrollable-wrapper,
 .atlas-so-body .dx-scrollable-container {
   background: #ffffff !important;
+  width: 100% !important;
+}
+/* Fill content width — ITEM column has no fixed width and absorbs leftover space */
+.atlas-so-body .dx-datagrid-headers .dx-datagrid-table,
+.atlas-so-body .dx-datagrid-rowsview .dx-datagrid-table {
+  width: 100% !important;
+  max-width: none !important;
 }
 .atlas-so-footer {
   flex: 0 0 auto;
@@ -535,19 +542,19 @@ body {
   border-top: 1px solid #c5d0db;
   background: #ffffff;
   box-shadow: 0 -4px 12px rgba(20, 24, 32, 0.06);
-  padding: 3px 8px;
+  padding: 7px 10px 6px;
 }
 .atlas-so-footer-dense {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 8px 10px;
-  min-height: 28px;
+  gap: 10px 12px;
+  min-height: 36px;
 }
 .atlas-so-footer-note {
-  flex: 1 1 160px;
-  min-width: 120px;
-  max-width: 36%;
+  flex: 1 1 180px;
+  min-width: 140px;
+  max-width: 40%;
 }
 .atlas-so-footer-note .dx-textbox,
 .atlas-so-footer-note .dx-texteditor {
