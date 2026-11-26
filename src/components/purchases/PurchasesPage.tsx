@@ -370,13 +370,19 @@ export function PurchasesPage({
     setHeader((h) => ({ ...h, [key]: value }));
   };
 
+  /** Save (+ post to statement when applicable). No separate Post button. */
   const save = async () => {
+    if (posted) {
+      toast.message('Already posted');
+      return null;
+    }
     const supplierId = header.supplierAccountId || supplierAccountId;
     if (!supplierId) {
       toast.error('Select a supplier account');
       return null;
     }
     setSaving(true);
+    setPosting(true);
     try {
       const body = {
         docType,
@@ -396,44 +402,34 @@ export function PurchasesPage({
       const res = editingId
         ? await apiService.updatePurchaseOrder(editingId, body)
         : await apiService.createPurchaseOrder(body);
-      setEditingId(res.data.id);
+      let saved = res.data;
+      setEditingId(saved.id);
       setHeader((h) => ({
         ...h,
-        docNo: res.data.docNo || h.docNo,
-        status: res.data.status || h.status,
-        postedJournalId: res.data.postedJournalId || null,
+        docNo: saved.docNo || h.docNo,
+        status: saved.status || h.status,
+        postedJournalId: saved.postedJournalId || null,
       }));
-      toast.success(editingId ? `${label} updated` : `${label} created`);
+
+      if (docType !== 'purchase_order' && !saved.postedJournalId) {
+        const postedRes = await apiService.postPurchaseOrder(saved.id);
+        saved = postedRes.data;
+        setHeader((h) => ({
+          ...h,
+          postedJournalId: saved.postedJournalId,
+          status: saved.status || 'confirmed',
+        }));
+        toast.success(`${label} saved and posted to statement`);
+      } else {
+        toast.success(editingId ? `${label} updated` : `${label} created`);
+      }
       await load();
-      return res.data;
+      return saved;
     } catch (e: any) {
       toast.error(e.message || 'Save failed');
       return null;
     } finally {
       setSaving(false);
-    }
-  };
-
-  const post = async () => {
-    if (posted) {
-      toast.message('Already posted');
-      return;
-    }
-    setPosting(true);
-    try {
-      const saved = await save();
-      if (!saved?.id) return;
-      const res = await apiService.postPurchaseOrder(saved.id);
-      setHeader((h) => ({
-        ...h,
-        postedJournalId: res.data.postedJournalId,
-        status: res.data.status || 'confirmed',
-      }));
-      toast.success(docType === 'purchase_order' ? 'Posted' : 'Posted to statement');
-      await load();
-    } catch (e: any) {
-      toast.error(e.message || 'Post failed');
-    } finally {
       setPosting(false);
     }
   };
@@ -532,32 +528,30 @@ export function PurchasesPage({
           </div>
           <div className="flex flex-col gap-0.5">
             <div className="atlas-so-section-label">Party / ship</div>
-            <div className="atlas-so-dual">
-              {field(
-                'Curr.',
-                <SelectBox
-                  dataSource={currencies}
-                  value={header.currencyId || null}
-                  valueExpr="id"
-                  displayExpr={(c: Currency) => (c ? c.code : '')}
-                  searchEnabled
-                  showClearButton
-                  height={24}
-                  stylingMode="outlined"
-                  onValueChanged={(e) => setField('currencyId', e.value || '')}
-                />
-              )}
-              {field(
-                'Rate',
-                <NumberBox
-                  value={header.currRate}
-                  height={24}
-                  stylingMode="outlined"
-                  showSpinButtons={false}
-                  onValueChanged={(e) => setField('currRate', e.value)}
-                />
-              )}
-            </div>
+            {field(
+              'Curr.',
+              <SelectBox
+                dataSource={currencies}
+                value={header.currencyId || null}
+                valueExpr="id"
+                displayExpr={(c: Currency) => (c ? c.code : '')}
+                searchEnabled
+                showClearButton
+                height={24}
+                stylingMode="outlined"
+                onValueChanged={(e) => setField('currencyId', e.value || '')}
+              />
+            )}
+            {field(
+              'Rate',
+              <NumberBox
+                value={header.currRate}
+                height={24}
+                stylingMode="outlined"
+                showSpinButtons={false}
+                onValueChanged={(e) => setField('currRate', e.value)}
+              />
+            )}
             {field(
               'Ware House',
               <TextBox
@@ -686,15 +680,17 @@ export function PurchasesPage({
 
         <div className="atlas-so-footer atlas-so-footer-dense">
           <div className="atlas-so-footer-note">
-            <TextArea
-              value={header.note}
-              height={44}
-              minHeight={44}
-              stylingMode="outlined"
-              placeholder="Note"
-              autoResizeEnabled={false}
-              onValueChanged={(e) => setField('note', e.value || '')}
-            />
+            <label className="atlas-so-footer-note-field">
+              <span className="atlas-so-footer-note-label">Note:</span>
+              <TextArea
+                value={header.note}
+                height={44}
+                minHeight={44}
+                stylingMode="outlined"
+                autoResizeEnabled={false}
+                onValueChanged={(e) => setField('note', e.value || '')}
+              />
+            </label>
           </div>
           <div className="atlas-so-footer-mid">
             <span
@@ -710,45 +706,38 @@ export function PurchasesPage({
               <span className="max-w-[140px] truncate text-[11px] text-slate-600">{header.supplierCode}</span>
             ) : null}
           </div>
-          <div className="atlas-so-totals atlas-so-totals-table">
-            <span className="k">Sub</span>
-            <span className="tabular-nums v">{totals.subtotal.toFixed(3)}</span>
-            <span className="k">Vat</span>
-            <span className="tabular-nums v">{totals.vatAmt.toFixed(3)}</span>
-            <span className="k">Disc</span>
-            <span className="tabular-nums v">{totals.discountAmt.toFixed(3)}</span>
-            <span className="k net">Net</span>
-            <span className="tabular-nums v net">{totals.netAmt.toFixed(3)}</span>
-          </div>
-          <div className="atlas-so-footer-buttons">
-            <button
-              type="button"
-              disabled={saving || posting || posted}
-              onClick={() => void save()}
-              className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
-            >
-              {saving ? 'Saving…' : 'Save'}
-            </button>
-            {docType !== 'purchase_order' ? (
+          <div className="atlas-so-footer-cluster">
+            <div className="atlas-so-footer-buttons">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('list');
+                  setEditingId(null);
+                }}
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+              >
+                Cancel
+              </button>
               <button
                 type="button"
                 disabled={saving || posting || posted}
-                onClick={() => void post()}
-                className="rounded bg-brand-steel px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
+                onClick={() => void save()}
+                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                title={docType === 'purchase_order' ? 'Save' : 'Save and post to statement'}
               >
-                {posting ? 'Posting…' : posted ? 'Posted' : 'Post'}
+                {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                setMode('list');
-                setEditingId(null);
-              }}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
-            >
-              Cancel
-            </button>
+            </div>
+            <div className="atlas-so-totals atlas-so-totals-table">
+              <span className="k">Sub</span>
+              <span className="tabular-nums v">{totals.subtotal.toFixed(3)}</span>
+              <span className="k">Vat</span>
+              <span className="tabular-nums v">{totals.vatAmt.toFixed(3)}</span>
+              <span className="k">Disc</span>
+              <span className="tabular-nums v">{totals.discountAmt.toFixed(3)}</span>
+              <span className="k net">Net</span>
+              <span className="tabular-nums v net">{totals.netAmt.toFixed(3)}</span>
+            </div>
           </div>
         </div>
       </div>

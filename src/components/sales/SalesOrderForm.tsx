@@ -349,10 +349,15 @@ export function SalesOrderForm({
     }
   }, []);
 
+  /** Save + post to statement in one action (no separate Post button). */
   const save = async () => {
+    if (isPosted) {
+      toast.message('Already posted to statement');
+      return null;
+    }
     if (!header.customerAccountId) {
       toast.error('Select a customer account');
-      return;
+      return null;
     }
     const payloadLines = lines
       .filter((l) => l.itemCode?.trim())
@@ -395,16 +400,26 @@ export function SalesOrderForm({
       lines: payloadLines,
     };
     setSaving(true);
+    setPosting(true);
     try {
       const id = currentId || orderId;
       const res = id
         ? await apiService.updateSalesOrder(id, body)
         : await apiService.createSalesOrder(body);
-      const saved = res.data as SalesOrder;
+      let saved = res.data as SalesOrder;
       setCurrentId(saved.id);
       setPostedJournalId(saved.postedJournalId || null);
       setField('status', saved.status || 'draft');
-      toast.success(id ? `${docLabel} updated` : `${docLabel} created`);
+
+      if (!saved.postedJournalId) {
+        const postedRes = await apiService.postSalesOrder(saved.id);
+        saved = postedRes.data as SalesOrder;
+        setCurrentId(saved.id);
+        setPostedJournalId(saved.postedJournalId || null);
+        setField('status', saved.status || 'confirmed');
+      }
+
+      toast.success(`${docLabel} saved and posted to statement`);
       onSaved?.(saved);
       return saved;
     } catch (e: any) {
@@ -412,28 +427,6 @@ export function SalesOrderForm({
       return null;
     } finally {
       setSaving(false);
-    }
-  };
-
-  const post = async () => {
-    if (isPosted) {
-      toast.message('Already posted to statement');
-      return;
-    }
-    setPosting(true);
-    try {
-      const saved = await save();
-      if (!saved?.id) return;
-      const res = await apiService.postSalesOrder(saved.id);
-      const posted = res.data as SalesOrder;
-      setCurrentId(posted.id);
-      setPostedJournalId(posted.postedJournalId || null);
-      setField('status', posted.status || 'confirmed');
-      toast.success('Posted to account statement');
-      onSaved?.(posted);
-    } catch (e: any) {
-      toast.error(e.message || 'Post failed');
-    } finally {
       setPosting(false);
     }
   };
@@ -608,28 +601,26 @@ export function SalesOrderForm({
             'Order No',
             <TextBox value={header.orderNo} height={24} stylingMode="outlined" onValueChanged={(e) => setField('orderNo', e.value || '')} />
           )}
-          <div className="atlas-so-dual">
-            {field(
-              'Rate',
-              <NumberBox
-                value={header.currRate}
-                height={24}
-                stylingMode="outlined"
-                showSpinButtons={false}
-                onValueChanged={(e) => setField('currRate', e.value)}
-              />
-            )}
-            {field(
-              'Over%',
-              <NumberBox
-                value={header.overCostPct}
-                height={24}
-                stylingMode="outlined"
-                showSpinButtons={false}
-                onValueChanged={(e) => setField('overCostPct', e.value)}
-              />
-            )}
-          </div>
+          {field(
+            'Rate',
+            <NumberBox
+              value={header.currRate}
+              height={24}
+              stylingMode="outlined"
+              showSpinButtons={false}
+              onValueChanged={(e) => setField('currRate', e.value)}
+            />
+          )}
+          {field(
+            'Over%',
+            <NumberBox
+              value={header.overCostPct}
+              height={24}
+              stylingMode="outlined"
+              showSpinButtons={false}
+              onValueChanged={(e) => setField('overCostPct', e.value)}
+            />
+          )}
         </div>
       </div>
 
@@ -714,15 +705,17 @@ export function SalesOrderForm({
 
       <div className="atlas-so-footer atlas-so-footer-dense">
         <div className="atlas-so-footer-note">
-          <TextArea
-            value={header.note}
-            height={44}
-            minHeight={44}
-            stylingMode="outlined"
-            placeholder="Note"
-            autoResizeEnabled={false}
-            onValueChanged={(e) => setField('note', e.value || '')}
-          />
+          <label className="atlas-so-footer-note-field">
+            <span className="atlas-so-footer-note-label">Note:</span>
+            <TextArea
+              value={header.note}
+              height={44}
+              minHeight={44}
+              stylingMode="outlined"
+              autoResizeEnabled={false}
+              onValueChanged={(e) => setField('note', e.value || '')}
+            />
+          </label>
         </div>
         <div className="atlas-so-footer-mid">
           <span
@@ -737,56 +730,52 @@ export function SalesOrderForm({
           {header.customerCode ? (
             <span className="max-w-[140px] truncate text-[11px] text-slate-600">{header.customerCode}</span>
           ) : null}
-          <CheckBox
-            text="Print"
-            value={header.toPrint}
-            iconSize={14}
-            onValueChanged={(e) => setField('toPrint', Boolean(e.value))}
-          />
-          <CheckBox
-            text="Close"
-            value={header.closed}
-            iconSize={14}
-            onValueChanged={(e) => setField('closed', Boolean(e.value))}
-          />
+          <div className="atlas-so-footer-checks">
+            <CheckBox
+              text="Print"
+              value={header.toPrint}
+              iconSize={14}
+              onValueChanged={(e) => setField('toPrint', Boolean(e.value))}
+            />
+            <CheckBox
+              text="Close"
+              value={header.closed}
+              iconSize={14}
+              onValueChanged={(e) => setField('closed', Boolean(e.value))}
+            />
+          </div>
         </div>
-        <div className="atlas-so-totals atlas-so-totals-table">
-          <span className="k">Sub</span>
-          <span className="tabular-nums v">{totals.subtotal.toFixed(3)}</span>
-          <span className="k">Vat</span>
-          <span className="tabular-nums v">{totals.vatAmt.toFixed(3)}</span>
-          <span className="k">Disc</span>
-          <span className="tabular-nums v">{totals.discountAmt.toFixed(3)}</span>
-          <span className="k net">Net</span>
-          <span className="tabular-nums v net">{totals.netAmt.toFixed(3)}</span>
-        </div>
-        <div className="atlas-so-footer-buttons">
-          <button
-            type="button"
-            disabled={saving || posting || isPosted}
-            onClick={() => void save()}
-            className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
-          >
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-          <button
-            type="button"
-            disabled={saving || posting || isPosted}
-            onClick={() => void post()}
-            className="rounded bg-brand-steel px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
-            title="Post debit/credit lines to the customer account statement (Movements)"
-          >
-            {posting ? 'Posting…' : isPosted ? 'Posted' : 'Post'}
-          </button>
-          {onCancel ? (
+        <div className="atlas-so-footer-cluster">
+          <div className="atlas-so-footer-buttons">
+            {onCancel ? (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={onCancel}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+              disabled={saving || posting || isPosted}
+              onClick={() => void save()}
+              className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+              title="Save and post to account statement"
             >
-              Cancel
+              {saving || posting ? 'Saving…' : isPosted ? 'Posted' : 'Save'}
             </button>
-          ) : null}
+          </div>
+          <div className="atlas-so-totals atlas-so-totals-table">
+            <span className="k">Sub</span>
+            <span className="tabular-nums v">{totals.subtotal.toFixed(3)}</span>
+            <span className="k">Vat</span>
+            <span className="tabular-nums v">{totals.vatAmt.toFixed(3)}</span>
+            <span className="k">Disc</span>
+            <span className="tabular-nums v">{totals.discountAmt.toFixed(3)}</span>
+            <span className="k net">Net</span>
+            <span className="tabular-nums v net">{totals.netAmt.toFixed(3)}</span>
+          </div>
         </div>
       </div>
     </div>

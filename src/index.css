@@ -556,6 +556,26 @@ body {
   min-width: 160px;
   max-width: 34%;
 }
+.atlas-so-footer-note-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+.atlas-so-footer-note-label {
+  flex: 0 0 auto;
+  padding-top: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #141820;
+  white-space: nowrap;
+}
+.atlas-so-footer-note-field .dx-textarea,
+.atlas-so-footer-note-field .dx-texteditor {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto !important;
+}
 .atlas-so-footer-note .dx-textbox,
 .atlas-so-footer-note .dx-textarea,
 .atlas-so-footer-note .dx-texteditor {
@@ -574,13 +594,30 @@ body {
   flex: 0 1 auto;
   min-width: 0;
 }
-.atlas-so-footer-buttons {
+.atlas-so-footer-checks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.atlas-so-footer-cluster {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex: 0 0 auto;
   margin-left: auto;
+}
+.atlas-so-footer-buttons {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.atlas-so-footer-buttons button {
+  min-width: 4.5rem;
 }
 .atlas-so-footer-dense .atlas-so-footer-actions {
   display: flex;
