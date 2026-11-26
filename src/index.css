@@ -400,7 +400,7 @@ body {
 .atlas-so-form .dx-placeholder {
   display: none !important;
 }
-/* Party / account row — light surface (no heavy ink bar) */
+/* Party / account row — light surface; SelectBox matches other fields (1px gray) */
 .atlas-so-party-bar {
   flex-shrink: 0;
   background: #ffffff;
@@ -409,11 +409,31 @@ body {
 }
 .atlas-so-party-bar .atlas-so-party-editor .dx-texteditor,
 .atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-editor-outlined,
-.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-state-focused {
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-state-hover,
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-state-focused,
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-state-active,
+.atlas-so-party-bar .atlas-so-party-editor .dx-selectbox.dx-texteditor {
   background: #ffffff !important;
-  border: 1px solid #c5d0db !important;
+  border: 1px solid #d1d5db !important;
+  border-width: 1px !important;
+  border-style: solid !important;
+  border-color: #d1d5db !important;
+  border-radius: 2px !important;
+  outline: none !important;
   box-shadow: none !important;
   color: #141820 !important;
+}
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor::before,
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor::after,
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor-container::before,
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor-container::after {
+  display: none !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-state-focused {
+  border-color: #9aa8b8 !important;
+  box-shadow: none !important;
 }
 .atlas-so-party-bar .atlas-so-party-editor .dx-texteditor-input,
 .atlas-so-party-bar .atlas-so-party-editor .dx-selectbox .dx-texteditor-input {
@@ -421,13 +441,18 @@ body {
   background: #ffffff !important;
   font-size: 13px !important;
   font-weight: 600;
+  border: none !important;
+  box-shadow: none !important;
 }
 .atlas-so-party-bar .atlas-so-party-editor .dx-placeholder {
   color: #6b7280 !important;
   display: block !important;
 }
-.atlas-so-party-bar .atlas-so-party-editor .dx-dropdowneditor-icon {
-  color: #141820 !important;
+.atlas-so-party-bar .atlas-so-party-editor .dx-dropdowneditor-icon,
+.atlas-so-party-bar .atlas-so-party-editor .dx-dropdowneditor-button {
+  color: #5b6573 !important;
+  border: none !important;
+  box-shadow: none !important;
 }
 .atlas-so-party-title {
   font-size: 12px;
