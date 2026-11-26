@@ -325,33 +325,35 @@ body {
   gap: 0 !important;
 }
 
+/* Shell tabs: active tab “opens down” into the white page (covers strip border). */
+.atlas-shell-tabs {
+  position: relative;
+}
+.atlas-shell-tab-active {
+  border-bottom-color: #ffffff !important;
+}
+
 /* ATLAS document forms (sales / purchase / voucher / journal)
    Absolute fill inside the tab panel — footer stays flush to the
    visible bottom even when the lines grid has one row.
-   Separation from shell: paper-gray host + white form card
-   (border + soft shadow) — no cool mist / steel rail. */
+   Full workspace (no mist rail / no inset white card). Continuity
+   with shell comes from the active tab opening down into the page. */
 .atlas-so-host {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--brand-paper);
 }
 .atlas-so-form {
   position: absolute;
-  inset: 6px 8px 8px 8px;
+  inset: 0;
   font-size: 12.5px;
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: #ffffff;
   overflow: hidden;
-  border: 1px solid var(--brand-line);
-  border-radius: 2px;
-  box-shadow:
-    0 1px 2px rgba(20, 24, 32, 0.05),
-    0 4px 12px rgba(20, 24, 32, 0.04);
 }
 .atlas-so-form .dx-texteditor {
   border-radius: 2px !important;

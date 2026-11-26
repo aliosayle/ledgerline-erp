@@ -106,7 +106,7 @@ export function TabContainer() {
 
   return (
     <div className="flex flex-1 flex-col min-h-0">
-      <div className="flex items-center gap-0.5 border-b border-slate-200 bg-slate-100/80 px-1 overflow-x-auto shrink-0">
+      <div className="atlas-shell-tabs flex items-center gap-0.5 border-b border-slate-200 bg-slate-100/80 px-1 overflow-x-auto shrink-0">
         {tabs.map((tab) => {
           const inPrimary = isSplit && tileLayout.primaryId === tab.id;
           const inSecondary = isSplit && tileLayout.secondaryId === tab.id;
@@ -118,11 +118,12 @@ export function TabContainer() {
               onClick={() => setActiveTab(tab.id)}
               onContextMenu={(e) => openMenu(e, tab.id)}
               title="Right-click to tile"
+              data-active-tab={isActiveStrip ? '1' : '0'}
               className={cn(
-                'group flex items-center gap-1.5 border border-b-0 px-2.5 py-1.5 text-xs whitespace-nowrap transition',
+                'atlas-shell-tab group flex items-center gap-1.5 border px-2.5 py-1.5 text-xs whitespace-nowrap transition',
                 isActiveStrip
-                  ? 'bg-white border-brand-line text-brand-ink'
-                  : 'bg-transparent border-transparent text-brand-slate hover:bg-white/70',
+                  ? 'atlas-shell-tab-active relative z-[1] -mb-px border-brand-line border-b-white bg-white text-brand-ink'
+                  : 'border-transparent border-b-transparent bg-transparent text-brand-slate hover:bg-white/70',
                 inPrimary && 'ring-1 ring-inset ring-brand-steel/40',
                 inSecondary && 'ring-1 ring-inset ring-brand-ink/25'
               )}
@@ -175,7 +176,7 @@ export function TabContainer() {
 
       <div
         className={cn(
-          'flex flex-1 min-h-0 bg-white',
+          'atlas-shell-tab-page flex flex-1 min-h-0 bg-white',
           isSplit
             ? cn(
                 'bg-slate-200/60',
@@ -216,10 +217,11 @@ export function TabContainer() {
               alive={alive}
               style={order != null ? { order } : undefined}
               className={cn(
-                visible && 'overflow-hidden px-2 pt-2 pb-0',
-                visible && isSplit && 'flex-1 min-h-0 min-w-0 bg-white',
-                visible && isSplit && focused && 'ring-2 ring-inset ring-brand-steel/45',
-                visible && !isSplit && 'flex-1 min-h-0'
+                visible && 'overflow-hidden',
+                /* Single-tab: flush to strip so active tab opens into the page */
+                visible && !isSplit && 'flex-1 min-h-0 bg-white',
+                visible && isSplit && 'flex-1 min-h-0 min-w-0 bg-white px-2 pt-2 pb-0',
+                visible && isSplit && focused && 'ring-2 ring-inset ring-brand-steel/45'
               )}
             >
               {isSplit && visible && (
