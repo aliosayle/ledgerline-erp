@@ -9,6 +9,7 @@ import DataGrid, {
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import TextBox from 'devextreme-react/text-box';
+import TextArea from 'devextreme-react/text-area';
 import DateBox from 'devextreme-react/date-box';
 import SelectBox from 'devextreme-react/select-box';
 import CustomStore from 'devextreme/data/custom_store';
@@ -198,8 +199,14 @@ export function JournalsPage({
     setHeader((h) => ({ ...h, [key]: value }));
   };
 
+  /** Save + post to statement in one action (no separate Post button). */
   const save = async () => {
+    if (header.postedJournalId) {
+      toast.message('Already posted to statement');
+      return null;
+    }
     setSaving(true);
+    setPosting(true);
     try {
       const body = {
         docType,
@@ -221,43 +228,30 @@ export function JournalsPage({
         ? await apiService.updateJournal(editingId, body)
         : await apiService.createJournal(body);
       setEditingId(res.data.id);
+      let saved = res.data;
       setHeader((h) => ({
         ...h,
-        docNo: res.data.docNo || h.docNo,
-        postedJournalId: res.data.postedJournalId || null,
-        status: res.data.status || h.status,
+        docNo: saved.docNo || h.docNo,
+        postedJournalId: saved.postedJournalId || null,
+        status: saved.status || h.status,
       }));
-      toast.success(editingId ? `${label} updated` : `${label} created`);
+      if (!saved.postedJournalId) {
+        const postedRes = await apiService.postJournal(saved.id);
+        saved = postedRes.data;
+        setHeader((h) => ({
+          ...h,
+          postedJournalId: saved.postedJournalId,
+          status: saved.status || 'confirmed',
+        }));
+      }
+      toast.success(`${label} saved and posted to statement`);
       await load();
-      return res.data;
+      return saved;
     } catch (e: any) {
       toast.error(e.message || 'Save failed');
       return null;
     } finally {
       setSaving(false);
-    }
-  };
-
-  const post = async () => {
-    if (header.postedJournalId) {
-      toast.message('Already posted to statement');
-      return;
-    }
-    setPosting(true);
-    try {
-      const saved = await save();
-      if (!saved?.id) return;
-      const res = await apiService.postJournal(saved.id);
-      setHeader((h) => ({
-        ...h,
-        postedJournalId: res.data.postedJournalId,
-        status: res.data.status || 'confirmed',
-      }));
-      toast.success('Posted to statement');
-      await load();
-    } catch (e: any) {
-      toast.error(e.message || 'Post failed');
-    } finally {
       setPosting(false);
     }
   };
@@ -284,54 +278,43 @@ export function JournalsPage({
     return (
       <div className="atlas-so-host">
       <div className="atlas-so-form">
-        <div className="atlas-so-party-bar flex items-center gap-3 px-3 py-2">
-          <span className="atlas-so-party-title">{isMulti ? 'Control' : 'GL'}</span>
-          {isMulti ? (
-            <div className="atlas-so-party-editor min-w-[240px] max-w-xl flex-1">
-              <SelectBox
-                dataSource={accountStore}
-                value={header.controlAccountId || null}
-                valueExpr="id"
-                displayExpr={accountDisplay}
-                searchEnabled
-                searchTimeout={200}
-                showClearButton
-                placeholder="Select control account…"
-                stylingMode="outlined"
-                height={28}
-                onValueChanged={(e) => {
-                  const id = e.value || '';
-                  setField('controlAccountId', id);
-                  if (!id) {
-                    setField('controlAccountCode', '');
-                    setField('controlAccountName', '');
-                    return;
-                  }
-                  void apiService.getAccount(String(id)).then((r) => {
-                    setHeader((h) => ({
-                      ...h,
-                      controlAccountId: r.data.id,
-                      controlAccountCode: r.data.code,
-                      controlAccountName: r.data.name,
-                    }));
-                  });
-                }}
-              />
-            </div>
-          ) : (
-            <span className="atlas-so-party-meta">General ledger</span>
-          )}
-          {isMulti ? (
-            <span className="atlas-so-party-meta min-w-0 flex-1 truncate">
-              {header.controlAccountCode}
-              {header.controlAccountName ? ` — ${header.controlAccountName}` : ''}
-            </span>
-          ) : null}
-        </div>
-
         <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-0.5">
             <div className="atlas-so-section-label">Document</div>
+            {isMulti
+              ? field(
+                  'Control',
+                  <SelectBox
+                    dataSource={accountStore}
+                    value={header.controlAccountId || null}
+                    valueExpr="id"
+                    displayExpr={accountDisplay}
+                    searchEnabled
+                    searchTimeout={200}
+                    showClearButton
+                    placeholder="Select control account…"
+                    stylingMode="outlined"
+                    height={24}
+                    onValueChanged={(e) => {
+                      const id = e.value || '';
+                      setField('controlAccountId', id);
+                      if (!id) {
+                        setField('controlAccountCode', '');
+                        setField('controlAccountName', '');
+                        return;
+                      }
+                      void apiService.getAccount(String(id)).then((r) => {
+                        setHeader((h) => ({
+                          ...h,
+                          controlAccountId: r.data.id,
+                          controlAccountCode: r.data.code,
+                          controlAccountName: r.data.name,
+                        }));
+                      });
+                    }}
+                  />
+                )
+              : null}
             {field(
               'No',
               <TextBox
@@ -353,26 +336,38 @@ export function JournalsPage({
               />
             )}
           </div>
-          <div className="flex flex-col gap-1">
-            <div className="atlas-so-section-label">Notes</div>
-            {field(
-              'Note',
-              <TextBox
-                value={header.note}
-                height={24}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('note', e.value || '')}
-              />
+          <div className="flex flex-col gap-0.5">
+            <div className="atlas-so-section-label">{isMulti ? 'Control party' : 'Ledger'}</div>
+            {isMulti ? (
+              field(
+                'Name',
+                <TextBox
+                  value={
+                    header.controlAccountCode
+                      ? `${header.controlAccountCode}${header.controlAccountName ? ` — ${header.controlAccountName}` : ''}`
+                      : ''
+                  }
+                  height={24}
+                  stylingMode="outlined"
+                  readOnly
+                />
+              )
+            ) : (
+              field(
+                'Type',
+                <TextBox value="General ledger" height={24} stylingMode="outlined" readOnly />
+              )
             )}
           </div>
           <div />
         </div>
 
-        <div className="atlas-so-body px-1 py-1">
+        <div className="atlas-so-body">
           <DataGrid
             dataSource={lines}
             keyExpr="lineNo"
             height="100%"
+            width="100%"
             showBorders
             columnAutoWidth={false}
             repaintChangesOnly
@@ -414,6 +409,17 @@ export function JournalsPage({
               dataField="accountId"
               caption="Account"
               minWidth={220}
+              selectedFilterOperation="contains"
+              filterOperations={['contains', 'startswith', '=']}
+              calculateFilterExpression={(filterValue: string, selectedFilterOperation?: string) => {
+                if (filterValue == null || filterValue === '') return null;
+                const op = selectedFilterOperation || 'contains';
+                return [
+                  ['accountCode', op, filterValue],
+                  'or',
+                  ['accountName', op, filterValue],
+                ];
+              }}
               headerCellRender={() =>
                 atlasSoAddLineHeader('Account', () => void appendLine(), {
                   disabled: posted,
@@ -462,34 +468,36 @@ export function JournalsPage({
           </DataGrid>
         </div>
 
-        <div className="atlas-so-footer flex items-end gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-3">
-              <span
-                className={cn(
-                  'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-                  posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
-                )}
-              >
-                {posted ? 'Posted' : header.status || 'draft'}
-              </span>
-              <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
-              <button
-                type="button"
-                disabled={saving || posting || posted}
-                onClick={() => void save()}
-                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
-              >
-                {saving ? 'Saving…' : 'Save All'}
-              </button>
-              <button
-                type="button"
-                disabled={saving || posting || posted}
-                onClick={() => void post()}
-                className="rounded bg-brand-steel px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
-              >
-                {posting ? 'Posting…' : posted ? 'Posted' : 'Post to Statement'}
-              </button>
+        <div className="atlas-so-footer atlas-so-footer-dense">
+          <div className="atlas-so-footer-note">
+            <label className="atlas-so-footer-note-field">
+              <span className="atlas-so-footer-note-label">Note:</span>
+              <TextArea
+                value={header.note}
+                height={44}
+                minHeight={44}
+                stylingMode="outlined"
+                autoResizeEnabled={false}
+                onValueChanged={(e) => setField('note', e.value || '')}
+              />
+            </label>
+          </div>
+          <div className="atlas-so-footer-mid">
+            <span
+              className={cn(
+                'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
+              )}
+            >
+              {posted ? 'Posted' : header.status || 'draft'}
+            </span>
+            <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
+            {header.controlAccountCode ? (
+              <span className="max-w-[140px] truncate text-[11px] text-slate-600">{header.controlAccountCode}</span>
+            ) : null}
+          </div>
+          <div className="atlas-so-footer-cluster">
+            <div className="atlas-so-footer-buttons">
               <button
                 type="button"
                 onClick={() => {
@@ -500,23 +508,32 @@ export function JournalsPage({
               >
                 Cancel
               </button>
+              <button
+                type="button"
+                disabled={saving || posting || posted}
+                onClick={() => void save()}
+                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                title="Save and post to account statement"
+              >
+                {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
+              </button>
             </div>
-          </div>
-          <div className="atlas-so-totals grid w-[220px] grid-cols-[1fr_auto] gap-x-2 gap-y-0.5">
-            <span className="font-semibold text-brand-ink">Debit</span>
-            <span className="text-right tabular-nums">{sumD.toFixed(3)}</span>
-            <span className="font-semibold text-brand-ink">Credit</span>
-            <span className="text-right tabular-nums">{sumC.toFixed(3)}</span>
-            <span className="font-bold text-brand-ink">Diff</span>
-            <span
-              className={cn(
-                'text-right font-bold tabular-nums',
-                Math.abs(sumD - sumC) > 0.001 && !isMulti ? 'text-red-600' : ''
-              )}
-            >
-              {(sumD - sumC).toFixed(3)}
-              {isMulti ? ' +ctrl' : ''}
-            </span>
+            <div className="atlas-so-totals atlas-so-totals-table">
+              <span className="k">Debit</span>
+              <span className="tabular-nums v">{sumD.toFixed(3)}</span>
+              <span className="k">Credit</span>
+              <span className="tabular-nums v">{sumC.toFixed(3)}</span>
+              <span className="k net">Diff</span>
+              <span
+                className={cn(
+                  'tabular-nums v net',
+                  Math.abs(sumD - sumC) > 0.001 && !isMulti ? 'text-red-600' : ''
+                )}
+              >
+                {(sumD - sumC).toFixed(3)}
+                {isMulti ? ' +c' : ''}
+              </span>
+            </div>
           </div>
         </div>
       </div>

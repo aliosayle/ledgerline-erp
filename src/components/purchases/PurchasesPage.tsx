@@ -14,6 +14,7 @@ import TextArea from 'devextreme-react/text-area';
 import DateBox from 'devextreme-react/date-box';
 import NumberBox from 'devextreme-react/number-box';
 import SelectBox from 'devextreme-react/select-box';
+import CheckBox from 'devextreme-react/check-box';
 import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
@@ -150,6 +151,8 @@ export function PurchasesPage({
     invAccountId: '',
     vatAccountId: '',
     note: '',
+    toPrint: false,
+    closed: false,
     status: 'draft',
     postedJournalId: null as string | null,
   });
@@ -196,6 +199,8 @@ export function PurchasesPage({
         invAccountId: '',
         vatAccountId: '',
         note: '',
+        toPrint: false,
+        closed: false,
         status: 'draft',
         postedJournalId: null,
       });
@@ -332,6 +337,8 @@ export function PurchasesPage({
       invAccountId: '',
       vatAccountId: '',
       note: '',
+      toPrint: false,
+      closed: false,
       status: 'draft',
       postedJournalId: null,
     });
@@ -358,6 +365,8 @@ export function PurchasesPage({
         invAccountId: o.invAccountId || '',
         vatAccountId: o.vatAccountId || '',
         note: o.note || '',
+        toPrint: Boolean(o.toPrint),
+        closed: Boolean(o.closed),
         status: o.status || 'draft',
         postedJournalId: o.postedJournalId || null,
       });
@@ -725,6 +734,20 @@ export function PurchasesPage({
             {header.supplierCode ? (
               <span className="max-w-[140px] truncate text-[11px] text-slate-600">{header.supplierCode}</span>
             ) : null}
+            <div className="atlas-so-footer-checks">
+              <CheckBox
+                text="Print"
+                value={header.toPrint}
+                iconSize={14}
+                onValueChanged={(e) => setField('toPrint', Boolean(e.value))}
+              />
+              <CheckBox
+                text="Close"
+                value={header.closed}
+                iconSize={14}
+                onValueChanged={(e) => setField('closed', Boolean(e.value))}
+              />
+            </div>
           </div>
           <div className="atlas-so-footer-cluster">
             <div className="atlas-so-footer-buttons">

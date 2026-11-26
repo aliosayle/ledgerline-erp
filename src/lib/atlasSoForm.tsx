@@ -13,20 +13,39 @@ export function AtlasSoLinesFilter() {
 /**
  * Lookup columns otherwise render a SelectBox in the filter row.
  * Force a plain TextBox so users can type contains-filters (code / description text).
+ * Style all filter editors as search (placeholder + search icon), not data-entry fields.
  */
 export function prepareLinesFilterEditors(e: DataGridTypes.EditorPreparingEvent): void {
   if (e.parentType !== 'filterRow') return;
   const field = String(e.dataField || '');
   if (field === 'itemCode' || field === 'accountId' || field === 'accountCode' || field === 'warehouse') {
     e.editorName = 'dxTextBox';
-    e.editorOptions = {
-      ...(e.editorOptions || {}),
-      placeholder: 'Filter…',
-      mode: 'text',
-      showClearButton: true,
-      valueChangeEvent: 'input',
-    };
   }
+  e.editorOptions = {
+    ...(e.editorOptions || {}),
+    placeholder: e.editorOptions?.placeholder || 'Search…',
+    mode: e.editorName === 'dxNumberBox' ? e.editorOptions?.mode : 'text',
+    showClearButton: true,
+    valueChangeEvent: 'input',
+    stylingMode: 'filled',
+    buttons: [
+      {
+        name: 'searchHint',
+        location: 'before',
+        options: {
+          icon: 'search',
+          stylingMode: 'text',
+          disabled: true,
+          focusStateEnabled: false,
+          activeStateEnabled: false,
+          hoverStateEnabled: false,
+          tabIndex: -1,
+          elementAttr: { class: 'atlas-so-filter-search-btn', title: 'Column filter' },
+        },
+      },
+      ...((e.editorOptions?.buttons as any[]) || []).filter((b) => b?.name !== 'searchHint'),
+    ],
+  };
 }
 
 /** Labeled dense field used across ATLAS document forms. */
@@ -331,6 +350,90 @@ function stopKey(args: any) {
 }
 
 /**
+ * Commit in-progress editor text/number into the grid BEFORE leaving the cell.
+ * Arrow navigation previously called closeEditCell() alone and dropped uncommitted input.
+ */
+function flushEditorValueToGrid(
+  grid: dxDataGrid,
+  editor: any | null | undefined,
+  dataField: string | null | undefined,
+  rowIndex: number
+): void {
+  if (!editor || !dataField || rowIndex < 0) return;
+  try {
+    const name = String(editor.NAME || '');
+    const el = typeof editor.element === 'function' ? editor.element() : editor.element;
+    const input = (el?.querySelector?.('input.dx-texteditor-input') ||
+      (document.activeElement as HTMLElement | null)) as HTMLInputElement | null;
+
+    if (name === 'dxSelectBox' || name === 'dxLookup' || name === 'dxDropDownBox' || name === 'dxTagBox') {
+      const v = editor.option('value');
+      if (v !== undefined) grid.cellValue(rowIndex, dataField, v);
+      return;
+    }
+
+    const raw = input && 'value' in input ? String(input.value ?? '') : null;
+
+    if (name === 'dxNumberBox') {
+      if (raw == null) {
+        grid.cellValue(rowIndex, dataField, editor.option('value'));
+        return;
+      }
+      const trimmed = raw.trim().replace(/,/g, '');
+      if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') {
+        grid.cellValue(rowIndex, dataField, null);
+        try {
+          editor.option('value', null);
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+      const n = Number(trimmed);
+      if (!Number.isNaN(n)) {
+        try {
+          editor.option('value', n);
+        } catch {
+          /* ignore */
+        }
+        grid.cellValue(rowIndex, dataField, n);
+      }
+      return;
+    }
+
+    // Text / date (string) editors — prefer live input so mid-type text is kept.
+    if (raw != null) {
+      try {
+        editor.option('value', raw);
+      } catch {
+        /* ignore */
+      }
+      grid.cellValue(rowIndex, dataField, raw);
+      return;
+    }
+    grid.cellValue(rowIndex, dataField, editor.option('value'));
+  } catch {
+    /* ignore */
+  }
+}
+
+function closeEditCellSaving(
+  grid: dxDataGrid,
+  editor?: any | null,
+  dataField?: string | null,
+  rowIndex?: number | null
+) {
+  if (editor && dataField != null && rowIndex != null && rowIndex >= 0) {
+    flushEditorValueToGrid(grid, editor, dataField, rowIndex);
+  }
+  try {
+    grid.closeEditCell();
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
  * Arrow Up/Down while editing or focused in the lines grid.
  * Arrow Down always moves down / appends a row (never opens lookup).
  * New rows focus leftmostDataField (ITEM / Account).
@@ -339,47 +442,38 @@ export function navigateLinesArrow(
   grid: dxDataGrid,
   key: string,
   opts: LinesArrowOpts,
-  activeDataField?: string | null
+  activeDataField?: string | null,
+  editor?: any | null,
+  rowIndexHint?: number | null
 ): boolean {
   if (opts.isPosted) return false;
   if (key !== 'ArrowDown' && key !== 'ArrowUp') return false;
 
   const pos = focusedCellPos(grid);
-  if (!pos) return false;
+  const rowIndex = rowIndexHint != null && rowIndexHint >= 0 ? rowIndexHint : pos?.rowIndex;
+  if (rowIndex == null || rowIndex < 0) return false;
 
   const rows = dataRowCount(grid);
   if (rows <= 0) return false;
 
-  const field = activeDataField || columnField(grid, pos.columnIndex);
+  const field = activeDataField || (pos ? columnField(grid, pos.columnIndex) : '') || opts.leftmostDataField;
 
   if (key === 'ArrowUp') {
-    if (pos.rowIndex <= 0) return false;
-    try {
-      grid.closeEditCell();
-    } catch {
-      /* ignore */
-    }
-    focusEditCell(grid, pos.rowIndex - 1, field || opts.leftmostDataField);
+    if (rowIndex <= 0) return false;
+    closeEditCellSaving(grid, editor, field, rowIndex);
+    focusEditCell(grid, rowIndex - 1, field || opts.leftmostDataField);
     return true;
   }
 
   // ArrowDown — same column below, or append + focus ITEM/Account
-  if (pos.rowIndex < rows - 1) {
-    try {
-      grid.closeEditCell();
-    } catch {
-      /* ignore */
-    }
-    focusEditCell(grid, pos.rowIndex + 1, field || opts.leftmostDataField);
+  if (rowIndex < rows - 1) {
+    closeEditCellSaving(grid, editor, field, rowIndex);
+    focusEditCell(grid, rowIndex + 1, field || opts.leftmostDataField);
     return true;
   }
 
+  closeEditCellSaving(grid, editor, field, rowIndex);
   const newIndex = opts.onAppend();
-  try {
-    grid.closeEditCell();
-  } catch {
-    /* ignore */
-  }
   focusEditCell(grid, newIndex, opts.leftmostDataField);
   return true;
 }
@@ -390,7 +484,8 @@ export function navigateLinesHorizontal(
   direction: -1 | 1,
   opts: LinesArrowOpts,
   activeDataField?: string | null,
-  rowIndexHint?: number | null
+  rowIndexHint?: number | null,
+  editor?: any | null
 ): boolean {
   if (opts.isPosted) return false;
   const pos = focusedCellPos(grid);
@@ -421,11 +516,7 @@ export function navigateLinesHorizontal(
   const next = from + direction;
   if (next < 0 || next >= editableFields.length) return false;
 
-  try {
-    grid.closeEditCell();
-  } catch {
-    /* ignore */
-  }
+  closeEditCellSaving(grid, editor, activeDataField || String(editableFields[from] || ''), rowIndex);
   focusEditCell(grid, rowIndex, editableFields[next]);
   return true;
 }
@@ -581,7 +672,8 @@ export function attachLinesArrowOnEditorPreparing(
             key === 'ArrowLeft' ? -1 : 1,
             opts,
             dataField,
-            editorRowIndex
+            editorRowIndex,
+            editor
           )
         ) {
           stopKey(args);
@@ -599,7 +691,14 @@ export function attachLinesArrowOnEditorPreparing(
 
     // List closed: ↑/↓ move rows / append on last row.
     if (key === 'ArrowDown' || key === 'ArrowUp') {
-      const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts, dataField);
+      const handled = navigateLinesArrow(
+        e.component as dxDataGrid,
+        key,
+        opts,
+        dataField,
+        editor,
+        editorRowIndex
+      );
       if (handled) {
         stopKey(args);
         return;
