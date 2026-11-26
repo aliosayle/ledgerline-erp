@@ -16,12 +16,14 @@ import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account } from '../../types';
 import {
+  AtlasSoLinesFilter,
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
   confirmLineDeleteIfNeeded,
   handleLinesArrowKey,
   isGlLineEmpty,
+  prepareLinesFilterEditors,
 } from '../../lib/atlasSoForm';
 import {
   ErpGridChrome,
@@ -375,7 +377,10 @@ export function JournalsPage({
             columnAutoWidth={false}
             repaintChangesOnly
             keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'column' }}
-            onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
+            onEditorPreparing={(e) => {
+              prepareLinesFilterEditors(e);
+              attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+            }}
             onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
             onRowUpdated={(e) => setLines((prev) => prev.map((l) => (l.lineNo === e.data.lineNo ? e.data : l)))}
             onRowInserted={(e) => {
@@ -394,11 +399,13 @@ export function JournalsPage({
               })
             }
           >
+            <AtlasSoLinesFilter />
             <Editing
               mode="cell"
               allowUpdating={!posted}
               allowAdding={false}
               allowDeleting={!posted}
+              useIcons
               confirmDelete={false}
               newRowPosition="last"
             />

@@ -12,12 +12,14 @@ import apiService from '../../services/apiService';
 import type { Account, Currency, SalesDocType, SalesOrder, SalesOrderLine, StockItem } from '../../types';
 import { SALES_DOC_LABELS } from '../../lib/accountOperations';
 import {
+  AtlasSoLinesFilter,
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
   confirmLineDeleteIfNeeded,
   handleLinesArrowKey,
   isStockLineEmpty,
+  prepareLinesFilterEditors,
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
@@ -638,7 +640,10 @@ export function SalesOrderForm({
           columnAutoWidth={false}
           repaintChangesOnly
           keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'column' }}
-          onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
+          onEditorPreparing={(e) => {
+            prepareLinesFilterEditors(e);
+            attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+          }}
           onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
           onRowUpdated={(e) => {
             const updated = recalcLine(e.data as SalesOrderLine);
@@ -662,11 +667,13 @@ export function SalesOrderForm({
             });
           }}
         >
+          <AtlasSoLinesFilter />
           <Editing
             mode="cell"
             allowUpdating={!isPosted}
             allowAdding={false}
             allowDeleting={!isPosted}
+            useIcons
             confirmDelete={false}
             newRowPosition="last"
           />
@@ -675,6 +682,17 @@ export function SalesOrderForm({
             caption="ITEM"
             minWidth={200}
             calculateDisplayValue={stockLineDisplayValue}
+            selectedFilterOperation="contains"
+            filterOperations={['contains', 'startswith', '=']}
+            calculateFilterExpression={(filterValue: string, selectedFilterOperation?: string) => {
+              if (filterValue == null || filterValue === '') return null;
+              const op = selectedFilterOperation || 'contains';
+              return [
+                ['itemCode', op, filterValue],
+                'or',
+                ['description', op, filterValue],
+              ];
+            }}
             headerCellRender={() =>
               atlasSoAddLineHeader('ITEM', () => void appendLine(), {
                 disabled: isPosted,

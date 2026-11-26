@@ -19,12 +19,14 @@ import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency, StockItem } from '../../types';
 import {
+  AtlasSoLinesFilter,
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
   confirmLineDeleteIfNeeded,
   handleLinesArrowKey,
   isStockLineEmpty,
+  prepareLinesFilterEditors,
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
@@ -607,7 +609,10 @@ export function PurchasesPage({
             columnAutoWidth={false}
             repaintChangesOnly
             keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'column' }}
-            onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
+            onEditorPreparing={(e) => {
+              prepareLinesFilterEditors(e);
+              attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+            }}
             onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
             onRowUpdated={(e) => {
               const updated = recalc(e.data);
@@ -629,11 +634,13 @@ export function PurchasesPage({
               })
             }
           >
+            <AtlasSoLinesFilter />
             <Editing
               mode="cell"
               allowUpdating={!posted}
               allowAdding={false}
               allowDeleting={!posted}
+              useIcons
               confirmDelete={false}
               newRowPosition="last"
             />
@@ -642,6 +649,17 @@ export function PurchasesPage({
               caption="ITEM"
               minWidth={200}
               calculateDisplayValue={stockLineDisplayValue}
+              selectedFilterOperation="contains"
+              filterOperations={['contains', 'startswith', '=']}
+              calculateFilterExpression={(filterValue: string, selectedFilterOperation?: string) => {
+                if (filterValue == null || filterValue === '') return null;
+                const op = selectedFilterOperation || 'contains';
+                return [
+                  ['itemCode', op, filterValue],
+                  'or',
+                  ['description', op, filterValue],
+                ];
+              }}
               headerCellRender={() =>
                 atlasSoAddLineHeader('ITEM', () => void appendLine(), {
                   disabled: posted,

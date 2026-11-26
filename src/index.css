@@ -504,13 +504,39 @@ body {
   border-left: none;
   border-right: none;
 }
-/* No DX toolbar band — + lives in the first column header */
+/* No DX toolbar band — + in first column header; filter row under headers */
 .atlas-so-body .dx-datagrid-header-panel {
   display: none !important;
   height: 0 !important;
   min-height: 0 !important;
   padding: 0 !important;
   margin: 0 !important;
+}
+.atlas-so-body .dx-datagrid-filter-row .dx-editor-cell .dx-texteditor {
+  height: 24px !important;
+  min-height: 24px !important;
+}
+.atlas-so-body .dx-datagrid-filter-row td {
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}
+/* Trash icon instead of "Delete" text on line command column */
+.atlas-so-body .dx-command-edit .dx-link-delete {
+  font-size: 0 !important;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #5b6573;
+}
+.atlas-so-body .dx-command-edit .dx-link-delete .dx-icon,
+.atlas-so-body .dx-command-edit.dx-command-edit-with-icons .dx-link-delete {
+  font-size: 16px !important;
+  line-height: 1;
+}
+.atlas-so-body .dx-command-edit .dx-link-delete:hover {
+  color: #b42318;
 }
 .atlas-so-col-head {
   display: inline-flex;

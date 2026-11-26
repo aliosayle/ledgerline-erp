@@ -1,8 +1,33 @@
 import type { ReactNode } from 'react';
 import type { DataGridTypes } from 'devextreme-react/data-grid';
+import { FilterRow } from 'devextreme-react/data-grid';
 import type dxDataGrid from 'devextreme/ui/data_grid';
 import SelectBox from 'devextreme/ui/select_box';
 import { cn } from './utils';
+
+/** Always-on column filter row for atlas-so line item grids (no toolbar search). */
+export function AtlasSoLinesFilter() {
+  return <FilterRow visible applyFilter="auto" showOperationChooser={false} />;
+}
+
+/**
+ * Lookup columns otherwise render a SelectBox in the filter row.
+ * Force a plain TextBox so users can type contains-filters (code / description text).
+ */
+export function prepareLinesFilterEditors(e: DataGridTypes.EditorPreparingEvent): void {
+  if (e.parentType !== 'filterRow') return;
+  const field = String(e.dataField || '');
+  if (field === 'itemCode' || field === 'accountId' || field === 'accountCode' || field === 'warehouse') {
+    e.editorName = 'dxTextBox';
+    e.editorOptions = {
+      ...(e.editorOptions || {}),
+      placeholder: 'Filter…',
+      mode: 'text',
+      showClearButton: true,
+      valueChangeEvent: 'input',
+    };
+  }
+}
 
 /** Labeled dense field used across ATLAS document forms. */
 export function atlasSoField(label: string, child: ReactNode, className?: string) {
