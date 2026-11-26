@@ -369,7 +369,7 @@ body {
   flex: 1;
   min-width: 0;
 }
-/* Number-ish fields: keep compact, sized to content */
+/* Number-ish fields: keep compact ONLY when explicitly classed (not Rate/Over%). */
 .atlas-so-num {
   width: 5.25rem;
   max-width: 5.25rem;
@@ -385,6 +385,27 @@ body {
 }
 .atlas-so-field-num .atlas-so-control {
   flex: 0 0 auto;
+}
+/* Full-width header NumberBoxes (Rate / Over%) — match TextBox/SelectBox rows */
+.atlas-so-header .atlas-so-control .dx-numberbox.atlas-so-field-full,
+.atlas-so-header .atlas-so-control .atlas-so-field-full.dx-numberbox,
+.atlas-so-header .atlas-so-control .atlas-so-field-full.dx-texteditor {
+  width: 100% !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}
+.atlas-so-header .atlas-so-field .atlas-so-control {
+  display: flex;
+  align-items: center;
+}
+.atlas-so-header .atlas-so-field .atlas-so-control > .dx-texteditor,
+.atlas-so-header .atlas-so-field .atlas-so-control > .dx-numberbox,
+.atlas-so-header .atlas-so-field .atlas-so-control > .dx-selectbox,
+.atlas-so-header .atlas-so-field .atlas-so-control > .dx-datebox {
+  width: 100% !important;
+  max-width: none !important;
+  flex: 1 1 auto;
 }
 .atlas-so-totals {
   border: 1px solid #c5d0db;

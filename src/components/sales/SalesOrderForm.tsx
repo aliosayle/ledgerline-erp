@@ -606,8 +606,10 @@ export function SalesOrderForm({
             <NumberBox
               value={header.currRate}
               height={24}
+              width="100%"
               stylingMode="outlined"
               showSpinButtons={false}
+              className="atlas-so-field-full"
               onValueChanged={(e) => setField('currRate', e.value)}
             />
           )}
@@ -616,8 +618,10 @@ export function SalesOrderForm({
             <NumberBox
               value={header.overCostPct}
               height={24}
+              width="100%"
               stylingMode="outlined"
               showSpinButtons={false}
+              className="atlas-so-field-full"
               onValueChanged={(e) => setField('overCostPct', e.value)}
             />
           )}
