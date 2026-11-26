@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, {
   Column,
   Editing,
@@ -17,6 +17,12 @@ import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency, StockItem } from '../../types';
+import {
+  atlasSoField,
+  confirmLineDeleteIfNeeded,
+  handleLinesArrowDown,
+  isStockLineEmpty,
+} from '../../lib/atlasSoForm';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -141,7 +147,7 @@ export function PurchasesPage({
     status: 'draft',
     postedJournalId: null as string | null,
   });
-  const [lines, setLines] = useState([blankLine(1), blankLine(2), blankLine(3)]);
+  const [lines, setLines] = useState([blankLine(1)]);
 
   const {
     layoutReady,
@@ -187,7 +193,7 @@ export function PurchasesPage({
         status: 'draft',
         postedJournalId: null,
       });
-      setLines([blankLine(1), blankLine(2), blankLine(3)]);
+      setLines([blankLine(1)]);
     }
     void load();
   }, [load, docType, supplierAccountId, supplierCode, supplierName, startNew]);
@@ -271,7 +277,7 @@ export function PurchasesPage({
       status: 'draft',
       postedJournalId: null,
     });
-    setLines([blankLine(1), blankLine(2), blankLine(3)]);
+    setLines([blankLine(1)]);
     setMode('form');
   };
 
@@ -376,19 +382,14 @@ export function PurchasesPage({
     }
   };
 
-  const field = (lbl: string, child: ReactNode, className?: string) => (
-    <label className={cn('atlas-so-field', className)}>
-      <span className="atlas-so-label">{lbl}</span>
-      <span className="atlas-so-control">{child}</span>
-    </label>
-  );
+  const field = atlasSoField;
 
   if (mode === 'form') {
     return (
       <div className="atlas-so-form flex h-full min-h-0 flex-col bg-[#f4f6f8]">
-        <div className="flex items-center gap-2 border-b border-slate-300 bg-brand-ink px-3 py-1.5 text-white">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-white/70">Supplier</span>
-          <div className="min-w-[240px] flex-1">
+        <div className="atlas-so-party-bar flex items-center gap-3 border-b border-black/20 px-3 py-2">
+          <span className="atlas-so-party-title">Supplier</span>
+          <div className="atlas-so-party-editor min-w-[240px] max-w-xl flex-1">
             <SelectBox
               dataSource={accountStore}
               value={header.supplierAccountId || null}
@@ -397,9 +398,9 @@ export function PurchasesPage({
               searchEnabled
               searchTimeout={200}
               showClearButton={!supplierAccountId}
-              placeholder=""
+              placeholder="Select supplier…"
               stylingMode="outlined"
-              height={24}
+              height={28}
               onValueChanged={(e) => {
                 const id = e.value || '';
                 if (!id) {
@@ -417,30 +418,31 @@ export function PurchasesPage({
               }}
             />
           </div>
-          <span className="truncate text-xs font-semibold text-white/90">
+          <span className="atlas-so-party-meta min-w-0 flex-1 truncate">
             {header.supplierCode}
             {header.supplierName ? ` — ${header.supplierName}` : ''}
           </span>
-          <span className="ml-auto flex items-center gap-2">
+          <span className="ml-auto flex shrink-0 items-center gap-2">
             <span
               className={cn(
-                'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-                posted ? 'bg-emerald-500/20 text-emerald-200' : 'bg-white/10 text-white/80'
+                'rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
+                posted ? 'bg-emerald-500/25 text-emerald-100' : 'bg-white/15 text-white/90'
               )}
             >
               {posted ? 'Posted' : header.status || 'draft'}
             </span>
-            <span className="text-sm font-bold tracking-wide text-red-300">{label}</span>
+            <span className="atlas-so-doc-title">{label}</span>
           </span>
         </div>
 
-        <div className="atlas-so-header grid grid-cols-3 gap-x-3 gap-y-0.5 border-b border-slate-200 px-2 py-1.5">
-          <div className="flex flex-col gap-0.5">
+        <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
+          <div className="flex flex-col gap-1">
+            <div className="atlas-so-section-label">Document</div>
             {field(
               'No',
               <TextBox
                 value={header.docNo}
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('docNo', e.value || '')}
               />
@@ -449,7 +451,7 @@ export function PurchasesPage({
               'Ref',
               <TextBox
                 value={header.refNo}
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('refNo', e.value || '')}
               />
@@ -459,7 +461,7 @@ export function PurchasesPage({
               <DateBox
                 value={header.orderDate}
                 displayFormat="dd/MM/yyyy"
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 openOnFieldClick
                 onValueChanged={(e) => setField('orderDate', e.value ? todayFrom(e.value) : '')}
@@ -470,14 +472,15 @@ export function PurchasesPage({
               <DateBox
                 value={header.dueDate}
                 displayFormat="dd/MM/yyyy"
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 openOnFieldClick
                 onValueChanged={(e) => setField('dueDate', e.value ? todayFrom(e.value) : '')}
               />
             )}
           </div>
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
+            <div className="atlas-so-section-label">Party / ship</div>
             {field(
               'Curr.',
               <SelectBox
@@ -487,32 +490,35 @@ export function PurchasesPage({
                 displayExpr={(c: Currency) => (c ? c.code : '')}
                 searchEnabled
                 showClearButton
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('currencyId', e.value || '')}
               />
             )}
             {field(
-              'Curr. Value',
+              'Rate',
               <NumberBox
                 value={header.currRate}
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 showSpinButtons={false}
+                className="atlas-so-num"
                 onValueChanged={(e) => setField('currRate', e.value)}
-              />
+              />,
+              'atlas-so-field-num'
             )}
             {field(
               'Ware House',
               <TextBox
                 value={header.warehouse}
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('warehouse', e.value || '')}
               />
             )}
           </div>
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
+            <div className="atlas-so-section-label">Posting</div>
             {field(
               'Inv Account',
               <SelectBox
@@ -522,7 +528,7 @@ export function PurchasesPage({
                 displayExpr={accountDisplay}
                 searchEnabled
                 showClearButton
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('invAccountId', e.value || '')}
               />
@@ -536,7 +542,7 @@ export function PurchasesPage({
                 displayExpr={accountDisplay}
                 searchEnabled
                 showClearButton
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('vatAccountId', e.value || '')}
               />
@@ -550,8 +556,20 @@ export function PurchasesPage({
             keyExpr="lineNo"
             height="100%"
             showBorders
-            columnAutoWidth
+            columnAutoWidth={false}
             repaintChangesOnly
+            keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'row' }}
+            onKeyDown={(e) =>
+              handleLinesArrowDown(e, {
+                isPosted: posted,
+                leftmostDataField: 'itemCode',
+                onAppend: () => {
+                  const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
+                  setLines((prev) => [...prev, blankLine(nextNo)]);
+                  return lines.length;
+                },
+              })
+            }
             onRowUpdated={(e) => {
               const updated = recalc(e.data);
               setLines((prev) => prev.map((l) => (l.lineNo === updated.lineNo ? updated : l)));
@@ -560,13 +578,24 @@ export function PurchasesPage({
               const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
               setLines((prev) => [...prev, recalc({ ...blankLine(nextNo), ...e.data, lineNo: nextNo })]);
             }}
-            onRowRemoved={(e) => setLines((prev) => prev.filter((l) => l.lineNo !== e.data.lineNo))}
+            onRowRemoving={(e) => {
+              if (!confirmLineDeleteIfNeeded(isStockLineEmpty(e.data))) {
+                e.cancel = true;
+              }
+            }}
+            onRowRemoved={(e) =>
+              setLines((prev) => {
+                const next = prev.filter((l) => l.lineNo !== e.data.lineNo);
+                return next.length ? next : [blankLine(1)];
+              })
+            }
           >
             <Editing
               mode="cell"
               allowUpdating={!posted}
               allowAdding={!posted}
               allowDeleting={!posted}
+              confirmDelete={false}
               newRowPosition="last"
             />
             <Toolbar>
@@ -588,44 +617,44 @@ export function PurchasesPage({
                 allowClearing
               />
             </Column>
-            <Column dataField="description" caption="Description" minWidth={140} />
-            <Column dataField="qty" caption="QTY" dataType="number" width={70} />
-            <Column dataField="frac" caption="FRAC" dataType="number" width={60} />
-            <Column dataField="pack" caption="PACK" dataType="number" width={60} />
-            <Column dataField="price" caption="PRICE" dataType="number" width={80} format="#,##0.00##" />
-            <Column dataField="discountPct" caption="Disc%" dataType="number" width={60} />
-            <Column dataField="totalQty" caption="TotalQty" dataType="number" width={80} allowEditing={false} />
-            <Column dataField="vatPct" caption="VAT" dataType="number" width={55} />
+            <Column dataField="description" caption="Description" minWidth={160} />
+            <Column dataField="qty" caption="QTY" dataType="number" width={64} />
+            <Column dataField="frac" caption="FRAC" dataType="number" width={56} />
+            <Column dataField="pack" caption="PACK" dataType="number" width={56} />
+            <Column dataField="price" caption="PRICE" dataType="number" width={78} format="#,##0.00##" />
+            <Column dataField="discountPct" caption="Disc%" dataType="number" width={56} />
+            <Column dataField="totalQty" caption="TotalQty" dataType="number" width={72} allowEditing={false} />
+            <Column dataField="vatPct" caption="VAT" dataType="number" width={52} />
             <Column
               dataField="lineTotal"
               caption="TOTAL"
               dataType="number"
-              width={90}
+              width={86}
               format="#,##0.00"
               allowEditing={false}
             />
-            <Column dataField="warehouse" caption="Ware House" width={100} />
+            <Column dataField="warehouse" caption="WH" width={90} />
           </DataGrid>
         </div>
 
-        <div className="flex items-end gap-3 border-t border-slate-300 bg-white px-2 py-1.5">
+        <div className="atlas-so-footer flex items-end gap-3 px-3 py-2">
           <div className="min-w-0 flex-1">
             {field(
               'Note',
               <TextBox
                 value={header.note}
-                height={24}
+                height={26}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('note', e.value || '')}
               />,
               'atlas-so-field-wide'
             )}
-            <div className="mt-1 flex flex-wrap items-center gap-3">
+            <div className="mt-1.5 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={saving || posting || posted}
                 onClick={() => void save()}
-                className="rounded bg-brand-ink px-3 py-1 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
               >
                 {saving ? 'Saving…' : 'Save All'}
               </button>
@@ -634,7 +663,7 @@ export function PurchasesPage({
                   type="button"
                   disabled={saving || posting || posted}
                   onClick={() => void post()}
-                  className="rounded bg-brand-steel px-3 py-1 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
+                  className="rounded bg-brand-steel px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
                 >
                   {posting ? 'Posting…' : posted ? 'Posted' : 'Post to Statement'}
                 </button>
@@ -645,13 +674,13 @@ export function PurchasesPage({
                   setMode('list');
                   setEditingId(null);
                 }}
-                className="rounded border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
               >
                 Cancel
               </button>
             </div>
           </div>
-          <div className="atlas-so-totals grid w-[200px] grid-cols-[1fr_auto] gap-x-2 gap-y-0.5 text-[11px]">
+          <div className="atlas-so-totals grid w-[210px] grid-cols-[1fr_auto] gap-x-2 gap-y-0.5">
             <span className="font-semibold text-brand-ink">Sub Total</span>
             <span className="text-right tabular-nums">{totals.subtotal.toFixed(3)}</span>
             <span className="font-semibold text-brand-ink">Vat</span>

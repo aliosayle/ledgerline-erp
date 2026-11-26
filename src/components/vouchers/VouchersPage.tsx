@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, {
   Column,
   Selection,
@@ -15,6 +15,7 @@ import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
+import { atlasSoField } from '../../lib/atlasSoForm';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -291,12 +292,7 @@ export function VouchersPage({
     }
   };
 
-  const field = (lbl: string, child: ReactNode, className?: string) => (
-    <label className={cn('atlas-so-field', className)}>
-      <span className="atlas-so-label">{lbl}</span>
-      <span className="atlas-so-control">{child}</span>
-    </label>
-  );
+  const field = atlasSoField;
 
   const posted = Boolean(form.postedJournalId);
   const cashLabel =
@@ -305,9 +301,9 @@ export function VouchersPage({
   if (mode === 'form') {
     return (
       <div className="atlas-so-form flex h-full min-h-0 flex-col bg-[#f4f6f8]">
-        <div className="flex items-center gap-2 border-b border-slate-300 bg-brand-ink px-3 py-1.5 text-white">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-white/70">Party</span>
-          <div className="min-w-[240px] flex-1">
+        <div className="atlas-so-party-bar flex items-center gap-3 border-b border-black/20 px-3 py-2">
+          <span className="atlas-so-party-title">Party</span>
+          <div className="atlas-so-party-editor min-w-[240px] max-w-xl flex-1">
             <SelectBox
               dataSource={accountStore}
               value={form.partyAccountId || null}
@@ -316,9 +312,9 @@ export function VouchersPage({
               searchEnabled
               searchTimeout={200}
               showClearButton={!partyAccountId}
-              placeholder=""
+              placeholder="Select party…"
               stylingMode="outlined"
-              height={24}
+              height={28}
               onValueChanged={(e) => {
                 const id = e.value || '';
                 if (!id) {
@@ -336,30 +332,31 @@ export function VouchersPage({
               }}
             />
           </div>
-          <span className="truncate text-xs font-semibold text-white/90">
+          <span className="atlas-so-party-meta min-w-0 flex-1 truncate">
             {form.partyCode}
             {form.partyName ? ` — ${form.partyName}` : ''}
           </span>
-          <span className="ml-auto flex items-center gap-2">
+          <span className="ml-auto flex shrink-0 items-center gap-2">
             <span
               className={cn(
-                'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-                posted ? 'bg-emerald-500/20 text-emerald-200' : 'bg-white/10 text-white/80'
+                'rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
+                posted ? 'bg-emerald-500/25 text-emerald-100' : 'bg-white/15 text-white/90'
               )}
             >
               {posted ? 'Posted' : form.status || 'draft'}
             </span>
-            <span className="text-sm font-bold tracking-wide text-red-300">{label}</span>
+            <span className="atlas-so-doc-title">{label}</span>
           </span>
         </div>
 
-        <div className="atlas-so-header grid grid-cols-3 gap-x-3 gap-y-0.5 border-b border-slate-200 px-2 py-1.5">
-          <div className="flex flex-col gap-0.5">
+        <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
+          <div className="flex flex-col gap-1">
+            <div className="atlas-so-section-label">Document</div>
             {field(
               'No',
               <TextBox
                 value={form.docNo}
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('docNo', e.value || '')}
               />
@@ -368,7 +365,7 @@ export function VouchersPage({
               'Ref',
               <TextBox
                 value={form.refNo}
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('refNo', e.value || '')}
               />
@@ -377,7 +374,7 @@ export function VouchersPage({
               'Date',
               <DateBox
                 value={form.voucherDate}
-                height={22}
+                height={24}
                 displayFormat="dd/MM/yyyy"
                 stylingMode="outlined"
                 openOnFieldClick
@@ -388,15 +385,18 @@ export function VouchersPage({
               'Amount',
               <NumberBox
                 value={form.amount}
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 format="#,##0.00##"
                 showSpinButtons={false}
+                className="atlas-so-num"
                 onValueChanged={(e) => setField('amount', Number(e.value) || 0)}
-              />
+              />,
+              'atlas-so-field-num'
             )}
           </div>
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
+            <div className="atlas-so-section-label">Accounts</div>
             {field(
               cashLabel,
               <SelectBox
@@ -407,7 +407,7 @@ export function VouchersPage({
                 searchEnabled
                 searchTimeout={200}
                 showClearButton
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('cashAccountId', e.value || '')}
               />
@@ -421,30 +421,33 @@ export function VouchersPage({
                 displayExpr={(c: Currency) => (c ? c.code : '')}
                 searchEnabled
                 showClearButton
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('currencyId', e.value || '')}
               />
             )}
             {field(
-              'Curr. Value',
+              'Rate',
               <NumberBox
                 value={form.currRate}
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 showSpinButtons={false}
+                className="atlas-so-num"
                 onValueChanged={(e) => setField('currRate', e.value)}
-              />
+              />,
+              'atlas-so-field-num'
             )}
           </div>
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
+            <div className="atlas-so-section-label">{isCheque ? 'Cheque' : 'Notes'}</div>
             {isCheque ? (
               <>
                 {field(
                   'Cheque No',
                   <TextBox
                     value={form.chequeNo}
-                    height={22}
+                    height={24}
                     stylingMode="outlined"
                     onValueChanged={(e) => setField('chequeNo', e.value || '')}
                   />
@@ -453,7 +456,7 @@ export function VouchersPage({
                   'Bank',
                   <TextBox
                     value={form.chequeBank}
-                    height={22}
+                    height={24}
                     stylingMode="outlined"
                     onValueChanged={(e) => setField('chequeBank', e.value || '')}
                   />
@@ -462,7 +465,7 @@ export function VouchersPage({
                   'Due Date',
                   <DateBox
                     value={form.chequeDueDate || null}
-                    height={22}
+                    height={24}
                     displayFormat="dd/MM/yyyy"
                     stylingMode="outlined"
                     openOnFieldClick
@@ -478,7 +481,7 @@ export function VouchersPage({
                 'Note',
                 <TextBox
                   value={form.note}
-                  height={22}
+                  height={24}
                   stylingMode="outlined"
                   onValueChanged={(e) => setField('note', e.value || '')}
                 />
@@ -488,12 +491,12 @@ export function VouchersPage({
         </div>
 
         {isCheque ? (
-          <div className="border-b border-slate-200 px-2 py-1">
+          <div className="border-b border-slate-200 px-3 py-2">
             {field(
               'Note',
               <TextBox
                 value={form.note}
-                height={22}
+                height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('note', e.value || '')}
               />,
@@ -502,14 +505,16 @@ export function VouchersPage({
           </div>
         ) : null}
 
-        <div className="mt-auto flex items-end gap-3 border-t border-slate-300 bg-white px-2 py-1.5">
+        <div className="min-h-0 flex-1" />
+
+        <div className="atlas-so-footer flex items-end gap-3 px-3 py-2">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={saving || posting || posted}
                 onClick={() => void save()}
-                className="rounded bg-brand-ink px-3 py-1 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
               >
                 {saving ? 'Saving…' : 'Save All'}
               </button>
@@ -517,7 +522,7 @@ export function VouchersPage({
                 type="button"
                 disabled={saving || posting || posted}
                 onClick={() => void post()}
-                className="rounded bg-brand-steel px-3 py-1 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
+                className="rounded bg-brand-steel px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
               >
                 {posting ? 'Posting…' : posted ? 'Posted' : 'Post to Statement'}
               </button>
@@ -527,13 +532,13 @@ export function VouchersPage({
                   setMode('list');
                   setEditingId(null);
                 }}
-                className="rounded border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
               >
                 Cancel
               </button>
             </div>
           </div>
-          <div className="atlas-so-totals grid w-[200px] grid-cols-[1fr_auto] gap-x-2 gap-y-0.5 text-[11px]">
+          <div className="atlas-so-totals grid w-[210px] grid-cols-[1fr_auto] gap-x-2 gap-y-0.5">
             <span className="font-semibold text-brand-ink">Amount</span>
             <span className="text-right font-bold tabular-nums">
               {(Number(form.amount) || 0).toFixed(3)}

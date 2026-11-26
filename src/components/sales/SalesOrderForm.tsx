@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import DataGrid, { Column, Editing, Lookup, Toolbar, Item as GridItem } from 'devextreme-react/data-grid';
 import SelectBox from 'devextreme-react/select-box';
 import DateBox from 'devextreme-react/date-box';
@@ -10,6 +10,12 @@ import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency, SalesDocType, SalesOrder, SalesOrderLine, StockItem } from '../../types';
 import { SALES_DOC_LABELS } from '../../lib/accountOperations';
+import {
+  atlasSoField,
+  confirmLineDeleteIfNeeded,
+  handleLinesArrowDown,
+  isStockLineEmpty,
+} from '../../lib/atlasSoForm';
 import { cn } from '../../lib/utils';
 
 function todayIso() {
@@ -137,7 +143,7 @@ export function SalesOrderForm({
     closed: false,
     status: 'draft' as SalesOrder['status'],
   });
-  const [lines, setLines] = useState<SalesOrderLine[]>([blankLine(1), blankLine(2), blankLine(3)]);
+  const [lines, setLines] = useState<SalesOrderLine[]>([blankLine(1)]);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
 
   const isPosted = Boolean(postedJournalId);
@@ -376,18 +382,13 @@ export function SalesOrderForm({
     return <div className="p-4 text-sm text-slate-500">Loading sales order…</div>;
   }
 
-  const field = (label: string, child: ReactNode, className?: string) => (
-    <label className={cn('atlas-so-field', className)}>
-      <span className="atlas-so-label">{label}</span>
-      <span className="atlas-so-control">{child}</span>
-    </label>
-  );
+  const field = atlasSoField;
 
   return (
     <div className="atlas-so-form flex h-full min-h-0 flex-col bg-[#f4f6f8]">
-      <div className="flex items-center gap-2 border-b border-slate-300 bg-brand-ink px-3 py-1.5 text-white">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-white/70">Account</span>
-        <div className="min-w-[280px] flex-1">
+      <div className="atlas-so-party-bar flex items-center gap-3 border-b border-black/20 px-3 py-2">
+        <span className="atlas-so-party-title">Account</span>
+        <div className="atlas-so-party-editor min-w-[280px] max-w-xl flex-1">
           <SelectBox
             dataSource={accountStore}
             value={header.customerAccountId || null}
@@ -396,45 +397,46 @@ export function SalesOrderForm({
             searchEnabled
             searchTimeout={200}
             showClearButton
-            placeholder=""
+            placeholder="Select customer…"
             stylingMode="outlined"
-            height={24}
+            height={28}
             onValueChanged={(e) => void onCustomerChanged(e.value || null)}
           />
         </div>
-        <span className="truncate text-xs font-semibold text-white/90">
+        <span className="atlas-so-party-meta min-w-0 flex-1 truncate">
           {header.customerCode}
           {header.customerName ? ` — ${header.customerName}` : ''}
         </span>
-        <span className="ml-auto flex items-center gap-2">
+        <span className="ml-auto flex items-center gap-2 shrink-0">
           <span
             className={cn(
-              'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-              isPosted ? 'bg-emerald-500/20 text-emerald-200' : 'bg-white/10 text-white/80'
+              'rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
+              isPosted ? 'bg-emerald-500/25 text-emerald-100' : 'bg-white/15 text-white/90'
             )}
           >
             {isPosted ? 'Posted' : header.status || 'draft'}
           </span>
-          <span className="text-sm font-bold tracking-wide text-red-300">{docLabel}</span>
+          <span className="atlas-so-doc-title">{docLabel}</span>
         </span>
       </div>
 
-      <div className="atlas-so-header grid grid-cols-3 gap-x-3 gap-y-0.5 border-b border-slate-200 px-2 py-1.5">
-        <div className="flex flex-col gap-0.5">
+      <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
+        <div className="flex flex-col gap-1">
+          <div className="atlas-so-section-label">Document</div>
           {field(
             'No',
-            <TextBox value={header.docNo} height={22} stylingMode="outlined" onValueChanged={(e) => setField('docNo', e.value || '')} />
+            <TextBox value={header.docNo} height={24} stylingMode="outlined" onValueChanged={(e) => setField('docNo', e.value || '')} />
           )}
           {field(
             'Ref',
-            <TextBox value={header.refNo} height={22} stylingMode="outlined" onValueChanged={(e) => setField('refNo', e.value || '')} />
+            <TextBox value={header.refNo} height={24} stylingMode="outlined" onValueChanged={(e) => setField('refNo', e.value || '')} />
           )}
           {field(
             'Date',
             <DateBox
               value={header.orderDate}
               displayFormat="dd/MM/yyyy"
-              height={22}
+              height={24}
               stylingMode="outlined"
               openOnFieldClick
               onValueChanged={(e) => setField('orderDate', e.value ? todayFromDx(e.value) : '')}
@@ -445,15 +447,11 @@ export function SalesOrderForm({
             <DateBox
               value={header.dueDate}
               displayFormat="dd/MM/yyyy"
-              height={22}
+              height={24}
               stylingMode="outlined"
               openOnFieldClick
               onValueChanged={(e) => setField('dueDate', e.value ? todayFromDx(e.value) : '')}
             />
-          )}
-          {field(
-            'Job',
-            <TextBox value={header.job} height={22} stylingMode="outlined" onValueChanged={(e) => setField('job', e.value || '')} />
           )}
           {field(
             'Curr.',
@@ -464,60 +462,60 @@ export function SalesOrderForm({
               displayExpr={(c: Currency) => (c ? c.code : '')}
               searchEnabled
               showClearButton
-              height={22}
+              height={24}
               stylingMode="outlined"
               onValueChanged={(e) => setField('currencyId', e.value || '')}
             />
           )}
+          {field(
+            'Rate',
+            <NumberBox
+              value={header.currRate}
+              height={24}
+              stylingMode="outlined"
+              showSpinButtons={false}
+              className="atlas-so-num"
+              onValueChanged={(e) => setField('currRate', e.value)}
+            />,
+            'atlas-so-field-num'
+          )}
         </div>
 
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
+          <div className="atlas-so-section-label">Party / ship</div>
           {field(
             'Contact',
-            <TextBox value={header.contact} height={22} stylingMode="outlined" onValueChanged={(e) => setField('contact', e.value || '')} />
-          )}
-          {field(
-            'Depart.',
-            <TextBox
-              value={header.department}
-              height={22}
-              stylingMode="outlined"
-              onValueChanged={(e) => setField('department', e.value || '')}
-            />
-          )}
-          {field(
-            'Address',
-            <TextBox value={header.address} height={22} stylingMode="outlined" onValueChanged={(e) => setField('address', e.value || '')} />
+            <TextBox value={header.contact} height={24} stylingMode="outlined" onValueChanged={(e) => setField('contact', e.value || '')} />
           )}
           {field(
             'Tel',
-            <TextBox value={header.phone} height={22} stylingMode="outlined" onValueChanged={(e) => setField('phone', e.value || '')} />
+            <TextBox value={header.phone} height={24} stylingMode="outlined" onValueChanged={(e) => setField('phone', e.value || '')} />
+          )}
+          {field(
+            'Address',
+            <TextBox value={header.address} height={24} stylingMode="outlined" onValueChanged={(e) => setField('address', e.value || '')} />
           )}
           {field(
             'Ware House',
             <TextBox
               value={header.warehouse}
-              height={22}
+              height={24}
               stylingMode="outlined"
               onValueChanged={(e) => setField('warehouse', e.value || '')}
             />
           )}
           {field(
-            'Price Cat',
-            <TextBox
-              value={header.priceCategory}
-              height={22}
-              stylingMode="outlined"
-              onValueChanged={(e) => setField('priceCategory', e.value || '')}
-            />
+            'Job',
+            <TextBox value={header.job} height={24} stylingMode="outlined" onValueChanged={(e) => setField('job', e.value || '')} />
           )}
           {field(
             'Name',
-            <TextBox value={header.shipName} height={22} stylingMode="outlined" onValueChanged={(e) => setField('shipName', e.value || '')} />
+            <TextBox value={header.shipName} height={24} stylingMode="outlined" onValueChanged={(e) => setField('shipName', e.value || '')} />
           )}
         </div>
 
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
+          <div className="atlas-so-section-label">Posting</div>
           {field(
             'Inv Account',
             <SelectBox
@@ -527,7 +525,7 @@ export function SalesOrderForm({
               displayExpr={accountDisplay}
               searchEnabled
               showClearButton
-              height={22}
+              height={24}
               stylingMode="outlined"
               onValueChanged={(e) => setField('invAccountId', e.value || '')}
             />
@@ -541,68 +539,46 @@ export function SalesOrderForm({
               displayExpr={accountDisplay}
               searchEnabled
               showClearButton
-              height={22}
+              height={24}
               stylingMode="outlined"
               onValueChanged={(e) => setField('vatAccountId', e.value || '')}
             />
           )}
           {field(
-            'Transaction',
+            'Price Cat',
             <TextBox
-              value={header.transactionType}
-              height={22}
+              value={header.priceCategory}
+              height={24}
               stylingMode="outlined"
-              onValueChanged={(e) => setField('transactionType', e.value || '')}
+              onValueChanged={(e) => setField('priceCategory', e.value || '')}
             />
           )}
           {field(
-            'Curr. Value',
-            <NumberBox
-              value={header.currRate}
-              height={22}
+            'Depart.',
+            <TextBox
+              value={header.department}
+              height={24}
               stylingMode="outlined"
-              showSpinButtons={false}
-              onValueChanged={(e) => setField('currRate', e.value)}
-            />
-          )}
-          {field(
-            'Rate 2',
-            <NumberBox
-              value={header.rate2}
-              height={22}
-              stylingMode="outlined"
-              showSpinButtons={false}
-              onValueChanged={(e) => setField('rate2', e.value)}
+              onValueChanged={(e) => setField('department', e.value || '')}
             />
           )}
           {field(
             'Order No',
-            <TextBox value={header.orderNo} height={22} stylingMode="outlined" onValueChanged={(e) => setField('orderNo', e.value || '')} />
+            <TextBox value={header.orderNo} height={24} stylingMode="outlined" onValueChanged={(e) => setField('orderNo', e.value || '')} />
           )}
           {field(
             'Over Cost %',
             <NumberBox
               value={header.overCostPct}
-              height={22}
+              height={24}
               stylingMode="outlined"
               showSpinButtons={false}
+              className="atlas-so-num-sm"
               onValueChanged={(e) => setField('overCostPct', e.value)}
-            />
+            />,
+            'atlas-so-field-num'
           )}
         </div>
-      </div>
-
-      <div className="border-b border-slate-200 px-2 py-1">
-        {field(
-          'Item Extra Note',
-          <TextBox
-            value={header.extraNote}
-            height={22}
-            stylingMode="outlined"
-            onValueChanged={(e) => setField('extraNote', e.value || '')}
-          />,
-          'atlas-so-field-wide'
-        )}
       </div>
 
       <div className="min-h-0 flex-1 px-1 py-1">
@@ -611,8 +587,20 @@ export function SalesOrderForm({
           keyExpr="lineNo"
           height="100%"
           showBorders
-          columnAutoWidth
+          columnAutoWidth={false}
           repaintChangesOnly
+          keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'row' }}
+          onKeyDown={(e) =>
+            handleLinesArrowDown(e, {
+              isPosted,
+              leftmostDataField: 'itemCode',
+              onAppend: () => {
+                const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
+                setLines((prev) => [...prev, blankLine(nextNo)]);
+                return lines.length;
+              },
+            })
+          }
           onRowUpdated={(e) => {
             const updated = recalcLine(e.data as SalesOrderLine);
             setLines((prev) => prev.map((l) => (l.lineNo === updated.lineNo ? updated : l)));
@@ -622,9 +610,17 @@ export function SalesOrderForm({
             const row = recalcLine({ ...blankLine(nextNo), ...(e.data as SalesOrderLine), lineNo: nextNo });
             setLines((prev) => [...prev, row]);
           }}
+          onRowRemoving={(e) => {
+            if (!confirmLineDeleteIfNeeded(isStockLineEmpty(e.data as SalesOrderLine))) {
+              e.cancel = true;
+            }
+          }}
           onRowRemoved={(e) => {
             const id = (e.data as SalesOrderLine).lineNo;
-            setLines((prev) => prev.filter((l) => l.lineNo !== id));
+            setLines((prev) => {
+              const next = prev.filter((l) => l.lineNo !== id);
+              return next.length ? next : [blankLine(1)];
+            });
           }}
         >
           <Editing
@@ -632,6 +628,7 @@ export function SalesOrderForm({
             allowUpdating={!isPosted}
             allowAdding={!isPosted}
             allowDeleting={!isPosted}
+            confirmDelete={false}
             newRowPosition="last"
           />
           <Toolbar>
@@ -653,28 +650,28 @@ export function SalesOrderForm({
               allowClearing
             />
           </Column>
-          <Column dataField="description" caption="Description" minWidth={140} />
-          <Column dataField="qty" caption="QTY" dataType="number" width={70} />
-          <Column dataField="frac" caption="FRAC" dataType="number" width={60} />
-          <Column dataField="pack" caption="PACK" dataType="number" width={60} />
-          <Column dataField="price" caption="PRICE" dataType="number" width={80} format="#,##0.00##" />
-          <Column dataField="discountPct" caption="Disc%" dataType="number" width={60} />
-          <Column dataField="discount2Pct" caption="%2" dataType="number" width={50} />
-          <Column dataField="totalQty" caption="TotalQty" dataType="number" width={80} allowEditing={false} />
-          <Column dataField="vatPct" caption="VAT" dataType="number" width={55} />
-          <Column dataField="lineTotal" caption="TOTAL" dataType="number" width={90} format="#,##0.00" allowEditing={false} />
-          <Column dataField="warehouse" caption="Ware House" width={100} />
+          <Column dataField="description" caption="Description" minWidth={160} />
+          <Column dataField="qty" caption="QTY" dataType="number" width={64} />
+          <Column dataField="frac" caption="FRAC" dataType="number" width={56} />
+          <Column dataField="pack" caption="PACK" dataType="number" width={56} />
+          <Column dataField="price" caption="PRICE" dataType="number" width={78} format="#,##0.00##" />
+          <Column dataField="discountPct" caption="Disc%" dataType="number" width={56} />
+          <Column dataField="discount2Pct" caption="%2" dataType="number" width={48} />
+          <Column dataField="totalQty" caption="TotalQty" dataType="number" width={72} allowEditing={false} />
+          <Column dataField="vatPct" caption="VAT" dataType="number" width={52} />
+          <Column dataField="lineTotal" caption="TOTAL" dataType="number" width={86} format="#,##0.00" allowEditing={false} />
+          <Column dataField="warehouse" caption="WH" width={90} />
         </DataGrid>
       </div>
 
-      <div className="flex items-end gap-3 border-t border-slate-300 bg-white px-2 py-1.5">
+      <div className="atlas-so-footer flex items-end gap-3 px-3 py-2">
         <div className="min-w-0 flex-1">
           {field(
             'Note',
-            <TextBox value={header.note} height={24} stylingMode="outlined" onValueChanged={(e) => setField('note', e.value || '')} />,
+            <TextBox value={header.note} height={26} stylingMode="outlined" onValueChanged={(e) => setField('note', e.value || '')} />,
             'atlas-so-field-wide'
           )}
-          <div className="mt-1 flex flex-wrap items-center gap-3">
+          <div className="mt-1.5 flex flex-wrap items-center gap-3">
             <CheckBox
               text="To Be Printed"
               value={header.toPrint}
@@ -685,7 +682,7 @@ export function SalesOrderForm({
               type="button"
               disabled={saving || posting || isPosted}
               onClick={() => void save()}
-              className="rounded bg-brand-ink px-3 py-1 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+              className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
             >
               {saving ? 'Saving…' : 'Save All'}
             </button>
@@ -693,7 +690,7 @@ export function SalesOrderForm({
               type="button"
               disabled={saving || posting || isPosted}
               onClick={() => void post()}
-              className="rounded bg-brand-steel px-3 py-1 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
+              className="rounded bg-brand-steel px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-ink disabled:opacity-50"
               title="Post debit/credit lines to the customer account statement (Movements)"
             >
               {posting ? 'Posting…' : isPosted ? 'Posted' : 'Post to Statement'}
@@ -702,22 +699,20 @@ export function SalesOrderForm({
               <button
                 type="button"
                 onClick={onCancel}
-                className="rounded border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
               >
                 Cancel
               </button>
             ) : null}
           </div>
         </div>
-        <div className="atlas-so-totals grid w-[200px] grid-cols-[1fr_auto] gap-x-2 gap-y-0.5 text-[11px]">
+        <div className="atlas-so-totals grid w-[210px] grid-cols-[1fr_auto] gap-x-2 gap-y-0.5">
           <span className="font-semibold text-brand-ink">Sub Total</span>
           <span className="text-right tabular-nums">{totals.subtotal.toFixed(3)}</span>
           <span className="font-semibold text-brand-ink">Vat</span>
           <span className="text-right tabular-nums">{totals.vatAmt.toFixed(3)}</span>
           <span className="font-semibold text-brand-ink">Discount</span>
           <span className="text-right tabular-nums">{totals.discountAmt.toFixed(3)}</span>
-          <span className="font-semibold text-brand-ink">Taxe</span>
-          <span className="text-right tabular-nums">{totals.taxAmt.toFixed(3)}</span>
           <span className="font-bold text-brand-ink">Net</span>
           <span className="text-right font-bold tabular-nums">{totals.netAmt.toFixed(3)}</span>
         </div>

@@ -325,23 +325,26 @@ body {
   gap: 0 !important;
 }
 
-/* ATLAS Sales Order dense form */
+/* ATLAS document forms (sales / purchase / voucher / journal) */
+.atlas-so-form {
+  font-size: 12.5px;
+}
 .atlas-so-form .dx-texteditor {
   border-radius: 2px !important;
 }
 .atlas-so-field {
   display: flex;
   align-items: center;
-  min-height: 22px;
-  gap: 4px;
+  min-height: 24px;
+  gap: 6px;
 }
 .atlas-so-field-wide {
   width: 100%;
 }
 .atlas-so-label {
-  width: 88px;
-  min-width: 88px;
-  font-size: 10.5px;
+  width: 92px;
+  min-width: 92px;
+  font-size: 12px;
   font-weight: 600;
   color: #141820;
   white-space: nowrap;
@@ -350,12 +353,95 @@ body {
   flex: 1;
   min-width: 0;
 }
+/* Number-ish fields: keep compact, sized to content */
+.atlas-so-num {
+  width: 5.25rem;
+  max-width: 5.25rem;
+  flex: 0 0 auto !important;
+}
+.atlas-so-num-sm {
+  width: 4.25rem;
+  max-width: 4.25rem;
+  flex: 0 0 auto !important;
+}
+.atlas-so-field-num {
+  flex: 0 0 auto;
+}
+.atlas-so-field-num .atlas-so-control {
+  flex: 0 0 auto;
+}
 .atlas-so-totals {
   border: 1px solid #c5d0db;
   background: #f4f6f8;
-  padding: 4px 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.atlas-so-header {
+  background: #eef1f5;
 }
 .atlas-so-header .dx-placeholder,
 .atlas-so-form .dx-placeholder {
   display: none !important;
+}
+/* Party / account picker on ink bar — light chrome, readable text */
+.atlas-so-party-bar {
+  background: var(--brand-ink);
+  color: #fff;
+}
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor,
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-editor-outlined,
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-state-focused {
+  background: #ffffff !important;
+  border-color: #c5d0db !important;
+  color: #141820 !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor-input,
+.atlas-so-party-bar .atlas-so-party-editor .dx-selectbox .dx-texteditor-input {
+  color: #141820 !important;
+  background: #ffffff !important;
+  font-size: 13px !important;
+  font-weight: 600;
+}
+.atlas-so-party-bar .atlas-so-party-editor .dx-placeholder {
+  color: #6b7280 !important;
+  display: block !important;
+}
+.atlas-so-party-bar .atlas-so-party-editor .dx-dropdowneditor-icon {
+  color: #141820 !important;
+}
+.atlas-so-party-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.78);
+}
+.atlas-so-party-meta {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
+}
+.atlas-so-doc-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fca5a5;
+}
+.atlas-so-footer {
+  flex-shrink: 0;
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  border-top: 1px solid #c5d0db;
+  background: #ffffff;
+  box-shadow: 0 -4px 12px rgba(20, 24, 32, 0.06);
+}
+.atlas-so-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #5b6573;
+  margin-bottom: 2px;
 }
