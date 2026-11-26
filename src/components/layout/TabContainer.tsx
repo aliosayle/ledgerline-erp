@@ -163,34 +163,43 @@ export function TabContainer() {
               title="Right-click to tile"
               data-active-tab={isActiveStrip ? '1' : '0'}
               className={cn(
-                'atlas-shell-tab group flex items-center gap-1.5 border border-b-0 px-2.5 py-1.5 text-xs whitespace-nowrap transition',
+                'atlas-shell-tab group relative flex h-8 w-[152px] shrink-0 items-center gap-1 border border-b-0 px-2 text-xs transition',
                 isActiveStrip
-                  ? 'atlas-shell-tab-active relative z-[2] border-brand-line bg-white text-brand-ink'
-                  : 'border-transparent bg-transparent text-brand-slate hover:bg-white/70',
+                  ? 'atlas-shell-tab-active z-[2] border-brand-line bg-white font-semibold text-brand-steel'
+                  : 'border-transparent bg-transparent font-medium text-brand-slate hover:bg-white/70',
                 inPrimary && 'ring-1 ring-inset ring-brand-steel/40',
                 inSecondary && 'ring-1 ring-inset ring-brand-ink/25'
               )}
             >
-              <span>{tab.title}</span>
-              {tab.closable !== false && (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => {
+              <span className="min-w-0 flex-1 truncate text-left" title={tab.title}>
+                {tab.title}
+              </span>
+              <span
+                role="button"
+                tabIndex={tab.closable === false ? -1 : 0}
+                aria-hidden={tab.closable === false ? true : undefined}
+                onClick={(e) => {
+                  if (tab.closable === false) return;
+                  e.stopPropagation();
+                  closeTab(tab.id);
+                }}
+                onKeyDown={(e) => {
+                  if (tab.closable === false) return;
+                  if (e.key === 'Enter') {
                     e.stopPropagation();
                     closeTab(tab.id);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.stopPropagation();
-                      closeTab(tab.id);
-                    }
-                  }}
-                  className="rounded p-0.5 opacity-50 hover:opacity-100 hover:bg-slate-100"
-                >
-                  <X className="h-3 w-3" />
-                </span>
-              )}
+                  }
+                }}
+                className={cn(
+                  'atlas-shell-tab-close ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded',
+                  tab.closable === false
+                    ? 'invisible pointer-events-none'
+                    : 'text-brand-slate/70 hover:bg-slate-100 hover:text-brand-ink'
+                )}
+                title={tab.closable === false ? undefined : 'Close'}
+              >
+                <X className="h-3.5 w-3.5" />
+              </span>
             </button>
           );
         })}
