@@ -378,6 +378,25 @@ def seed_screenshot(cur) -> None:
         print("  seeded department COMMERCIAL")
 
 
+def purge_orphans(cur, table: str, keep_source_ids: set[str]) -> int:
+    """Drop minerva rows not in this import (keeps seed-* rows)."""
+    cur.execute(
+        f"SELECT id, source_id, name FROM {table} WHERE source_system=%s",
+        ("minerva",),
+    )
+    deleted = 0
+    for rid, sid, _name in cur.fetchall():
+        sid_s = str(sid or "")
+        if sid_s.startswith("seed-"):
+            continue
+        if sid_s not in keep_source_ids:
+            cur.execute(f"DELETE FROM {table} WHERE id=%s", (rid,))
+            deleted += 1
+    if deleted:
+        print(f"  purged {deleted} orphan {table} rows")
+    return deleted
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", choices=["cofu", "lub", "fer"], default="lub")
@@ -386,7 +405,16 @@ def main() -> None:
         action="store_true",
         help="Only import YESNO + screenshot seeds",
     )
+    ap.add_argument(
+        "--purge-orphans",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="After import, delete minerva rows whose source_id was not in this run "
+        "(default: on for --source cofu)",
+    )
     args = ap.parse_args()
+    if args.purge_orphans is None:
+        args.purge_orphans = args.source == "cofu"
 
     db = atlas_conn()
     cur = db.cursor()
@@ -396,6 +424,7 @@ def main() -> None:
     import_yesno(cur)
 
     counts = {"jobs": 0, "departments": 0, "contacts": 0}
+    keep: dict[str, set[str]] = {"jobs": set(), "departments": set(), "contacts": set()}
     if not args.skip_masters:
         admin = args.source == "cofu"
         if admin and not (
@@ -408,9 +437,88 @@ def main() -> None:
             )
         print(f"=== masters from {args.source} ===")
         try:
-            counts["jobs"] = import_jobs(cur, args.source, admin=admin)
-            counts["departments"] = import_departments(cur, args.source, admin=admin)
-            counts["contacts"] = import_contacts(cur, args.source, admin=admin)
+            # Track IDs for optional orphan purge
+            job_rows = fetch_table(args.source, "JOB", admin=admin)
+            for r in job_rows:
+                name = (r.get("JOB") or "").strip() if r.get("JOB") is not None else ""
+                if not name:
+                    continue
+                sid = str(r.get("ID"))
+                keep["jobs"].add(sid)
+                upsert_named(
+                    cur,
+                    "jobs",
+                    sid,
+                    name,
+                    code=sid,
+                    extra_cols={
+                        "budget_income": r.get("BUGETINCOM"),
+                        "budget_expense": r.get("BUDGETEXP"),
+                        "start_date": r.get("STARTDATE"),
+                        "end_date": r.get("ENDDATE"),
+                        "perc": r.get("PERC"),
+                        "notes": r.get("NOTE"),
+                    },
+                )
+                counts["jobs"] += 1
+
+            dept_rows = fetch_table(args.source, "MGROUP", admin=admin)
+            for r in dept_rows:
+                name = (r.get("MGROUP") or "").strip() if r.get("MGROUP") is not None else ""
+                if not name:
+                    continue
+                sid = str(r.get("ID"))
+                keep["departments"].add(sid)
+                upsert_named(
+                    cur,
+                    "departments",
+                    sid,
+                    name,
+                    code=sid,
+                    extra_cols={
+                        "budget_income": r.get("BUDGETINCOM"),
+                        "budget_expense": r.get("BUDGETEXP"),
+                        "perc": r.get("PERC"),
+                        "cat1": r.get("CAT1"),
+                        "cat2": r.get("CAT2"),
+                        "cat3": r.get("CAT3"),
+                    },
+                )
+                counts["departments"] += 1
+
+            contact_rows = fetch_table(args.source, "CONTACTLIST", admin=admin)
+            for r in contact_rows:
+                name = (r.get("NAME") or "").strip() if r.get("NAME") is not None else ""
+                if not name:
+                    continue
+                sid = str(r.get("ID"))
+                keep["contacts"].add(sid)
+                upsert_named(
+                    cur,
+                    "contacts",
+                    sid,
+                    name,
+                    code=sid,
+                    extra_cols={
+                        "company": r.get("COMPANY"),
+                        "job_descr": r.get("JOBDESCR"),
+                        "work_phone": r.get("WPHONE"),
+                        "home_phone": r.get("HPHONE"),
+                        "cell": r.get("CELL"),
+                        "email": r.get("EMAIL"),
+                        "address1": r.get("ADDRESS1"),
+                        "address2": r.get("ADDRESS2"),
+                        "fax": r.get("FAX"),
+                        "po_box": r.get("POBOX"),
+                        "notes": r.get("NOTE"),
+                    },
+                )
+                counts["contacts"] += 1
+
+            if args.purge_orphans:
+                print("=== purge orphans ===")
+                for table, ids in keep.items():
+                    purge_orphans(cur, table, ids)
         except Exception as e:
             print("MASTER_IMPORT_FAIL", e)
             print("Falling back to screenshot seeds only for missing names.")
