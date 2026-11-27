@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS account_movements (
   auto_no VARCHAR(32) NULL,
   imported_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_mv_account_date (account_id, entry_date, id),
+  INDEX idx_mv_account_dc (account_id, debit, credit),
   INDEX idx_mv_code_date (account_code, entry_date, id),
   INDEX idx_mv_journal (journal_id),
   INDEX idx_mv_trans (trans_no),

@@ -29,8 +29,18 @@ import { cn } from '../../lib/utils';
 
 type AccountsView = 'accounts' | 'movements';
 
-const STORAGE_KEY = 'ledgerline-accounts-grid-v7';
-const FORCE_VISIBLE = ['code', 'name', 'category', 'contact', 'phone', 'paymentDays', 'creditLimit'];
+const STORAGE_KEY = 'ledgerline-accounts-grid-v8';
+const FORCE_VISIBLE = [
+  'code',
+  'name',
+  'debit',
+  'credit',
+  'category',
+  'contact',
+  'phone',
+  'paymentDays',
+  'creditLimit',
+];
 const CONTROL_TYPES = [
   { value: 'receivable', text: 'Receivable' },
   { value: 'payable', text: 'Payable' },
@@ -606,6 +616,37 @@ export function AccountsPage() {
               allowExporting
             />
             <Column dataField="currencyCode" caption="Currency" width={90} allowEditing={false} allowSearch />
+            <Column
+              dataField="debit"
+              caption="Debit"
+              dataType="number"
+              width={120}
+              format="#,##0.00"
+              allowEditing={false}
+              allowHiding={false}
+              allowSearch={false}
+            />
+            <Column
+              dataField="credit"
+              caption="Credit"
+              dataType="number"
+              width={120}
+              format="#,##0.00"
+              allowEditing={false}
+              allowHiding={false}
+              allowSearch={false}
+            />
+            <Column
+              dataField="balance"
+              caption="Balance"
+              dataType="number"
+              width={120}
+              format="#,##0.00"
+              allowEditing={false}
+              allowSearch={false}
+              visible={false}
+              showInColumnChooser
+            />
             <Column
               dataField="parentId"
               visible={false}

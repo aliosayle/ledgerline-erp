@@ -113,6 +113,12 @@ export interface Account {
   contactObligatory?: boolean;
   description?: string | null;
   sortOrder: number;
+  /** SUM(account_movements.debit) — refreshed on CoA list load */
+  debit?: number;
+  /** SUM(account_movements.credit) — refreshed on CoA list load */
+  credit?: number;
+  /** debit − credit */
+  balance?: number;
 }
 
 /** Minerva SACCOUNT journal line — list payload (no UUID FKs). */

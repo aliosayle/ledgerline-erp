@@ -69,7 +69,23 @@ const NUM_FIELDS = new Set([
 /** MySQL DATE columns — never write raw ISO timestamps. */
 const DATE_FIELDS = new Set(['startDate', 'endDate', 'autoBillingStartDate']);
 
+function money(v: any): number {
+  const n = Number(v ?? 0);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 10000) / 10000;
+}
+
 function map(row: any) {
+  const debit = row.debit != null || row.movement_debit != null
+    ? money(row.debit ?? row.movement_debit)
+    : undefined;
+  const credit = row.credit != null || row.movement_credit != null
+    ? money(row.credit ?? row.movement_credit)
+    : undefined;
+  const balance =
+    debit != null && credit != null
+      ? money((row.balance ?? row.movement_balance ?? debit - credit) as number)
+      : undefined;
   return {
     // `id` is required for authenticated mutations; never shown in grids/exports.
     id: row.id,
@@ -121,6 +137,9 @@ function map(row: any) {
     contactObligatory: Boolean(row.contact_obligatory),
     description: row.description,
     sortOrder: row.sort_order,
+    ...(debit != null ? { debit } : {}),
+    ...(credit != null ? { credit } : {}),
+    ...(balance != null ? { balance } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -146,12 +165,50 @@ const SELECT_ACCOUNT = `
   LEFT JOIN accounts p ON p.id = a.parent_id
 `;
 
-export async function listAccounts() {
-  const rows = await executeQuery(
-    `${SELECT_ACCOUNT}
-     ORDER BY a.code ASC`
+/** Per-account movement totals — one GROUP BY (covering idx_mv_account_dc). */
+async function loadMovementTotalsByAccount(): Promise<
+  Map<string, { debit: number; credit: number; balance: number }>
+> {
+  const rows = await executeQuery<{
+    account_id: string;
+    debit: number;
+    credit: number;
+  }>(
+    `SELECT account_id,
+            COALESCE(SUM(debit), 0) AS debit,
+            COALESCE(SUM(credit), 0) AS credit
+     FROM account_movements
+     WHERE account_id IS NOT NULL
+     GROUP BY account_id`
   );
-  return rows.map(map);
+  const mapTotals = new Map<string, { debit: number; credit: number; balance: number }>();
+  for (const r of rows) {
+    const debit = money(r.debit);
+    const credit = money(r.credit);
+    mapTotals.set(String(r.account_id), {
+      debit,
+      credit,
+      balance: money(debit - credit),
+    });
+  }
+  return mapTotals;
+}
+
+export async function listAccounts() {
+  // Parallel: CoA rows + one aggregate pass over movements (no N+1).
+  const [rows, totals] = await Promise.all([
+    executeQuery(`${SELECT_ACCOUNT} ORDER BY a.code ASC`),
+    loadMovementTotalsByAccount(),
+  ]);
+  return rows.map((row: any) => {
+    const t = totals.get(String(row.id));
+    return map({
+      ...row,
+      debit: t?.debit ?? 0,
+      credit: t?.credit ?? 0,
+      balance: t?.balance ?? 0,
+    });
+  });
 }
 
 export async function getAccountById(id: string) {

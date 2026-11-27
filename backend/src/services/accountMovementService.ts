@@ -38,6 +38,21 @@ async function ensureColumn(table: string, column: string, ddlFragment: string) 
   }
 }
 
+async function ensureIndex(table: string, name: string, columnsSql: string) {
+  const row = await executeQuerySingle<{ c: number }>(
+    `SELECT COUNT(*) AS c FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
+    [table, name]
+  );
+  if (!Number(row?.c)) {
+    try {
+      await executeQuery(`CREATE INDEX \`${name}\` ON \`${table}\` (${columnsSql})`);
+    } catch {
+      /* race / already exists */
+    }
+  }
+}
+
 export async function ensureAccountMovementsTable(): Promise<void> {
   if (ensured) return;
   await executeQuery(`
@@ -73,6 +88,7 @@ export async function ensureAccountMovementsTable(): Promise<void> {
       auto_no VARCHAR(32) NULL,
       imported_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_mv_account_date (account_id, entry_date, id),
+      INDEX idx_mv_account_dc (account_id, debit, credit),
       INDEX idx_mv_code_date (account_code, entry_date, id),
       INDEX idx_mv_journal (journal_id),
       INDEX idx_mv_trans (trans_no),
@@ -91,6 +107,8 @@ export async function ensureAccountMovementsTable(): Promise<void> {
     'transaction_type',
     'transaction_type VARCHAR(64) NULL AFTER mgroup_id'
   );
+  // Covering index for CoA grid debit/credit aggregates (SUM per account).
+  await ensureIndex('account_movements', 'idx_mv_account_dc', 'account_id, debit, credit');
   ensured = true;
 }
 
