@@ -493,7 +493,12 @@ body {
 }
 .atlas-so-party-bar .atlas-so-party-editor .dx-placeholder {
   color: #6b7280 !important;
-  display: block !important;
+}
+/* Never force placeholder visible when a value is selected */
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor:not(.dx-texteditor-empty) .dx-placeholder,
+.atlas-so-party-bar .atlas-so-party-editor .dx-texteditor.dx-state-readonly .dx-placeholder,
+.atlas-so-party-bar .atlas-so-party-editor .dx-placeholder.dx-state-invisible {
+  display: none !important;
 }
 .atlas-so-party-bar .atlas-so-party-editor .dx-dropdowneditor-icon,
 .atlas-so-party-bar .atlas-so-party-editor .dx-dropdowneditor-button {
@@ -844,20 +849,34 @@ body {
 }
 
 /* Voucher form — Minerva parity chrome (ATLAS ink/steel, not Delphi greys) */
+.atlas-voucher-shell {
+  display: flex;
+  flex-direction: column;
+}
+.atlas-voucher-pane {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.atlas-voucher-pane > .atlas-so-host,
+.atlas-voucher-pane > .atlas-so-form {
+  position: absolute;
+  inset: 0;
+}
 .atlas-voucher-tabs {
   display: flex;
   gap: 0;
   flex-shrink: 0;
   border-bottom: 1px solid #c5d0db;
   background: #ffffff;
-  padding: 0 8px;
+  padding: 0 6px;
 }
 .atlas-voucher-tab {
   appearance: none;
   border: 0;
   background: transparent;
-  padding: 6px 14px 7px;
-  font-size: 12px;
+  padding: 4px 12px 5px;
+  font-size: 11px;
   font-weight: 600;
   color: #5b6573;
   cursor: pointer;
@@ -874,10 +893,34 @@ body {
 .atlas-voucher-header {
   align-items: start;
 }
+.atlas-voucher-dense .atlas-so-field {
+  min-height: 22px;
+  gap: 4px;
+}
+.atlas-voucher-dense .atlas-so-label {
+  width: 78px;
+  min-width: 78px;
+  font-size: 11px;
+}
+.atlas-voucher-dense .atlas-so-dual .atlas-so-label {
+  width: 68px;
+  min-width: 68px;
+  font-size: 11px;
+}
+.atlas-voucher-dense .atlas-so-dual {
+  min-height: 22px;
+  gap: 6px;
+}
+.atlas-voucher-dense .atlas-so-party-bar .atlas-so-party-editor .dx-texteditor-input,
+.atlas-voucher-dense .atlas-so-party-bar .atlas-so-party-editor .dx-selectbox .dx-texteditor-input {
+  font-size: 12px !important;
+}
 .atlas-voucher-financial .atlas-so-label {
-  width: 100px;
-  min-width: 100px;
+  width: 88px;
+  min-width: 88px;
+  font-size: 11px;
 }
 .atlas-voucher-financial .atlas-so-section-label {
-  margin-bottom: 4px;
+  margin-bottom: 2px;
+  font-size: 10px;
 }

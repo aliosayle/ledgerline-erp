@@ -305,6 +305,15 @@ class ApiService {
     );
   }
 
+  getLookups(kind: 'jobs' | 'contacts' | 'departments' | 'transaction_types', q?: string) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: { id: string; name: string }[] }>(
+      `/lookups/${encodeURIComponent(kind)}${qs ? `?${qs}` : ''}`
+    );
+  }
+
   getVouchers(opts?: { partyAccountId?: string | null; docType?: string | null; limit?: number }) {
     const params = new URLSearchParams();
     if (opts?.partyAccountId) params.set('partyAccountId', opts.partyAccountId);
