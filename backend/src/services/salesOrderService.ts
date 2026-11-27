@@ -72,6 +72,8 @@ export type SalesOrderWrite = {
   extraNote?: string | null;
   toPrint?: boolean;
   closed?: boolean;
+  /** Link SI → SO so post consumes reserve_qty */
+  sourceOrderId?: string | null;
   lines?: SalesOrderLineInput[];
 };
 
@@ -476,9 +478,9 @@ export async function createSalesOrder(data: SalesOrderWrite, createdBy?: string
       customer_account_id, customer_code, currency_id, curr_rate, rate2,
       job, contact, department, address, phone, warehouse, price_category, ship_name,
       inv_account_id, vat_account_id, transaction_type, order_no, over_cost_pct,
-      note, extra_note, to_print, closed,
+      note, extra_note, to_print, closed, source_order_id,
       subtotal, vat_amt, discount_amt, tax_amt, net_amt, created_by
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       id,
       docType,
@@ -509,6 +511,7 @@ export async function createSalesOrder(data: SalesOrderWrite, createdBy?: string
       data.extraNote || null,
       Boolean(data.toPrint),
       Boolean(data.closed),
+      data.sourceOrderId || null,
       totals.subtotal,
       totals.vat_amt,
       totals.discount_amt,
@@ -557,6 +560,7 @@ export async function updateSalesOrder(id: string, data: Partial<SalesOrderWrite
       price_category = ?, ship_name = ?, inv_account_id = ?, vat_account_id = ?,
       transaction_type = ?, order_no = ?, over_cost_pct = ?, note = ?, extra_note = ?,
       to_print = ?, closed = ?,
+      source_order_id = ?,
       subtotal = ?, vat_amt = ?, discount_amt = ?, tax_amt = ?, net_amt = ?
      WHERE id = ?`,
     [
@@ -592,6 +596,9 @@ export async function updateSalesOrder(id: string, data: Partial<SalesOrderWrite
       data.extraNote !== undefined ? data.extraNote : existing.extraNote,
       data.toPrint !== undefined ? Boolean(data.toPrint) : existing.toPrint,
       data.closed !== undefined ? Boolean(data.closed) : existing.closed,
+      data.sourceOrderId !== undefined
+        ? data.sourceOrderId
+        : (existing as any).sourceOrderId || null,
       totals.subtotal,
       totals.vat_amt,
       totals.discount_amt,

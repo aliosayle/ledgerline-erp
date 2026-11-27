@@ -261,6 +261,9 @@ export interface SalesOrder {
   postedJournalId?: string | null;
   postedAt?: string | null;
   postedBy?: string | null;
+  /** SI linked to SO — post consumes reserve */
+  sourceOrderId?: string | null;
+  stockCommitted?: boolean;
   lines?: SalesOrderLine[];
   createdAt?: string;
   updatedAt?: string;

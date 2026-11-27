@@ -161,11 +161,14 @@ export function PurchasesPage({
     closed: false,
     status: 'draft',
     postedJournalId: null as string | null,
+    sourceOrderId: '' as string,
   });
+  const [sourceOrders, setSourceOrders] = useState<any[]>([]);
   const [lines, setLines] = useState([blankLine(1)]);
   const linesRef = useRef(lines);
   linesRef.current = lines;
   const linesGridRef = useRef<DataGridRef>(null);
+  const needsSourceLink = docType === 'purchase_invoice';
 
   const {
     layoutReady,
@@ -216,6 +219,7 @@ export function PurchasesPage({
           closed: false,
           status: 'draft',
           postedJournalId: null,
+          sourceOrderId: '',
         });
         setLines([blankLine(1)]);
       }
@@ -226,6 +230,21 @@ export function PurchasesPage({
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
   }, []);
+
+  useEffect(() => {
+    if (!needsSourceLink) {
+      setSourceOrders([]);
+      return;
+    }
+    void apiService
+      .getPurchaseOrders({
+        docType: 'purchase_order',
+        supplierAccountId: header.supplierAccountId || undefined,
+        limit: 200,
+      })
+      .then((r) => setSourceOrders(r.data || []))
+      .catch(() => setSourceOrders([]));
+  }, [needsSourceLink, header.supplierAccountId]);
 
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
@@ -388,6 +407,7 @@ export function PurchasesPage({
       closed: false,
       status: 'draft',
       postedJournalId: null,
+      sourceOrderId: '',
     });
     setLines([blankLine(1)]);
     setMode('form');
@@ -416,6 +436,7 @@ export function PurchasesPage({
         closed: Boolean(o.closed),
         status: o.status || 'draft',
         postedJournalId: o.postedJournalId || null,
+        sourceOrderId: o.sourceOrderId || '',
       });
       setLines((o.lines || []).length ? o.lines.map(recalc) : [blankLine(1)]);
       setMode('form');
@@ -466,6 +487,7 @@ export function PurchasesPage({
         invAccountId: header.invAccountId || null,
         vatAccountId: header.vatAccountId || null,
         note: header.note || null,
+        sourceOrderId: needsSourceLink ? header.sourceOrderId || null : null,
         lines: linesRef.current
           .filter((l) => l.itemCode?.trim())
           .map((l, i) => ({ ...recalc(l), lineNo: i + 1 })),
@@ -574,6 +596,40 @@ export function PurchasesPage({
                 onValueChanged={(e) => setField('refNo', e.value || '')}
               />
             )}
+            {needsSourceLink
+              ? field(
+                  'From PO',
+                  <SelectBox
+                    dataSource={sourceOrders}
+                    value={header.sourceOrderId || null}
+                    valueExpr="id"
+                    displayExpr={(o: any) =>
+                      o ? `${o.docNo || o.id?.slice?.(0, 8)} · ${o.supplierCode || ''} · ${o.netAmt ?? ''}` : ''
+                    }
+                    searchEnabled
+                    showClearButton
+                    placeholder="Link purchase order…"
+                    stylingMode="outlined"
+                    height={24}
+                    disabled={posted}
+                    onValueChanged={(e) => {
+                      const sid = (e.value as string) || '';
+                      setField('sourceOrderId', sid);
+                      if (!sid || posted) return;
+                      const src = sourceOrders.find((x) => x.id === sid);
+                      const applyLines = (ls: any[]) => {
+                        if (!ls?.length) return;
+                        setLines(ls.map((l, i) => recalc({ ...l, lineNo: i + 1, id: undefined })));
+                      };
+                      if (src?.lines?.length) {
+                        applyLines(src.lines);
+                        return;
+                      }
+                      void apiService.getPurchaseOrder(sid).then((r) => applyLines(r.data?.lines || []));
+                    }}
+                  />
+                )
+              : null}
             {field(
               'Date',
               <DateBox

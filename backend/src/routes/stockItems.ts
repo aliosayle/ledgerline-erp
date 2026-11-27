@@ -9,6 +9,7 @@ import {
   updateStockItem,
 } from '../services/stockItemService';
 import { listStockMovements } from '../services/stockLedgerService';
+import { listItemSites, listPendingTransfers } from '../services/stockSiteService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
@@ -38,6 +39,25 @@ router.get(
       itemCode: code,
       limit: req.query.limit ? Number(req.query.limit) : 200,
     });
+    res.json({ success: true, data });
+  })
+);
+
+router.get(
+  '/by-code/:code/sites',
+  requirePermission('stock:read', 'sales_orders:read'),
+  asyncHandler(async (req, res: Response) => {
+    const code = decodeURIComponent(req.params.code);
+    res.json({ success: true, data: await listItemSites(code) });
+  })
+);
+
+router.get(
+  '/by-code/:code/pending-transfers',
+  requirePermission('stock:read', 'sales_orders:read'),
+  asyncHandler(async (req, res: Response) => {
+    const code = decodeURIComponent(req.params.code);
+    const data = await listPendingTransfers(code, req.query.limit ? Number(req.query.limit) : 200);
     res.json({ success: true, data });
   })
 );

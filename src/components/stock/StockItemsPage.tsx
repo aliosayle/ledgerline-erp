@@ -25,11 +25,15 @@ import {
 const STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
 const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
 
+type StockTab = 'list' | 'statement' | 'sites' | 'pending';
+
 export function StockItemsPage() {
   const [rows, setRows] = useState<StockItem[]>([]);
-  const [tab, setTab] = useState<'list' | 'statement'>('list');
+  const [tab, setTab] = useState<StockTab>('list');
   const [selected, setSelected] = useState<StockItem | null>(null);
   const [movements, setMovements] = useState<any[]>([]);
+  const [sites, setSites] = useState<any[]>([]);
+  const [pending, setPending] = useState<any[]>([]);
   const gridRef = useRef<DataGridRef>(null);
 
   const {
@@ -61,6 +65,26 @@ export function StockItemsPage() {
     }
   }, []);
 
+  const loadSites = useCallback(async (itemCode: string) => {
+    try {
+      const res = await apiService.getStockItemSites(itemCode);
+      setSites(res.data || []);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to load sites');
+      setSites([]);
+    }
+  }, []);
+
+  const loadPending = useCallback(async (itemCode: string) => {
+    try {
+      const res = await apiService.getStockItemPendingTransfers(itemCode, 500);
+      setPending(res.data || []);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to load transfers');
+      setPending([]);
+    }
+  }, []);
+
   useEffect(() => {
     void load();
   }, [load]);
@@ -70,10 +94,19 @@ export function StockItemsPage() {
   }, [pinned, applyPinToGrid, rows]);
 
   useEffect(() => {
-    if (tab === 'statement' && selected?.itemCode) {
-      void loadMovements(selected.itemCode);
+    if (!selected?.itemCode) return;
+    if (tab === 'statement') void loadMovements(selected.itemCode);
+    if (tab === 'sites') void loadSites(selected.itemCode);
+    if (tab === 'pending') void loadPending(selected.itemCode);
+  }, [tab, selected, loadMovements, loadSites, loadPending]);
+
+  const requireSelect = (next: StockTab) => {
+    if (!selected) {
+      toast.message('Select an item on the List tab first');
+      return;
     }
-  }, [tab, selected, loadMovements]);
+    setTab(next);
+  };
 
   const pinToolbarOptions = useMemo(
     () => pinActionsToolbarOptions(pinned, togglePinned),
@@ -87,27 +120,24 @@ export function StockItemsPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col erp-grid-host">
-      <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-1.5 text-sm">
-        <button
-          type="button"
-          className={`rounded px-2 py-1 ${tab === 'list' ? 'bg-slate-800 text-white' : 'text-slate-600'}`}
-          onClick={() => setTab('list')}
-        >
-          List
-        </button>
-        <button
-          type="button"
-          className={`rounded px-2 py-1 ${tab === 'statement' ? 'bg-slate-800 text-white' : 'text-slate-600'}`}
-          onClick={() => {
-            if (!selected) {
-              toast.message('Select an item on the List tab first');
-              return;
-            }
-            setTab('statement');
-          }}
-        >
-          Statement{selected ? ` · ${selected.itemCode}` : ''}
-        </button>
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-1.5 text-sm">
+        {(
+          [
+            ['list', 'List'],
+            ['statement', `Statement${selected ? ` · ${selected.itemCode}` : ''}`],
+            ['sites', `Qty Detailed${selected ? ` · ${selected.itemCode}` : ''}`],
+            ['pending', `Pending Transfer${selected ? ` · ${selected.itemCode}` : ''}`],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={`rounded px-2 py-1 ${tab === key ? 'bg-slate-800 text-white' : 'text-slate-600'}`}
+            onClick={() => (key === 'list' ? setTab('list') : requireSelect(key))}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {tab === 'statement' ? (
@@ -125,6 +155,30 @@ export function StockItemsPage() {
             <Column dataField="siteTo" caption="To" width={80} />
             <Column dataField="note" caption="Note" />
             <Column dataField="postedBy" caption="By" width={100} />
+          </DataGrid>
+        </div>
+      ) : tab === 'sites' ? (
+        <div className="min-h-0 flex-1 p-2">
+          <DataGrid dataSource={sites} keyExpr="id" height="100%" showBorders columnAutoWidth>
+            <Column dataField="siteCode" caption="SITE" width={100} />
+            <Column dataField="qty" caption="QTY" dataType="number" format="#,##0.###" width={120} />
+            <Column dataField="minQty" caption="MIN" dataType="number" format="#,##0.###" width={100} />
+            <Column dataField="maxQty" caption="MAX" dataType="number" format="#,##0.###" width={100} />
+            <Column dataField="note" caption="Note" />
+            <Column dataField="updatedAt" caption="Updated" dataType="datetime" width={160} />
+          </DataGrid>
+        </div>
+      ) : tab === 'pending' ? (
+        <div className="min-h-0 flex-1 p-2">
+          <DataGrid dataSource={pending} keyExpr="id" height="100%" showBorders columnAutoWidth>
+            <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} />
+            <Column dataField="docType" caption="Type" width={140} />
+            <Column dataField="docNo" caption="Doc" width={100} />
+            <Column dataField="qtyOut" caption="Out" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="qtyIn" caption="In" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="siteFrom" caption="From" width={80} />
+            <Column dataField="siteTo" caption="To" width={80} />
+            <Column dataField="note" caption="Note" />
           </DataGrid>
         </div>
       ) : !layoutReady ? (

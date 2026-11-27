@@ -151,7 +151,9 @@ export function SalesOrderForm({
     toPrint: false,
     closed: false,
     status: 'draft' as SalesOrder['status'],
+    sourceOrderId: '' as string,
   });
+  const [sourceOrders, setSourceOrders] = useState<SalesOrder[]>([]);
   const [lines, setLines] = useState<SalesOrderLine[]>([blankLine(1)]);
   const linesRef = useRef(lines);
   linesRef.current = lines;
@@ -159,6 +161,7 @@ export function SalesOrderForm({
   const stockCacheRef = useRef(new Map<string, StockItem>());
 
   const isPosted = Boolean(postedJournalId);
+  const needsSourceLink = docType === 'sales_invoice';
 
   const totals = useMemo(() => sumLines(lines), [lines]);
 
@@ -307,6 +310,22 @@ export function SalesOrderForm({
   }, []);
 
   useEffect(() => {
+    if (!needsSourceLink) {
+      setSourceOrders([]);
+      return;
+    }
+    void apiService
+      .getSalesOrders({
+        docType: 'sales_order',
+        status: 'confirmed',
+        customerAccountId: header.customerAccountId || undefined,
+        limit: 200,
+      })
+      .then((r) => setSourceOrders((r.data || []) as SalesOrder[]))
+      .catch(() => setSourceOrders([]));
+  }, [needsSourceLink, header.customerAccountId]);
+
+  useEffect(() => {
     setCurrentId(orderId || null);
     if (!orderId) {
       setPostedJournalId(null);
@@ -348,6 +367,7 @@ export function SalesOrderForm({
           toPrint: Boolean(o.toPrint),
           closed: Boolean(o.closed),
           status: o.status || 'draft',
+          sourceOrderId: o.sourceOrderId || '',
         });
         const ls = (o.lines || []).map((l, i) => recalcLine({ ...l, lineNo: l.lineNo || i + 1 }));
         setLines(ls.length ? ls : [blankLine(1)]);
@@ -437,6 +457,7 @@ export function SalesOrderForm({
       extraNote: header.extraNote || null,
       toPrint: header.toPrint,
       closed: header.closed,
+      sourceOrderId: needsSourceLink ? header.sourceOrderId || null : null,
       lines: payloadLines,
     };
     setSaving(true);
@@ -518,6 +539,41 @@ export function SalesOrderForm({
             'Ref',
             <TextBox value={header.refNo} height={24} stylingMode="outlined" onValueChanged={(e) => setField('refNo', e.value || '')} />
           )}
+          {needsSourceLink
+            ? field(
+                'From SO',
+                <SelectBox
+                  dataSource={sourceOrders}
+                  value={header.sourceOrderId || null}
+                  valueExpr="id"
+                  displayExpr={(o: SalesOrder) =>
+                    o ? `${o.docNo || o.id.slice(0, 8)} · ${o.customerCode || ''} · ${o.netAmt ?? ''}` : ''
+                  }
+                  searchEnabled
+                  showClearButton
+                  placeholder="Link sales order…"
+                  stylingMode="outlined"
+                  height={24}
+                  disabled={isPosted}
+                  onValueChanged={(e) => {
+                    const sid = (e.value as string) || '';
+                    setField('sourceOrderId', sid);
+                    if (!sid || isPosted) return;
+                    const src = sourceOrders.find((x) => x.id === sid);
+                    if (!src?.lines?.length) {
+                      void apiService.getSalesOrder(sid).then((r) => {
+                        const full = r.data as SalesOrder;
+                        if (full?.lines?.length) {
+                          setLines(full.lines.map((l, i) => recalcLine({ ...l, lineNo: i + 1, id: undefined })));
+                        }
+                      });
+                      return;
+                    }
+                    setLines(src.lines.map((l, i) => recalcLine({ ...l, lineNo: i + 1, id: undefined })));
+                  }}
+                />
+              )
+            : null}
           {field(
             'Date',
             <DateBox

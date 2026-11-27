@@ -1,7 +1,9 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { toMysqlDate } from '../utils/mysqlDate';
+import { postJournal, resolveAccountByIdOrCode } from './postingService';
 import { applyStockLedger, ensureStockLedgerSchema } from './stockLedgerService';
+import { applySiteQtyDelta, ensureStockSitesSchema } from './stockSiteService';
 
 export const STOCK_DOC_TYPES = [
   'stock_adjust_in',
@@ -11,14 +13,34 @@ export const STOCK_DOC_TYPES = [
 ] as const;
 export type StockDocType = (typeof STOCK_DOC_TYPES)[number];
 
+/** Minerva SID 3700001 GENERAL STOCK + CoA counterparts. */
+export const STOCK_GL = {
+  inventoryCode: '3700001',
+  inventoryName: 'GENERAL STOCK',
+  /** Adjust In/Out P&L counterpart */
+  varianceCode: '6031',
+  varianceName: 'VARIATIONS DES STOCKS DE MARCHANDISES',
+  /** Opening Qty equity counterpart */
+  openingEquityCode: '12',
+  openingEquityName: 'REPORT A NOUVEAU',
+} as const;
+
 const META: Record<
   StockDocType,
-  { label: string; prefix: string; qtySign: 0 | 1 | -1; setsBQty?: boolean; isTransfer?: boolean }
+  {
+    label: string;
+    prefix: string;
+    qtySign: 0 | 1 | -1;
+    setsBQty?: boolean;
+    isTransfer?: boolean;
+    glDocType?: number;
+    postsGl?: boolean;
+  }
 > = {
-  stock_adjust_in: { label: 'Adjust In', prefix: 'AI', qtySign: 1 },
-  stock_adjust_out: { label: 'Adjust Out', prefix: 'AO', qtySign: -1 },
-  stock_opening: { label: 'Opening Qty', prefix: 'OQ', qtySign: 1, setsBQty: true },
-  stock_transfer: { label: 'Transfer', prefix: 'AT', qtySign: 0, isTransfer: true },
+  stock_adjust_in: { label: 'Adjust In', prefix: 'AI', qtySign: 1, glDocType: 15, postsGl: true },
+  stock_adjust_out: { label: 'Adjust Out', prefix: 'AO', qtySign: -1, glDocType: 14, postsGl: true },
+  stock_opening: { label: 'Opening Qty', prefix: 'OQ', qtySign: 1, setsBQty: true, glDocType: 23, postsGl: true },
+  stock_transfer: { label: 'Transfer', prefix: 'AT', qtySign: 0, isTransfer: true, postsGl: false },
 };
 
 let ensured = false;
@@ -37,6 +59,7 @@ async function ensureColumn(table: string, column: string, ddl: string) {
 export async function ensureStockDocumentsSchema() {
   if (ensured) return;
   await ensureStockLedgerSchema();
+  await ensureStockSitesSchema();
   await executeQuery(`
     CREATE TABLE IF NOT EXISTS stock_documents (
       id VARCHAR(36) PRIMARY KEY,
@@ -49,12 +72,14 @@ export async function ensureStockDocumentsSchema() {
       note TEXT NULL,
       posted_at DATETIME NULL,
       posted_by VARCHAR(100) NULL,
+      posted_journal_id BIGINT NULL,
       created_by VARCHAR(36) NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_sd_type_status (doc_type, status, doc_date)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  await ensureColumn('stock_documents', 'posted_journal_id', 'posted_journal_id BIGINT NULL');
   await executeQuery(`
     CREATE TABLE IF NOT EXISTS stock_document_lines (
       id VARCHAR(36) PRIMARY KEY,
@@ -91,7 +116,6 @@ export async function ensureStockDocumentsSchema() {
       [pid]
     );
   }
-  void ensureColumn;
   ensured = true;
 }
 
@@ -125,6 +149,7 @@ function mapHeader(row: any, lines?: any[]) {
     note: row.note || null,
     postedAt: row.posted_at || null,
     postedBy: row.posted_by || null,
+    postedJournalId: row.posted_journal_id != null ? String(row.posted_journal_id) : null,
     createdBy: row.created_by || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -282,7 +307,25 @@ export async function deleteStockDocument(id: string) {
   await executeQuery(`DELETE FROM stock_documents WHERE id = ?`, [id]);
 }
 
-/** Post stock document — stock ledger only (GL deferred). */
+async function lineUnitValue(itemCode: string) {
+  const row = await executeQuerySingle<{ price: number }>(
+    `SELECT price FROM stock_items WHERE item_code = ? LIMIT 1`,
+    [itemCode]
+  );
+  const p = Number(row?.price);
+  return Number.isFinite(p) && p > 0 ? p : 0;
+}
+
+/**
+ * Post stock document: ledger + site balances + GL for Adjust/Opening.
+ *
+ * GL mapping (documented):
+ * - Inventory asset: 3700001 GENERAL STOCK (Minerva SID)
+ * - Adjust In:  Dr 3700001 / Cr 6031  (amount = qty × item price)
+ * - Adjust Out: Dr 6031 / Cr 3700001
+ * - Opening:    Dr 3700001 / Cr 12 REPORT A NOUVEAU
+ * - Transfer:   no GL (company inventory net 0; sites only)
+ */
 export async function postStockDocument(id: string, postedBy?: string | null) {
   await ensureStockDocumentsSchema();
   const doc = await getStockDocumentById(id);
@@ -304,10 +347,58 @@ export async function postStockDocument(id: string, postedBy?: string | null) {
   const lines = (doc.lines || []).filter((l) => String(l.itemCode || '').trim() && n(l.qty) > 0);
   if (!lines.length) throw Object.assign(new Error('Add at least one line with qty'), { status: 400 });
 
+  const who = (postedBy || '').slice(0, 100) || null;
+  let journalId: number | null = null;
+
+  if (meta.postsGl) {
+    const inv = await resolveAccountByIdOrCode({
+      code: STOCK_GL.inventoryCode,
+      label: 'Inventory (GENERAL STOCK)',
+    });
+    const contraCode =
+      docType === 'stock_opening' ? STOCK_GL.openingEquityCode : STOCK_GL.varianceCode;
+    const contra = await resolveAccountByIdOrCode({
+      code: contraCode,
+      label: docType === 'stock_opening' ? 'Opening equity' : 'Stock variance',
+    });
+
+    let amount = 0;
+    for (const line of lines) {
+      amount += n(line.qty) * (await lineUnitValue(line.itemCode));
+    }
+    amount = Math.round(amount * 10000) / 10000;
+
+    if (amount > 0) {
+      const entryDate = toMysqlDate(doc.docDate) || toMysqlDate(new Date())!;
+      const mvLines =
+        meta.qtySign >= 0
+          ? [
+              { accountId: inv.id, accountCode: inv.code, debit: amount, credit: 0 },
+              { accountId: contra.id, accountCode: contra.code, debit: 0, credit: amount },
+            ]
+          : [
+              { accountId: contra.id, accountCode: contra.code, debit: amount, credit: 0 },
+              { accountId: inv.id, accountCode: inv.code, debit: 0, credit: amount },
+            ];
+      journalId = await postJournal({
+        docType: meta.glDocType || 14,
+        docTypeLabel: meta.label,
+        transNo: `${meta.prefix}${doc.docNo || id.slice(0, 8)}`,
+        refNo: doc.docNo,
+        note: doc.note || `${meta.label} ${doc.docNo || ''}`,
+        note2: `atlas:${docType}:${id}`,
+        entryDate,
+        postedBy: who,
+        autoNo: doc.docNo,
+        lines: mvLines,
+      });
+    }
+  }
+
   for (const line of lines) {
     const qty = n(line.qty);
     if (meta.isTransfer) {
-      // Company qty net 0: paired out/in rows (site-level balances deferred to Phase 6).
+      // Company qty net 0 via paired legs; site balances move From→To.
       await applyStockLedger({
         itemCode: line.itemCode,
         qtyDelta: -qty,
@@ -319,7 +410,7 @@ export async function postStockDocument(id: string, postedBy?: string | null) {
         siteFrom: doc.siteFrom,
         siteTo: doc.siteTo,
         note: `Transfer out ${doc.siteFrom}→${doc.siteTo}`,
-        postedBy,
+        postedBy: who,
       });
       await applyStockLedger({
         itemCode: line.itemCode,
@@ -332,8 +423,10 @@ export async function postStockDocument(id: string, postedBy?: string | null) {
         siteFrom: doc.siteFrom,
         siteTo: doc.siteTo,
         note: `Transfer in ${doc.siteFrom}→${doc.siteTo}`,
-        postedBy,
+        postedBy: who,
       });
+      await applySiteQtyDelta(line.itemCode, String(doc.siteFrom), -qty);
+      await applySiteQtyDelta(line.itemCode, String(doc.siteTo), qty);
       continue;
     }
 
@@ -349,13 +442,20 @@ export async function postStockDocument(id: string, postedBy?: string | null) {
       siteFrom: doc.siteFrom,
       siteTo: doc.siteTo,
       note: doc.note,
-      postedBy,
+      postedBy: who,
     });
+
+    // Optional site bump when site_from or line warehouse set
+    const site = String(doc.siteFrom || line.warehouse || '').trim();
+    if (site) {
+      await applySiteQtyDelta(line.itemCode, site, meta.qtySign * qty);
+    }
   }
 
   await executeQuery(
-    `UPDATE stock_documents SET status='confirmed', posted_at=NOW(), posted_by=? WHERE id=? AND posted_at IS NULL`,
-    [(postedBy || '').slice(0, 100) || null, id]
+    `UPDATE stock_documents SET status='confirmed', posted_at=NOW(), posted_by=?, posted_journal_id=?
+     WHERE id=? AND posted_at IS NULL`,
+    [who, journalId, id]
   );
   return getStockDocumentById(id);
 }

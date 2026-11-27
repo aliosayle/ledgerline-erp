@@ -322,6 +322,18 @@ class ApiService {
     );
   }
 
+  getStockItemSites(itemCode: string) {
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/sites`
+    );
+  }
+
+  getStockItemPendingTransfers(itemCode: string, limit = 200) {
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/pending-transfers?limit=${limit}`
+    );
+  }
+
   getStockDocuments(opts?: { docType?: string; limit?: number }) {
     const params = new URLSearchParams();
     if (opts?.docType) params.set('docType', opts.docType);

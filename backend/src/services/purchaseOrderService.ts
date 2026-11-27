@@ -312,9 +312,9 @@ export async function createPurchaseOrder(data: any, createdBy?: string | null) 
     `INSERT INTO purchase_orders (
       id, doc_type, status, doc_no, ref_no, order_date, due_date,
       supplier_account_id, supplier_code, currency_id, curr_rate,
-      inv_account_id, vat_account_id, warehouse, note,
+      inv_account_id, vat_account_id, warehouse, note, source_order_id,
       subtotal, vat_amt, discount_amt, tax_amt, net_amt, created_by
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       id,
       docType,
@@ -331,6 +331,7 @@ export async function createPurchaseOrder(data: any, createdBy?: string | null) 
       data.vatAccountId || null,
       data.warehouse || null,
       data.note || null,
+      data.sourceOrderId || null,
       totals.subtotal,
       totals.vat_amt,
       totals.discount_amt,
@@ -363,7 +364,7 @@ export async function updatePurchaseOrder(id: string, data: any) {
     `UPDATE purchase_orders SET
       doc_type=?, status=?, doc_no=?, ref_no=?, order_date=?, due_date=?,
       supplier_account_id=?, supplier_code=?, currency_id=?, curr_rate=?,
-      inv_account_id=?, vat_account_id=?, warehouse=?, note=?,
+      inv_account_id=?, vat_account_id=?, warehouse=?, note=?, source_order_id=?,
       subtotal=?, vat_amt=?, discount_amt=?, tax_amt=?, net_amt=?
      WHERE id=?`,
     [
@@ -381,6 +382,9 @@ export async function updatePurchaseOrder(id: string, data: any) {
       data.vatAccountId !== undefined ? data.vatAccountId : existing.vatAccountId,
       data.warehouse !== undefined ? data.warehouse : existing.warehouse,
       data.note !== undefined ? data.note : existing.note,
+      data.sourceOrderId !== undefined
+        ? data.sourceOrderId
+        : (existing as any).sourceOrderId || null,
       totals.subtotal,
       totals.vat_amt,
       totals.discount_amt,
