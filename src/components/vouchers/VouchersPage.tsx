@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, {
   Column,
+  Editing,
   Selection,
   Toolbar,
   Item as GridItem,
@@ -16,7 +17,15 @@ import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
-import { atlasSoField } from '../../lib/atlasSoForm';
+import {
+  AtlasSoLinesFilter,
+  atlasSoAddLineHeader,
+  atlasSoField,
+  attachLinesArrowOnEditorPreparing,
+  confirmLineDeleteIfNeeded,
+  handleLinesArrowKey,
+  prepareLinesFilterEditors,
+} from '../../lib/atlasSoForm';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -24,6 +33,8 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { useTabs } from '../../contexts/TabContext';
+import { accountOpComponent, accountOpPath } from '../../lib/accountOpNav';
 import { cn } from '../../lib/utils';
 
 type VoucherDocType =
@@ -43,6 +54,11 @@ const LABELS: Record<VoucherDocType, string> = {
   debit_note: 'Debit Note',
 };
 
+/** Receipt-family: party is Credit Account; Payment-family: party is Debit Account. */
+function partyIsCredit(docType: VoucherDocType) {
+  return docType === 'receipt' || docType === 'receipt_cheque' || docType === 'credit_note';
+}
+
 function today() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -52,6 +68,81 @@ function todayFrom(v: Date | string) {
   const d = v instanceof Date ? v : new Date(v);
   if (Number.isNaN(d.getTime())) return '';
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+type AllocLine = {
+  lineNo: number;
+  lineType: string;
+  lineDate: string;
+  note: string;
+  docNo: string;
+  refNo: string;
+  currencyId: string;
+  netAmount: number;
+  paidAmount: number;
+};
+
+function blankLine(n: number): AllocLine {
+  return {
+    lineNo: n,
+    lineType: '',
+    lineDate: today(),
+    note: '',
+    docNo: '',
+    refNo: '',
+    currencyId: '',
+    netAmount: 0,
+    paidAmount: 0,
+  };
+}
+
+function isAllocEmpty(row: AllocLine) {
+  return (
+    !String(row.lineType || '').trim() &&
+    !String(row.note || '').trim() &&
+    !String(row.docNo || '').trim() &&
+    !String(row.refNo || '').trim() &&
+    !String(row.currencyId || '').trim() &&
+    !(Number(row.netAmount) || 0) &&
+    !(Number(row.paidAmount) || 0)
+  );
+}
+
+function emptyForm(
+  docType: VoucherDocType,
+  partyAccountId: string | null | undefined,
+  partyCode: string | null | undefined,
+  partyName: string | null | undefined
+) {
+  return {
+    docNo: '',
+    refNo: '',
+    voucherDate: today(),
+    partyAccountId: partyAccountId || '',
+    partyCode: partyCode || '',
+    partyName: partyName || '',
+    partyDisplayName: partyName || '',
+    cashAccountId: '',
+    currencyId: '',
+    currRate: null as number | null,
+    rate2: null as number | null,
+    currValue: null as number | null,
+    amount: 0,
+    amountLc: null as number | null,
+    accAmount: null as number | null,
+    dueDate: '',
+    autoNo: true,
+    job: '',
+    contact: '',
+    department: '',
+    transactionType: '',
+    note: '',
+    chequeNo: '',
+    chequeBank: '',
+    chequeDueDate: '',
+    status: 'draft',
+    postedJournalId: null as string | null,
+  };
 }
 
 export function VouchersPage({
@@ -70,32 +161,24 @@ export function VouchersPage({
 }) {
   const label = LABELS[docType] || docType;
   const isCheque = docType.includes('cheque');
+  const partyCredit = partyIsCredit(docType);
+  const partyLabel = partyCredit ? 'Credit Account' : 'Debit Account';
+  const financialLabel = partyCredit ? 'Debit Account' : 'Credit Account';
+  const cashSectionLabel =
+    docType === 'credit_note' || docType === 'debit_note' ? 'P&L / Contra' : 'Financial Account';
   const storageKey = `ledgerline-vouchers-${docType}-grid-v1`;
+  const { addTab } = useTabs();
+
   const [rows, setRows] = useState<any[]>([]);
   const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const [partyBalance, setPartyBalance] = useState<number | null>(null);
+  const [lines, setLines] = useState<AllocLine[]>([blankLine(1)]);
   const gridRef = useRef<DataGridRef>(null);
-  const [form, setForm] = useState({
-    docNo: '',
-    refNo: '',
-    voucherDate: today(),
-    partyAccountId,
-    partyCode: partyCode || '',
-    partyName: partyName || '',
-    cashAccountId: '',
-    currencyId: '',
-    currRate: null as number | null,
-    amount: 0,
-    note: '',
-    chequeNo: '',
-    chequeBank: '',
-    chequeDueDate: '',
-    status: 'draft',
-    postedJournalId: null as string | null,
-  });
+  const [form, setForm] = useState(() => emptyForm(docType, partyAccountId, partyCode, partyName));
 
   const {
     layoutReady,
@@ -136,31 +219,34 @@ export function VouchersPage({
     }
   }, [partyAccountId, docType]);
 
+  const refreshPartyBalance = useCallback(async (accountId: string | null | undefined) => {
+    if (!accountId) {
+      setPartyBalance(null);
+      return;
+    }
+    try {
+      const res = await apiService.getAccountMovements(String(accountId), { take: 1 });
+      const bal = res.summary?.balance;
+      setPartyBalance(typeof bal === 'number' ? bal : null);
+      setForm((f) => ({
+        ...f,
+        accAmount: typeof bal === 'number' ? bal : f.accAmount,
+      }));
+    } catch {
+      setPartyBalance(null);
+    }
+  }, []);
+
   useEffect(() => {
     setMode(startNew ? 'form' : 'list');
     setEditingId(null);
     if (startNew) {
-      setForm({
-        docNo: '',
-        refNo: '',
-        voucherDate: today(),
-        partyAccountId: partyAccountId || '',
-        partyCode: partyCode || '',
-        partyName: partyName || '',
-        cashAccountId: '',
-        currencyId: '',
-        currRate: null,
-        amount: 0,
-        note: '',
-        chequeNo: '',
-        chequeBank: '',
-        chequeDueDate: '',
-        status: 'draft',
-        postedJournalId: null,
-      });
+      setForm(emptyForm(docType, partyAccountId, partyCode, partyName));
+      setLines([blankLine(1)]);
+      void refreshPartyBalance(partyAccountId);
     }
     void load();
-  }, [load, docType, partyAccountId, partyCode, partyName, startNew]);
+  }, [load, docType, partyAccountId, partyCode, partyName, startNew, refreshPartyBalance]);
 
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
@@ -177,24 +263,9 @@ export function VouchersPage({
 
   const openNew = () => {
     setEditingId(null);
-    setForm({
-      docNo: '',
-      refNo: '',
-      voucherDate: today(),
-      partyAccountId,
-      partyCode: partyCode || '',
-      partyName: partyName || '',
-      cashAccountId: '',
-      currencyId: '',
-      currRate: null,
-      amount: 0,
-      note: '',
-      chequeNo: '',
-      chequeBank: '',
-      chequeDueDate: '',
-      status: 'draft',
-      postedJournalId: null,
-    });
+    setForm(emptyForm(docType, partyAccountId, partyCode, partyName));
+    setLines([blankLine(1)]);
+    void refreshPartyBalance(partyAccountId);
     setMode('form');
   };
 
@@ -204,13 +275,24 @@ export function VouchersPage({
       docNo: row.docNo || '',
       refNo: row.refNo || '',
       voucherDate: row.voucherDate || today(),
-      partyAccountId: row.partyAccountId || partyAccountId,
+      partyAccountId: row.partyAccountId || partyAccountId || '',
       partyCode: row.partyCode || partyCode || '',
       partyName: row.partyName || partyName || '',
+      partyDisplayName: row.partyDisplayName || row.partyName || '',
       cashAccountId: row.cashAccountId || '',
       currencyId: row.currencyId || '',
       currRate: row.currRate ?? null,
+      rate2: row.rate2 ?? null,
+      currValue: row.currValue ?? null,
       amount: Number(row.amount) || 0,
+      amountLc: row.amountLc ?? null,
+      accAmount: row.accAmount ?? null,
+      dueDate: row.dueDate || '',
+      autoNo: row.autoNo !== false,
+      job: row.job || '',
+      contact: row.contact || '',
+      department: row.department || '',
+      transactionType: row.transactionType || '',
       note: row.note || '',
       chequeNo: row.chequeNo || '',
       chequeBank: row.chequeBank || '',
@@ -218,12 +300,76 @@ export function VouchersPage({
       status: row.status || 'draft',
       postedJournalId: row.postedJournalId || null,
     });
+    void (async () => {
+      try {
+        const full = await apiService.getVoucher(row.id);
+        const ls = (full.data?.lines || []).map((l: any, i: number) => ({
+          lineNo: l.lineNo || i + 1,
+          lineType: l.lineType || '',
+          lineDate: l.lineDate || today(),
+          note: l.note || '',
+          docNo: l.docNo || '',
+          refNo: l.refNo || '',
+          currencyId: l.currencyId || '',
+          netAmount: Number(l.netAmount) || 0,
+          paidAmount: Number(l.paidAmount) || 0,
+        }));
+        setLines(ls.length ? ls : [blankLine(1)]);
+      } catch {
+        setLines([blankLine(1)]);
+      }
+    })();
+    void refreshPartyBalance(row.partyAccountId || partyAccountId);
     setMode('form');
   };
 
   const setField = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
   };
+
+  const applyCurrency = (currencyId: string) => {
+    const cur = currencies.find((c) => c.id === currencyId);
+    const rate = cur?.exchangeRate != null ? Number(cur.exchangeRate) : null;
+    const rate2 = cur?.secondaryRate != null ? Number(cur.secondaryRate) : rate;
+    setForm((f) => {
+      const amount = Number(f.amount) || 0;
+      const r = rate != null && rate > 0 ? rate : f.currRate;
+      const r2 = rate2 != null && rate2 > 0 ? rate2 : r;
+      const lc = r != null && r > 0 ? Math.round(amount * r * 10000) / 10000 : f.amountLc;
+      return {
+        ...f,
+        currencyId,
+        currRate: r,
+        rate2: r2,
+        currValue: amount || f.currValue,
+        amountLc: lc,
+      };
+    });
+  };
+
+  const recomputeLc = (amount: number, currRate: number | null, rate2: number | null) => {
+    const r = currRate != null && currRate > 0 ? currRate : rate2 != null && rate2 > 0 ? rate2 : 1;
+    return Math.round(amount * r * 10000) / 10000;
+  };
+
+  const appendLine = () => {
+    let newIndex = 0;
+    setLines((prev) => {
+      const nextNo = Math.max(0, ...prev.map((l) => l.lineNo)) + 1;
+      newIndex = prev.length;
+      return [...prev, blankLine(nextNo)];
+    });
+    return newIndex;
+  };
+
+  const linesArrowOpts = useMemo(
+    () => ({
+      isPosted: Boolean(form.postedJournalId),
+      leftmostDataField: 'lineType',
+      onAppend: () => appendLine(),
+    }),
+    [form.postedJournalId]
+  );
 
   /** Save + post to statement in one action (no separate Post button). */
   const save = async () => {
@@ -242,17 +388,29 @@ export function VouchersPage({
       const body = {
         docType,
         partyAccountId: partyId,
-        docNo: form.docNo || null,
+        docNo: form.autoNo ? form.docNo || null : form.docNo || null,
         refNo: form.refNo || null,
         voucherDate: form.voucherDate,
         cashAccountId: form.cashAccountId || null,
         currencyId: form.currencyId || null,
         currRate: form.currRate,
+        rate2: form.rate2,
+        currValue: form.currValue ?? form.amount,
         amount: Number(form.amount) || 0,
+        amountLc: form.amountLc,
+        accAmount: form.accAmount,
+        dueDate: form.dueDate || null,
+        autoNo: form.autoNo,
+        job: form.job || null,
+        contact: form.contact || null,
+        department: form.department || null,
+        transactionType: form.transactionType || null,
+        partyDisplayName: form.partyDisplayName || null,
         note: form.note || null,
         chequeNo: form.chequeNo || null,
         chequeBank: form.chequeBank || null,
-        chequeDueDate: form.chequeDueDate || null,
+        chequeDueDate: form.chequeDueDate || form.dueDate || null,
+        lines: lines.filter((l) => !isAllocEmpty(l)),
       };
       const res = editingId
         ? await apiService.updateVoucher(editingId, body)
@@ -264,6 +422,10 @@ export function VouchersPage({
         postedJournalId: saved.postedJournalId || null,
         docNo: saved.docNo || f.docNo,
         status: saved.status || f.status,
+        amountLc: saved.amountLc ?? f.amountLc,
+        currValue: saved.currValue ?? f.currValue,
+        currRate: saved.currRate ?? f.currRate,
+        rate2: saved.rate2 ?? f.rate2,
       }));
       if (!saved.postedJournalId) {
         const postedRes = await apiService.postVoucher(saved.id);
@@ -272,6 +434,7 @@ export function VouchersPage({
           ...f,
           postedJournalId: saved.postedJournalId,
           status: saved.status || 'confirmed',
+          amountLc: saved.amountLc ?? f.amountLc,
         }));
       }
       toast.success(`${label} saved and posted to statement`);
@@ -287,20 +450,35 @@ export function VouchersPage({
   };
 
   const field = atlasSoField;
-
   const posted = Boolean(form.postedJournalId);
-  const cashLabel =
-    docType === 'credit_note' || docType === 'debit_note' ? 'P&L / Contra' : 'Cash / Bank';
+  const openJournalTab = () => {
+    addTab({
+      title: 'Journal Entry',
+      path: accountOpPath('journal_entry'),
+      component: accountOpComponent('journal_entry'),
+      closable: true,
+      remount: true,
+    });
+  };
 
   if (mode === 'form') {
     return (
       <div className="atlas-so-host">
-      <div className="atlas-so-form">
-        <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
-          <div className="flex flex-col gap-0.5">
-            <div className="atlas-so-section-label">Document</div>
-            {field(
-              'Party',
+        <div className="atlas-so-form">
+          <div className="atlas-voucher-tabs">
+            <button type="button" className="atlas-voucher-tab active">
+              Voucher
+            </button>
+            <button type="button" className="atlas-voucher-tab" onClick={openJournalTab}>
+              Journal Entry
+            </button>
+          </div>
+
+          <div className="atlas-so-party-bar flex items-center gap-3 px-3 py-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+              {partyLabel}
+            </span>
+            <div className="atlas-so-party-editor min-w-0 flex-1">
               <SelectBox
                 dataSource={accountStore}
                 value={form.partyAccountId || null}
@@ -309,13 +487,21 @@ export function VouchersPage({
                 searchEnabled
                 searchTimeout={200}
                 showClearButton={!partyAccountId}
-                placeholder="Select party…"
+                placeholder="Select account…"
                 stylingMode="outlined"
-                height={24}
+                height={26}
                 onValueChanged={(e) => {
                   const id = e.value || '';
                   if (!id) {
-                    setForm((f) => ({ ...f, partyAccountId: '', partyCode: '', partyName: '' }));
+                    setForm((f) => ({
+                      ...f,
+                      partyAccountId: '',
+                      partyCode: '',
+                      partyName: '',
+                      partyDisplayName: '',
+                      accAmount: null,
+                    }));
+                    setPartyBalance(null);
                     return;
                   }
                   void apiService.getAccount(String(id)).then((r) => {
@@ -324,212 +510,470 @@ export function VouchersPage({
                       partyAccountId: r.data.id,
                       partyCode: r.data.code,
                       partyName: r.data.name,
+                      partyDisplayName: f.partyDisplayName || r.data.name,
                     }));
+                    void refreshPartyBalance(r.data.id);
                   });
                 }}
               />
-            )}
-            {field(
-              'No',
-              <TextBox
-                value={form.docNo}
-                height={24}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('docNo', e.value || '')}
-              />
-            )}
-            {field(
-              'Ref',
-              <TextBox
-                value={form.refNo}
-                height={24}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('refNo', e.value || '')}
-              />
-            )}
-            {field(
-              'Date',
-              <DateBox
-                value={form.voucherDate}
-                height={24}
-                displayFormat="dd/MM/yyyy"
-                stylingMode="outlined"
-                openOnFieldClick
-                onValueChanged={(e) => setField('voucherDate', e.value ? todayFrom(e.value) : '')}
-              />
-            )}
+            </div>
+            <div className="flex shrink-0 items-baseline gap-2 text-[12px]">
+              <span className="font-semibold text-brand-ink">{form.partyCode || '—'}</span>
+              <span className="max-w-[220px] truncate text-slate-600">
+                {form.partyName || form.partyDisplayName || ''}
+              </span>
+              <span className="tabular-nums text-slate-700">
+                Bal{' '}
+                <strong>
+                  {partyBalance != null
+                    ? partyBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })
+                    : '—'}
+                </strong>
+              </span>
+            </div>
           </div>
-          <div className="flex flex-col gap-0.5">
-            <div className="atlas-so-section-label">Accounts</div>
-            {field(
-              cashLabel,
-              <SelectBox
-                dataSource={accountStore}
-                value={form.cashAccountId || null}
-                valueExpr="id"
-                displayExpr={accountDisplay}
-                searchEnabled
-                searchTimeout={200}
-                showClearButton
-                height={24}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('cashAccountId', e.value || '')}
-              />
-            )}
-            {field(
-              'Curr.',
-              <SelectBox
-                dataSource={currencies}
-                value={form.currencyId || null}
-                valueExpr="id"
-                displayExpr={(c: Currency) => (c ? c.code : '')}
-                searchEnabled
-                showClearButton
-                height={24}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('currencyId', e.value || '')}
-              />
-            )}
-            {field(
-              'Rate',
-              <NumberBox
-                value={form.currRate}
-                height={24}
-                width="100%"
-                stylingMode="outlined"
-                showSpinButtons={false}
-                className="atlas-so-field-full"
-                onValueChanged={(e) => setField('currRate', e.value)}
-              />
-            )}
-            {field(
-              'Amount',
-              <NumberBox
-                value={form.amount}
-                height={24}
-                width="100%"
-                stylingMode="outlined"
-                format="#,##0.00##"
-                showSpinButtons={false}
-                className="atlas-so-field-full"
-                onValueChanged={(e) => setField('amount', Number(e.value) || 0)}
-              />
-            )}
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <div className="atlas-so-section-label">{isCheque ? 'Cheque' : 'Party'}</div>
-            {isCheque ? (
-              <>
-                {field(
-                  'Cheque No',
+
+          <div className="atlas-so-header atlas-voucher-header grid grid-cols-[minmax(0,1.15fr)_minmax(260px,0.85fr)] gap-x-4 border-b border-slate-200 px-3 py-2">
+            <div className="flex flex-col gap-0.5">
+              {field(
+                'Type',
+                <TextBox value={label} height={24} stylingMode="outlined" readOnly />
+              )}
+              <div className="atlas-so-field">
+                <span className="atlas-so-label">Auto No</span>
+                <span className="atlas-so-control flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 accent-brand-steel"
+                    checked={form.autoNo}
+                    disabled={posted}
+                    onChange={(e) => setField('autoNo', e.target.checked)}
+                  />
                   <TextBox
-                    value={form.chequeNo}
+                    value={form.docNo}
                     height={24}
                     stylingMode="outlined"
-                    onValueChanged={(e) => setField('chequeNo', e.value || '')}
+                    readOnly={form.autoNo && !form.docNo}
+                    disabled={posted}
+                    className="flex-1"
+                    onValueChanged={(e) => setField('docNo', e.value || '')}
                   />
-                )}
-                {field(
-                  'Bank',
-                  <TextBox
-                    value={form.chequeBank}
-                    height={24}
-                    stylingMode="outlined"
-                    onValueChanged={(e) => setField('chequeBank', e.value || '')}
-                  />
-                )}
-                {field(
-                  'Due Date',
-                  <DateBox
-                    value={form.chequeDueDate || null}
-                    height={24}
-                    displayFormat="dd/MM/yyyy"
-                    stylingMode="outlined"
-                    openOnFieldClick
-                    showClearButton
-                    onValueChanged={(e) =>
-                      setField('chequeDueDate', e.value ? todayFrom(e.value) : '')
-                    }
-                  />
-                )}
-              </>
-            ) : (
-              field(
-                'Name',
+                </span>
+              </div>
+              {field(
+                'Ref',
                 <TextBox
-                  value={
-                    form.partyCode
-                      ? `${form.partyCode}${form.partyName ? ` — ${form.partyName}` : ''}`
-                      : ''
-                  }
+                  value={form.refNo}
                   height={24}
                   stylingMode="outlined"
-                  readOnly
+                  disabled={posted}
+                  onValueChanged={(e) => setField('refNo', e.value || '')}
                 />
-              )
-            )}
-          </div>
-        </div>
-
-        <div className="atlas-so-body" />
-
-        <div className="atlas-so-footer atlas-so-footer-dense">
-          <div className="atlas-so-footer-note">
-            <label className="atlas-so-footer-note-field">
-              <span className="atlas-so-footer-note-label">Note:</span>
-              <TextArea
-                value={form.note}
-                height={44}
-                minHeight={44}
-                stylingMode="outlined"
-                autoResizeEnabled={false}
-                onValueChanged={(e) => setField('note', e.value || '')}
-              />
-            </label>
-          </div>
-          <div className="atlas-so-footer-mid">
-            <span
-              className={cn(
-                'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-                posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
               )}
-            >
-              {posted ? 'Posted' : form.status || 'draft'}
-            </span>
-            <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
-            {form.partyCode ? (
-              <span className="max-w-[140px] truncate text-[11px] text-slate-600">{form.partyCode}</span>
-            ) : null}
-          </div>
-          <div className="atlas-so-footer-cluster">
-            <div className="atlas-so-footer-buttons">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('list');
-                  setEditingId(null);
-                }}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={saving || posting || posted}
-                onClick={() => void save()}
-                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
-                title="Save and post to account statement"
-              >
-                {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
-              </button>
+              {field(
+                'Date',
+                <DateBox
+                  value={form.voucherDate}
+                  height={24}
+                  displayFormat="dd/MM/yyyy"
+                  stylingMode="outlined"
+                  openOnFieldClick
+                  disabled={posted}
+                  onValueChanged={(e) => setField('voucherDate', e.value ? todayFrom(e.value) : '')}
+                />
+              )}
+              {field(
+                'Amount',
+                <NumberBox
+                  value={form.amount}
+                  height={24}
+                  width="100%"
+                  stylingMode="outlined"
+                  format="#,##0.00##"
+                  showSpinButtons={false}
+                  className="atlas-so-field-full"
+                  disabled={posted}
+                  onValueChanged={(e) => {
+                    const amount = Number(e.value) || 0;
+                    setForm((f) => ({
+                      ...f,
+                      amount,
+                      currValue: amount,
+                      amountLc: recomputeLc(amount, f.currRate, f.rate2),
+                    }));
+                  }}
+                />
+              )}
+              {field(
+                'Curr',
+                <SelectBox
+                  dataSource={currencies}
+                  value={form.currencyId || null}
+                  valueExpr="id"
+                  displayExpr={(c: Currency) => (c ? c.code : '')}
+                  searchEnabled
+                  showClearButton
+                  height={24}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => {
+                    if (!e.value) {
+                      setField('currencyId', '');
+                      return;
+                    }
+                    applyCurrency(String(e.value));
+                  }}
+                />
+              )}
+              {field(
+                'Note',
+                <TextBox
+                  value={form.note}
+                  height={24}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('note', e.value || '')}
+                />
+              )}
+              {field(
+                'Transaction',
+                <TextBox
+                  value={form.transactionType}
+                  height={24}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('transactionType', e.value || '')}
+                />
+              )}
+              {field(
+                'Job',
+                <TextBox
+                  value={form.job}
+                  height={24}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('job', e.value || '')}
+                />
+              )}
+              {field(
+                'Contact',
+                <TextBox
+                  value={form.contact}
+                  height={24}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('contact', e.value || '')}
+                />
+              )}
+              {field(
+                'Depart',
+                <TextBox
+                  value={form.department}
+                  height={24}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('department', e.value || '')}
+                />
+              )}
+              {field(
+                'Acc. Amount',
+                <NumberBox
+                  value={form.accAmount ?? undefined}
+                  height={24}
+                  width="100%"
+                  stylingMode="outlined"
+                  format="#,##0.00##"
+                  showSpinButtons={false}
+                  className="atlas-so-field-full"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('accAmount', e.value ?? null)}
+                />
+              )}
+              {field(
+                'Name',
+                <TextBox
+                  value={form.partyDisplayName}
+                  height={24}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('partyDisplayName', e.value || '')}
+                />
+              )}
+              {isCheque ? (
+                <>
+                  {field(
+                    'Cheque No',
+                    <TextBox
+                      value={form.chequeNo}
+                      height={24}
+                      stylingMode="outlined"
+                      disabled={posted}
+                      onValueChanged={(e) => setField('chequeNo', e.value || '')}
+                    />
+                  )}
+                  {field(
+                    'Bank',
+                    <TextBox
+                      value={form.chequeBank}
+                      height={24}
+                      stylingMode="outlined"
+                      disabled={posted}
+                      onValueChanged={(e) => setField('chequeBank', e.value || '')}
+                    />
+                  )}
+                </>
+              ) : null}
             </div>
-            <div className="atlas-so-totals atlas-so-totals-table">
-              <span className="k net">Amount</span>
-              <span className="tabular-nums v net">{(Number(form.amount) || 0).toFixed(3)}</span>
+
+            <div className="atlas-voucher-financial flex flex-col gap-0.5 rounded border border-slate-200 bg-slate-50/60 px-2.5 py-2">
+              <div className="atlas-so-section-label">{cashSectionLabel}</div>
+              {field(
+                financialLabel,
+                <SelectBox
+                  dataSource={accountStore}
+                  value={form.cashAccountId || null}
+                  valueExpr="id"
+                  displayExpr={accountDisplay}
+                  searchEnabled
+                  searchTimeout={200}
+                  showClearButton
+                  height={24}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('cashAccountId', e.value || '')}
+                />
+              )}
+              {field(
+                'Curr. Value',
+                <NumberBox
+                  value={form.currValue ?? undefined}
+                  height={24}
+                  width="100%"
+                  stylingMode="outlined"
+                  format="#,##0.00##"
+                  showSpinButtons={false}
+                  className="atlas-so-field-full"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('currValue', e.value ?? null)}
+                />
+              )}
+              {field(
+                'Rate 2',
+                <NumberBox
+                  value={form.rate2 ?? undefined}
+                  height={24}
+                  width="100%"
+                  stylingMode="outlined"
+                  showSpinButtons={false}
+                  className="atlas-so-field-full"
+                  disabled={posted}
+                  onValueChanged={(e) => {
+                    const rate2 = e.value ?? null;
+                    setForm((f) => ({
+                      ...f,
+                      rate2,
+                      currRate: f.currRate != null && f.currRate > 0 ? f.currRate : rate2,
+                      amountLc: recomputeLc(
+                        Number(f.amount) || 0,
+                        f.currRate != null && f.currRate > 0 ? f.currRate : rate2,
+                        rate2
+                      ),
+                    }));
+                  }}
+                />
+              )}
+              {field(
+                'IN LC',
+                <NumberBox
+                  value={form.amountLc ?? undefined}
+                  height={24}
+                  width="100%"
+                  stylingMode="outlined"
+                  format="#,##0.00##"
+                  showSpinButtons={false}
+                  className="atlas-so-field-full"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('amountLc', e.value ?? null)}
+                />
+              )}
+              {field(
+                'Due',
+                <DateBox
+                  value={form.dueDate || form.chequeDueDate || null}
+                  height={24}
+                  displayFormat="dd/MM/yyyy"
+                  stylingMode="outlined"
+                  openOnFieldClick
+                  showClearButton
+                  disabled={posted}
+                  onValueChanged={(e) => {
+                    const d = e.value ? todayFrom(e.value) : '';
+                    setForm((f) => ({
+                      ...f,
+                      dueDate: d,
+                      chequeDueDate: isCheque ? d : f.chequeDueDate,
+                    }));
+                  }}
+                />
+              )}
+              {field(
+                'Rate',
+                <NumberBox
+                  value={form.currRate ?? undefined}
+                  height={24}
+                  width="100%"
+                  stylingMode="outlined"
+                  showSpinButtons={false}
+                  className="atlas-so-field-full"
+                  disabled={posted}
+                  onValueChanged={(e) => {
+                    const currRate = e.value ?? null;
+                    setForm((f) => ({
+                      ...f,
+                      currRate,
+                      rate2: f.rate2 != null && f.rate2 > 0 ? f.rate2 : currRate,
+                      amountLc: recomputeLc(Number(f.amount) || 0, currRate, f.rate2),
+                    }));
+                  }}
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="atlas-so-body">
+            <DataGrid
+              dataSource={lines}
+              keyExpr="lineNo"
+              height="100%"
+              width="100%"
+              showBorders
+              columnAutoWidth={false}
+              repaintChangesOnly
+              onEditorPreparing={(e) => {
+                prepareLinesFilterEditors(e);
+                attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+              }}
+              onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
+              onRowRemoving={(e) => {
+                if (!confirmLineDeleteIfNeeded(isAllocEmpty(e.data as AllocLine), 'this allocation')) {
+                  e.cancel = true;
+                }
+              }}
+              onRowRemoved={(e) => {
+                const id = (e.data as AllocLine).lineNo;
+                setLines((prev) => {
+                  const next = prev.filter((l) => l.lineNo !== id);
+                  return next.length ? next : [blankLine(1)];
+                });
+              }}
+            >
+              <AtlasSoLinesFilter />
+              <Editing
+                mode="cell"
+                allowUpdating={!posted}
+                allowAdding={false}
+                allowDeleting={!posted}
+                useIcons
+                confirmDelete={false}
+              />
+              <Column
+                dataField="lineType"
+                caption="Type"
+                width={90}
+                headerCellRender={() =>
+                  atlasSoAddLineHeader('Type', () => void appendLine(), {
+                    disabled: posted,
+                    title: 'Add allocation',
+                  })
+                }
+              />
+              <Column dataField="lineDate" caption="Date" width={100} />
+              <Column dataField="note" caption="Note" minWidth={140} />
+              <Column dataField="docNo" caption="No" width={100} />
+              <Column dataField="refNo" caption="Ref" width={100} />
+              <Column dataField="currencyId" caption="Currency" width={100} />
+              <Column
+                dataField="netAmount"
+                caption="Net"
+                dataType="number"
+                width={100}
+                format="#,##0.00##"
+              />
+              <Column
+                dataField="paidAmount"
+                caption="P.Amount"
+                dataType="number"
+                width={100}
+                format="#,##0.00##"
+              />
+            </DataGrid>
+          </div>
+
+          <div className="atlas-so-footer atlas-so-footer-dense">
+            <div className="atlas-so-footer-note">
+              <label className="atlas-so-footer-note-field">
+                <span className="atlas-so-footer-note-label">Note:</span>
+                <TextArea
+                  value={form.note}
+                  height={44}
+                  minHeight={44}
+                  stylingMode="outlined"
+                  autoResizeEnabled={false}
+                  disabled={posted}
+                  onValueChanged={(e) => setField('note', e.value || '')}
+                />
+              </label>
+            </div>
+            <div className="atlas-so-footer-mid">
+              <span
+                className={cn(
+                  'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                  posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
+                )}
+              >
+                {posted ? 'Posted' : form.status || 'draft'}
+              </span>
+              <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
+              {form.partyCode ? (
+                <span className="max-w-[140px] truncate text-[11px] text-slate-600">{form.partyCode}</span>
+              ) : null}
+            </div>
+            <div className="atlas-so-footer-cluster">
+              <div className="atlas-so-footer-buttons">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('list');
+                    setEditingId(null);
+                  }}
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || posting || posted}
+                  onClick={() => void save()}
+                  className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                  title="Save and post to account statement"
+                >
+                  {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
+                </button>
+              </div>
+              <div className="atlas-so-totals atlas-so-totals-table">
+                <span className="k">IN LC</span>
+                <span className="tabular-nums v">
+                  {(Number(form.amountLc) || 0).toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </span>
+                <span className="k net">Amount</span>
+                <span className="tabular-nums v net">{(Number(form.amount) || 0).toFixed(3)}</span>
+              </div>
             </div>
           </div>
         </div>
-      </div>
       </div>
     );
   }
@@ -577,6 +1021,7 @@ export function VouchersPage({
             <Column dataField="partyCode" caption="Account" width={110} />
             <Column dataField="partyName" caption="Name" />
             <Column dataField="amount" caption="Amount" dataType="number" format="#,##0.00" width={110} />
+            <Column dataField="amountLc" caption="IN LC" dataType="number" format="#,##0.00" width={110} />
             <Column dataField="status" caption="Status" width={90} />
             <Column dataField="currencyCode" caption="Curr" width={70} />
             <Column dataField="cashAccountCode" caption="Cash" width={100} />

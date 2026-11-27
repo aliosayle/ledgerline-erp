@@ -842,3 +842,42 @@ body {
   color: #5b6573;
   margin-bottom: 2px;
 }
+
+/* Voucher form — Minerva parity chrome (ATLAS ink/steel, not Delphi greys) */
+.atlas-voucher-tabs {
+  display: flex;
+  gap: 0;
+  flex-shrink: 0;
+  border-bottom: 1px solid #c5d0db;
+  background: #ffffff;
+  padding: 0 8px;
+}
+.atlas-voucher-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 6px 14px 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5b6573;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.atlas-voucher-tab:hover {
+  color: #141820;
+}
+.atlas-voucher-tab.active {
+  color: #1f4e6b;
+  border-bottom-color: #3d7ea6;
+}
+.atlas-voucher-header {
+  align-items: start;
+}
+.atlas-voucher-financial .atlas-so-label {
+  width: 100px;
+  min-width: 100px;
+}
+.atlas-voucher-financial .atlas-so-section-label {
+  margin-bottom: 4px;
+}
