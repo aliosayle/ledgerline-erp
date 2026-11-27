@@ -6,6 +6,9 @@ export type MovementLineInput = {
   accountCode: string;
   debit: number;
   credit: number;
+  /** Explicit LC override (Minerva dual-currency: party LC = AMOUNT×CURRVAL, not FC×rate). */
+  debitLc?: number | null;
+  creditLc?: number | null;
   qty?: number | null;
 };
 
@@ -20,10 +23,18 @@ export type PostJournalInput = {
   valueDate?: string | null;
   currencyId?: string | null;
   currencyCode?: string | null;
+  /** Minerva CURRVAL — primary rate stored on movement lines. */
   exchangeRate?: number | null;
+  /** Minerva CURRVALLC / Rate 2 — secondary rate on movement lines. */
+  exchangeRate2?: number | null;
   postedBy?: string | null;
   jobId?: string | null;
   contactId?: string | null;
+  salesmanId?: string | null;
+  /** Minerva MGROUPID (department). */
+  mgroupId?: string | null;
+  /** Minerva YESNO / transaction scope (ALL / NOM / SC). */
+  transactionType?: string | null;
   autoNo?: string | null;
   lines: MovementLineInput[];
 };
@@ -68,10 +79,17 @@ export async function postJournal(input: PostJournalInput): Promise<number> {
 
   const rate =
     input.exchangeRate != null && Number(input.exchangeRate) > 0 ? Number(input.exchangeRate) : 1;
+  const rate2 =
+    input.exchangeRate2 != null && Number(input.exchangeRate2) > 0
+      ? Number(input.exchangeRate2)
+      : rate;
   const label =
     input.docTypeLabel || docTypeLabel(input.docType) || `Type ${input.docType}`;
   const who = (input.postedBy || '').slice(0, 100) || null;
   const valueDate = input.valueDate || input.entryDate;
+  const txnType = (input.transactionType || '').trim() || null;
+  const mgroup = (input.mgroupId || '').trim() || null;
+  const salesman = (input.salesmanId || '').trim() || null;
 
   const maxIds = await executeQuerySingle<{ mj: number | null; mid: number | null }>(
     `SELECT MAX(journal_id) AS mj, MAX(id) AS mid FROM account_movements`
@@ -82,15 +100,23 @@ export async function postJournal(input: PostJournalInput): Promise<number> {
   for (const line of input.lines) {
     const debit = round4(Number(line.debit) || 0);
     const credit = round4(Number(line.credit) || 0);
+    const debitLc =
+      line.debitLc != null && Number.isFinite(Number(line.debitLc))
+        ? round4(Number(line.debitLc))
+        : round4(debit * rate);
+    const creditLc =
+      line.creditLc != null && Number.isFinite(Number(line.creditLc))
+        ? round4(Number(line.creditLc))
+        : round4(credit * rate);
     await executeQuery(
       `INSERT INTO account_movements (
         id, journal_id, account_id, account_code, entry_date, value_date,
         doc_type, doc_type_label, trans_no, ref_no, note, note2,
-        currency_id, currency_code, exchange_rate,
+        currency_id, currency_code, exchange_rate, exchange_rate2,
         debit, credit, debit_lc, credit_lc, qty,
-        posted_by, job_id, contact_id, salesman_id, mgroup_id,
+        posted_by, job_id, contact_id, salesman_id, mgroup_id, transaction_type,
         is_closing, edited, server_at, auto_no
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         nextLineId++,
         journalId,
@@ -107,16 +133,18 @@ export async function postJournal(input: PostJournalInput): Promise<number> {
         input.currencyId || null,
         input.currencyCode || null,
         rate,
+        rate2,
         debit,
         credit,
-        round4(debit * rate),
-        round4(credit * rate),
+        debitLc,
+        creditLc,
         line.qty != null ? Number(line.qty) : null,
         who,
         input.jobId || null,
         input.contactId || null,
-        null,
-        null,
+        salesman,
+        mgroup,
+        txnType,
         0,
         null,
         new Date(),

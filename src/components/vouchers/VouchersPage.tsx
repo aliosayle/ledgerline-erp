@@ -147,11 +147,14 @@ function emptyForm(
     partyName: partyName || '',
     partyDisplayName: partyName || '',
     cashAccountId: '',
+    cashAccount2Id: '',
     currencyId: '',
     currRate: null as number | null,
     rate2: null as number | null,
     currValue: null as number | null,
     amount: 0,
+    amountFin: null as number | null,
+    amount2: null as number | null,
     amountLc: null as number | null,
     accAmount: null as number | null,
     dueDate: '',
@@ -310,11 +313,14 @@ export function VouchersPage({
       partyName: row.partyName || partyName || '',
       partyDisplayName: row.partyDisplayName || row.partyName || '',
       cashAccountId: row.cashAccountId || '',
+      cashAccount2Id: row.cashAccount2Id || '',
       currencyId: row.currencyId || '',
       currRate: row.currRate ?? null,
       rate2: row.rate2 ?? null,
       currValue: row.currValue ?? null,
       amount: Number(row.amount) || 0,
+      amountFin: row.amountFin ?? null,
+      amount2: row.amount2 ?? null,
       amountLc: row.amountLc ?? null,
       accAmount: row.accAmount ?? null,
       dueDate: row.dueDate || '',
@@ -422,11 +428,14 @@ export function VouchersPage({
         refNo: form.refNo || null,
         voucherDate: form.voucherDate,
         cashAccountId: form.cashAccountId || null,
+        cashAccount2Id: form.cashAccount2Id || null,
         currencyId: form.currencyId || null,
         currRate: form.currRate,
         rate2: form.rate2,
         currValue: form.currValue ?? form.amount,
         amount: Number(form.amount) || 0,
+        amountFin: form.amountFin,
+        amount2: form.amount2,
         amountLc: form.amountLc,
         accAmount: form.accAmount,
         dueDate: form.dueDate || null,
@@ -829,6 +838,50 @@ export function VouchersPage({
                   stylingMode="outlined"
                   disabled={posted}
                   onValueChanged={(e) => setField('cashAccountId', e.value || '')}
+                />
+              )}
+              {field(
+                `${financialLabel} 2`,
+                <SelectBox
+                  dataSource={accountStore}
+                  value={form.cashAccount2Id || null}
+                  valueExpr="id"
+                  displayExpr={accountDisplay}
+                  searchEnabled
+                  searchTimeout={200}
+                  showClearButton
+                  height={H}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('cashAccount2Id', e.value || '')}
+                />
+              )}
+              {field(
+                'Fin. amt',
+                <NumberBox
+                  value={form.amountFin ?? undefined}
+                  height={H}
+                  width="100%"
+                  stylingMode="outlined"
+                  format="#,##0.00##"
+                  showSpinButtons={false}
+                  className="atlas-so-field-full"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('amountFin', e.value ?? null)}
+                />
+              )}
+              {field(
+                'Amount 2',
+                <NumberBox
+                  value={form.amount2 ?? undefined}
+                  height={H}
+                  width="100%"
+                  stylingMode="outlined"
+                  format="#,##0.00##"
+                  showSpinButtons={false}
+                  className="atlas-so-field-full"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('amount2', e.value ?? null)}
                 />
               )}
               {field(

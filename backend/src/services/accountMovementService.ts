@@ -27,6 +27,17 @@ export function docTypeLabel(atype: number | null | undefined): string | null {
 
 let ensured = false;
 
+async function ensureColumn(table: string, column: string, ddlFragment: string) {
+  const row = await executeQuerySingle<{ c: number }>(
+    `SELECT COUNT(*) AS c FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column]
+  );
+  if (!Number(row?.c)) {
+    await executeQuery(`ALTER TABLE \`${table}\` ADD COLUMN ${ddlFragment}`);
+  }
+}
+
 export async function ensureAccountMovementsTable(): Promise<void> {
   if (ensured) return;
   await executeQuery(`
@@ -69,6 +80,17 @@ export async function ensureAccountMovementsTable(): Promise<void> {
       INDEX idx_mv_doc_type (doc_type)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  // Minerva SACCOUNT.CURRVALLC / YESNO parity on movement lines.
+  await ensureColumn(
+    'account_movements',
+    'exchange_rate2',
+    'exchange_rate2 DECIMAL(18, 6) NULL AFTER exchange_rate'
+  );
+  await ensureColumn(
+    'account_movements',
+    'transaction_type',
+    'transaction_type VARCHAR(64) NULL AFTER mgroup_id'
+  );
   ensured = true;
 }
 
@@ -97,6 +119,7 @@ function mapRow(row: any) {
     note2: row.note2 || null,
     currencyCode: row.currency_code || null,
     exchangeRate: row.exchange_rate != null ? num(row.exchange_rate, 6) : null,
+    exchangeRate2: row.exchange_rate2 != null ? num(row.exchange_rate2, 6) : null,
     debit,
     credit,
     debitLc: num(row.debit_lc),
@@ -105,6 +128,9 @@ function mapRow(row: any) {
     qty: row.qty != null ? Number(row.qty) : null,
     postedBy: row.posted_by || null,
     jobId: row.job_id || null,
+    contactId: row.contact_id || null,
+    mgroupId: row.mgroup_id || null,
+    transactionType: row.transaction_type || null,
     isClosing: Boolean(row.is_closing),
     edited: row.edited || null,
     serverAt: row.server_at || null,
@@ -185,8 +211,10 @@ const SORTABLE: Record<string, string> = {
 const LIST_COLS = `
   m.id, m.journal_id, m.account_code, m.entry_date, m.value_date,
   m.doc_type, m.doc_type_label, m.trans_no, m.ref_no, m.note, m.note2,
-  m.currency_code, m.exchange_rate, m.debit, m.credit, m.debit_lc, m.credit_lc,
-  m.qty, m.posted_by, m.job_id, m.is_closing, m.edited, m.server_at, m.auto_no
+  m.currency_code, m.exchange_rate, m.exchange_rate2,
+  m.debit, m.credit, m.debit_lc, m.credit_lc,
+  m.qty, m.posted_by, m.job_id, m.contact_id, m.mgroup_id, m.transaction_type,
+  m.is_closing, m.edited, m.server_at, m.auto_no
 `;
 
 export async function listAccountMovements(opts: MovementQuery) {

@@ -92,12 +92,17 @@ function map(row: any, lines?: any[]) {
     partyDisplayName: row.party_display_name || null,
     cashAccountId: row.cash_account_id || null,
     cashAccountCode: row.cash_account_code || null,
+    cashAccount2Id: row.cash_account_2_id || null,
+    cashAccount2Code: row.cash_account_2_code || null,
     currencyId: row.currency_id || null,
     currencyCode: row.currency_code || null,
     currRate: row.curr_rate != null ? n(row.curr_rate) : null,
     rate2: row.rate2 != null ? n(row.rate2) : null,
     currValue: row.curr_value != null ? n(row.curr_value) : null,
     amount: n(row.amount),
+    /** Minerva STOTAL1 — financial1 FC in doc currency; defaults to amount when null. */
+    amountFin: row.amount_fin != null ? n(row.amount_fin) : null,
+    amount2: row.amount2 != null ? n(row.amount2) : null,
     amountLc: row.amount_lc != null ? n(row.amount_lc) : null,
     accAmount: row.acc_amount != null ? n(row.acc_amount) : null,
     dueDate: row.due_date || null,
@@ -173,6 +178,22 @@ export async function ensureVouchersSchema() {
     'party_display_name',
     'party_display_name VARCHAR(255) NULL AFTER party_code'
   );
+  // Minerva SID2 / STOTAL2 — optional second financial line.
+  await ensureColumn(
+    'vouchers',
+    'cash_account_2_id',
+    'cash_account_2_id VARCHAR(36) NULL AFTER cash_account_id'
+  );
+  await ensureColumn(
+    'vouchers',
+    'amount_fin',
+    'amount_fin DECIMAL(18, 4) NULL AFTER amount'
+  );
+  await ensureColumn(
+    'vouchers',
+    'amount2',
+    'amount2 DECIMAL(18, 4) NULL AFTER amount_fin'
+  );
 
   await executeQuery(`
     CREATE TABLE IF NOT EXISTS voucher_lines (
@@ -219,10 +240,12 @@ export async function ensureVouchersSchema() {
 }
 
 const SELECT = `
-  SELECT v.*, a.name AS party_name, c.code AS currency_code, cash.code AS cash_account_code
+  SELECT v.*, a.name AS party_name, c.code AS currency_code,
+         cash.code AS cash_account_code, cash2.code AS cash_account_2_code
   FROM vouchers v
   LEFT JOIN accounts a ON a.id = v.party_account_id
   LEFT JOIN accounts cash ON cash.id = v.cash_account_id
+  LEFT JOIN accounts cash2 ON cash2.id = v.cash_account_2_id
   LEFT JOIN currencies c ON c.id = v.currency_id
 `;
 
@@ -402,10 +425,10 @@ export async function createVoucher(data: any, createdBy?: string | null) {
   await executeQuery(
     `INSERT INTO vouchers (
       id, doc_type, status, doc_no, ref_no, voucher_date, party_account_id, party_code,
-      party_display_name, cash_account_id, currency_id, curr_rate, rate2, curr_value,
-      amount, amount_lc, acc_amount, due_date, auto_no, job, contact, department,
+      party_display_name, cash_account_id, cash_account_2_id, currency_id, curr_rate, rate2, curr_value,
+      amount, amount_fin, amount2, amount_lc, acc_amount, due_date, auto_no, job, contact, department,
       transaction_type, note, cheque_no, cheque_bank, cheque_due_date, cheque_status, created_by
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       id,
       docType,
@@ -417,11 +440,14 @@ export async function createVoucher(data: any, createdBy?: string | null) {
       party.code,
       data.partyDisplayName || null,
       data.cashAccountId || null,
+      data.cashAccount2Id || null,
       data.currencyId || null,
       moneyFinal.currRate,
       moneyFinal.rate2,
       moneyFinal.currValue,
       moneyFinal.amount,
+      data.amountFin != null ? round4(n(data.amountFin)) : null,
+      data.amount2 != null ? round4(n(data.amount2)) : null,
       moneyFinal.amountLc,
       data.accAmount != null ? round4(n(data.accAmount)) : null,
       toMysqlDate(data.dueDate),
@@ -480,8 +506,8 @@ export async function updateVoucher(id: string, data: any) {
     `UPDATE vouchers SET
       status = ?, doc_no = ?, ref_no = ?, voucher_date = ?,
       party_account_id = ?, party_code = ?, party_display_name = ?,
-      cash_account_id = ?, currency_id = ?, curr_rate = ?, rate2 = ?, curr_value = ?,
-      amount = ?, amount_lc = ?, acc_amount = ?, due_date = ?, auto_no = ?,
+      cash_account_id = ?, cash_account_2_id = ?, currency_id = ?, curr_rate = ?, rate2 = ?, curr_value = ?,
+      amount = ?, amount_fin = ?, amount2 = ?, amount_lc = ?, acc_amount = ?, due_date = ?, auto_no = ?,
       job = ?, contact = ?, department = ?, transaction_type = ?,
       note = ?, cheque_no = ?, cheque_bank = ?, cheque_due_date = ?, cheque_status = ?
      WHERE id = ?`,
@@ -494,11 +520,22 @@ export async function updateVoucher(id: string, data: any) {
       partyCode,
       data.partyDisplayName !== undefined ? data.partyDisplayName : existing.partyDisplayName,
       data.cashAccountId !== undefined ? data.cashAccountId : existing.cashAccountId,
+      data.cashAccount2Id !== undefined ? data.cashAccount2Id : existing.cashAccount2Id,
       data.currencyId !== undefined ? data.currencyId : existing.currencyId,
       money.currRate,
       money.rate2,
       money.currValue,
       money.amount,
+      data.amountFin !== undefined
+        ? data.amountFin != null
+          ? round4(n(data.amountFin))
+          : null
+        : existing.amountFin,
+      data.amount2 !== undefined
+        ? data.amount2 != null
+          ? round4(n(data.amount2))
+          : null
+        : existing.amount2,
       money.amountLc,
       data.accAmount !== undefined
         ? data.accAmount != null
@@ -533,6 +570,46 @@ export async function deleteVoucher(id: string) {
   await executeQuery(`DELETE FROM vouchers WHERE id = ?`, [id]);
 }
 
+/** Minerva PAYM party FC when doc currency ≠ party SUB.SCURRID. */
+function partyFcFromMinervaRules(opts: {
+  amount: number;
+  docCode: string | null;
+  partyCode: string | null;
+  currRate: number;
+  rate2: number;
+  partyExchangeRate: number;
+}): number {
+  const doc = (opts.docCode || '').toUpperCase();
+  const party = (opts.partyCode || '').toUpperCase();
+  if (!party || !doc || doc === party) return round4(opts.amount);
+  // CDF↔USD specials match PAYMTRIGGER (currid 1/2 + CURRVALLC).
+  if (doc === 'CDF' && party === 'USD') {
+    const div = opts.rate2 > 0 ? opts.rate2 : opts.partyExchangeRate > 0 ? opts.partyExchangeRate : 1;
+    return round4(opts.amount / div);
+  }
+  if (doc === 'USD' && party === 'CDF') {
+    return round4(opts.amount * opts.currRate);
+  }
+  const partyRate = opts.partyExchangeRate > 0 ? opts.partyExchangeRate : 1;
+  return round4((opts.amount * opts.currRate) / partyRate);
+}
+
+async function resolveDepartmentMgroupId(department: string | null | undefined): Promise<string | null> {
+  const raw = String(department || '').trim();
+  if (!raw) return null;
+  const row = await executeQuerySingle<{ source_id: string | null; code: string | null; name: string }>(
+    `SELECT source_id, code, name FROM departments
+     WHERE name = ? OR code = ? OR source_id = ? OR id = ?
+     ORDER BY (source_id IS NULL), created_at ASC LIMIT 1`,
+    [raw, raw, raw, raw]
+  );
+  if (!row) return raw.slice(0, 32);
+  const sid = row.source_id != null ? String(row.source_id).trim() : '';
+  if (sid) return sid.slice(0, 32);
+  if (row.code) return String(row.code).slice(0, 32);
+  return String(row.name || raw).slice(0, 32);
+}
+
 export async function postVoucher(id: string, postedBy?: string | null) {
   await ensureVouchersSchema();
   const v = await getVoucherById(id);
@@ -544,6 +621,7 @@ export async function postVoucher(id: string, postedBy?: string | null) {
   let amount = round4(n(v.amount));
   if (allocated > 0) amount = allocated;
   if (amount <= 0) throw Object.assign(new Error('Amount must be > 0'), { status: 400 });
+  const amount2 = v.amount2 != null && n(v.amount2) > 0 ? round4(n(v.amount2)) : 0;
 
   const meta = META[v.docType as VoucherType];
   const party = await resolveAccountByIdOrCode({
@@ -557,6 +635,24 @@ export async function postVoucher(id: string, postedBy?: string | null) {
     fallbackCode: meta.defaultCashCode,
     label: 'Cash/contra',
   });
+  let cash2: { id: string; code: string } | null = null;
+  if (amount2 > 0 || v.cashAccount2Id || v.cashAccount2Code) {
+    if (!(v.cashAccount2Id || v.cashAccount2Code)) {
+      throw Object.assign(new Error('Second financial account required when amount2 > 0'), {
+        status: 400,
+      });
+    }
+    cash2 = await resolveAccountByIdOrCode({
+      id: v.cashAccount2Id,
+      code: v.cashAccount2Code,
+      label: 'Cash/contra 2',
+    });
+    if (amount2 <= 0) {
+      throw Object.assign(new Error('amount2 must be > 0 when second financial account is set'), {
+        status: 400,
+      });
+    }
+  }
 
   const rate =
     v.currRate != null && n(v.currRate) > 0
@@ -564,25 +660,133 @@ export async function postVoucher(id: string, postedBy?: string | null) {
       : v.rate2 != null && n(v.rate2) > 0
         ? n(v.rate2)
         : 1;
-  const amountLc = v.amountLc != null && n(v.amountLc) > 0 ? round4(n(v.amountLc)) : round4(amount * rate);
+  const rate2 = v.rate2 != null && n(v.rate2) > 0 ? n(v.rate2) : rate;
+  const amountLc =
+    v.amountLc != null && n(v.amountLc) > 0 ? round4(n(v.amountLc)) : round4(amount * rate);
+
+  // Party account currency (Minerva SUB.SCURRID) vs voucher doc currency.
+  const partyCurr = await executeQuerySingle<{
+    currency_id: string | null;
+    currency_code: string | null;
+    exchange_rate: number | null;
+  }>(
+    `SELECT a.currency_id, c.code AS currency_code, c.exchange_rate
+     FROM accounts a
+     LEFT JOIN currencies c ON c.id = a.currency_id
+     WHERE a.id = ? LIMIT 1`,
+    [party.id]
+  );
+  const docCode = (v.currencyCode || '').toUpperCase() || null;
+  const partyCode = (partyCurr?.currency_code || '').toUpperCase() || null;
+  const partyExRate =
+    partyCurr?.exchange_rate != null && Number(partyCurr.exchange_rate) > 0
+      ? Number(partyCurr.exchange_rate)
+      : 1;
+
+  // Financial FC stays in doc currency (Minerva STOTAL1 / STOTAL2).
+  // amountFin = STOTAL1; when omitted with amount2, default STOTAL1 = AMOUNT − STOTAL2.
+  let finFc1: number;
+  if (v.amountFin != null && n(v.amountFin) > 0) {
+    finFc1 = round4(n(v.amountFin));
+  } else if (amount2 > 0) {
+    finFc1 = round4(amount - amount2);
+  } else {
+    finFc1 = amount;
+  }
+  if (finFc1 <= 0) {
+    throw Object.assign(new Error('Financial amount (STOTAL1) must be > 0'), { status: 400 });
+  }
+  const finFc2 = amount2;
+  const partyFc = partyFcFromMinervaRules({
+    amount,
+    docCode,
+    partyCode,
+    currRate: rate,
+    rate2,
+    partyExchangeRate: partyExRate,
+  });
+  // LC: party = AMOUNT×CURRVAL; financial = STOTALn×CURRVAL (balances when amounts align).
+  const partyLc = amountLc;
+  const finLc1 = round4(finFc1 * rate);
+  const finLc2 = round4(finFc2 * rate);
 
   // Keep header in sync with what we post (Minerva CURRVAL / LC).
   await executeQuery(
     `UPDATE vouchers SET amount = ?, curr_value = COALESCE(curr_value, ?), amount_lc = ?,
       curr_rate = COALESCE(curr_rate, ?), rate2 = COALESCE(rate2, ?) WHERE id = ?`,
-    [amount, amount, amountLc, rate, rate, id]
+    [amount, amount, amountLc, rate, rate2, id]
   );
 
   const entryDate = toMysqlDate(v.voucherDate) || toMysqlDate(new Date());
-  const journalLines = meta.partyDebit
-    ? [
-        { accountId: party.id, accountCode: party.code, debit: amount, credit: 0 },
-        { accountId: cash.id, accountCode: cash.code, debit: 0, credit: amount },
-      ]
-    : [
-        { accountId: cash.id, accountCode: cash.code, debit: amount, credit: 0 },
-        { accountId: party.id, accountCode: party.code, debit: 0, credit: amount },
-      ];
+  const mgroupId = await resolveDepartmentMgroupId(v.department);
+  const txnType = (v.transactionType || '').trim() || null;
+
+  type JLine = {
+    accountId: string;
+    accountCode: string;
+    debit: number;
+    credit: number;
+    debitLc: number;
+    creditLc: number;
+  };
+  const journalLines: JLine[] = [];
+  if (meta.partyDebit) {
+    // Payment family: Dr party / Cr financial(s)
+    journalLines.push({
+      accountId: party.id,
+      accountCode: party.code,
+      debit: partyFc,
+      credit: 0,
+      debitLc: partyLc,
+      creditLc: 0,
+    });
+    journalLines.push({
+      accountId: cash.id,
+      accountCode: cash.code,
+      debit: 0,
+      credit: finFc1,
+      debitLc: 0,
+      creditLc: finLc1,
+    });
+    if (cash2 && finFc2 > 0) {
+      journalLines.push({
+        accountId: cash2.id,
+        accountCode: cash2.code,
+        debit: 0,
+        credit: finFc2,
+        debitLc: 0,
+        creditLc: finLc2,
+      });
+    }
+  } else {
+    // Receipt family: Dr financial(s) / Cr party
+    journalLines.push({
+      accountId: cash.id,
+      accountCode: cash.code,
+      debit: finFc1,
+      credit: 0,
+      debitLc: finLc1,
+      creditLc: 0,
+    });
+    if (cash2 && finFc2 > 0) {
+      journalLines.push({
+        accountId: cash2.id,
+        accountCode: cash2.code,
+        debit: finFc2,
+        credit: 0,
+        debitLc: finLc2,
+        creditLc: 0,
+      });
+    }
+    journalLines.push({
+      accountId: party.id,
+      accountCode: party.code,
+      debit: 0,
+      credit: partyFc,
+      debitLc: 0,
+      creditLc: partyLc,
+    });
+  }
 
   const journalId = await postJournal({
     docType: meta.docType,
@@ -595,9 +799,12 @@ export async function postVoucher(id: string, postedBy?: string | null) {
     currencyId: v.currencyId,
     currencyCode: v.currencyCode,
     exchangeRate: rate,
+    exchangeRate2: rate2,
     postedBy,
     jobId: v.job,
     contactId: v.contact,
+    mgroupId,
+    transactionType: txnType,
     autoNo: v.docNo,
     lines: journalLines,
   });
