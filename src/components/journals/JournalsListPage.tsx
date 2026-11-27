@@ -30,6 +30,17 @@ const FORCE_VISIBLE = ['entryDate', 'transNo', 'accountCode', 'accountName', 'ne
 const FULL_TAKE = 0;
 const HEAVY_ROWS = 5_000;
 
+/**
+ * In-place replace for ArrayStore's backing array.
+ * Never `splice(0, n, ...rows)` — spreading ≥~100k rows throws
+ * "too many function arguments" / Maximum call stack size exceeded.
+ */
+function replaceArrayContents(target: any[], next: any[]) {
+  const n = next.length;
+  for (let i = 0; i < n; i++) target[i] = next[i];
+  target.length = n;
+}
+
 function toYmd(d: Date | null): string | null {
   if (!d || Number.isNaN(d.getTime())) return null;
   const y = d.getFullYear();
@@ -101,7 +112,7 @@ export function JournalsListPage() {
       });
       if (seq !== loadSeq.current) return;
       const rows = res.rows || [];
-      storeDataRef.current.splice(0, storeDataRef.current.length, ...rows);
+      replaceArrayContents(storeDataRef.current, rows);
       setTotalCount(res.totalCount || rows.length);
       const ms = Math.round(performance.now() - t0);
       if (rows.length >= 10_000) {
@@ -122,7 +133,7 @@ export function JournalsListPage() {
     } catch (e: any) {
       if (seq !== loadSeq.current) return;
       toast.error(e.message || 'Failed to load journals');
-      storeDataRef.current.splice(0, storeDataRef.current.length);
+      storeDataRef.current.length = 0;
       setTotalCount(0);
       seededRef.current = true;
       setGridSeeded(true);
