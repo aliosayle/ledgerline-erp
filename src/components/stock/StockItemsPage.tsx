@@ -21,6 +21,9 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { subscribeStockOp } from '../../lib/stockOpBus';
+import { StockOpModal } from './StockOpModal';
+import type { StockDocType } from './StockDocumentsPage';
 
 const STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
 const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
@@ -34,6 +37,7 @@ export function StockItemsPage() {
   const [movements, setMovements] = useState<any[]>([]);
   const [sites, setSites] = useState<any[]>([]);
   const [pending, setPending] = useState<any[]>([]);
+  const [opModal, setOpModal] = useState<StockDocType | null>(null);
   const gridRef = useRef<DataGridRef>(null);
 
   const {
@@ -89,6 +93,11 @@ export function StockItemsPage() {
     void load();
   }, [load]);
 
+  useEffect(() => subscribeStockOp((docType) => {
+    setTab('list');
+    setOpModal(docType);
+  }), []);
+
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
   }, [pinned, applyPinToGrid, rows]);
@@ -119,7 +128,13 @@ export function StockItemsPage() {
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col erp-grid-host">
+    <div className="relative flex h-full min-h-0 flex-col erp-grid-host">
+      <StockOpModal
+        open={Boolean(opModal)}
+        docType={opModal || 'stock_adjust_in'}
+        onClose={() => setOpModal(null)}
+        onPosted={() => void load()}
+      />
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-1.5 text-sm">
         {(
           [

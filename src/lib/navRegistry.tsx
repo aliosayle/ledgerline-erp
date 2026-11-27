@@ -29,7 +29,6 @@ import { AuditLogsPage } from '../components/admin/AuditLogsPage';
 import { CurrenciesPage } from '../components/currencies/CurrenciesPage';
 import { AccountsPage } from '../components/accounts/AccountsPage';
 import { StockItemsPage } from '../components/stock/StockItemsPage';
-import { StockDocumentsPage } from '../components/stock/StockDocumentsPage';
 import { JournalsListPage } from '../components/journals/JournalsListPage';
 import {
   JobsPage,
@@ -190,7 +189,8 @@ export const mainNavItems: NavItem[] = [
         path: '/stock/ops/transfer',
         label: 'Transfer',
         icon: ArrowLeftRight,
-        component: <StockDocumentsPage docType="stock_transfer" startNew />,
+        // Sidebar intercepts → Items tab + StockOpModal (not a separate page).
+        component: <StockItemsPage />,
         requiredPermissions: ['stock:write', 'stock:read'],
       },
       {
@@ -198,7 +198,7 @@ export const mainNavItems: NavItem[] = [
         path: '/stock/ops/adjust-in',
         label: 'Adjust In',
         icon: PlusCircle,
-        component: <StockDocumentsPage docType="stock_adjust_in" startNew />,
+        component: <StockItemsPage />,
         requiredPermissions: ['stock:write', 'stock:read'],
       },
       {
@@ -206,7 +206,7 @@ export const mainNavItems: NavItem[] = [
         path: '/stock/ops/adjust-out',
         label: 'Adjust Out',
         icon: MinusCircle,
-        component: <StockDocumentsPage docType="stock_adjust_out" startNew />,
+        component: <StockItemsPage />,
         requiredPermissions: ['stock:write', 'stock:read'],
       },
       {
@@ -214,7 +214,7 @@ export const mainNavItems: NavItem[] = [
         path: '/stock/ops/opening',
         label: 'Opening Qty',
         icon: CircleDot,
-        component: <StockDocumentsPage docType="stock_opening" startNew />,
+        component: <StockItemsPage />,
         requiredPermissions: ['stock:write', 'stock:read'],
       },
     ],

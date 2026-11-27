@@ -4,8 +4,10 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useTabs } from '../../contexts/TabContext';
 import { useSidebar } from '../../contexts/SidebarContext';
 import { mainNavItems, settingsNavItems, type NavChild, type NavItem } from '../../lib/navRegistry';
+import { requestStockOp, stockOpFromPath } from '../../lib/stockOpBus';
 import { cn } from '../../lib/utils';
 import { AtlasMark, AtlasWordmark } from '../brand/AtlasMark';
+import { StockItemsPage } from '../stock/StockItemsPage';
 
 export function Sidebar() {
   const { hasAnyPermission, isAdmin, user, logout } = useAuth();
@@ -32,13 +34,25 @@ export function Sidebar() {
     !searching || label.toLowerCase().includes(q) || path.toLowerCase().includes(q);
 
   const openLink = (item: { path: string; label: string; component: ReactNode }) => {
+    // Stock ops: keep Items grid tab and open a draggable modal over it.
+    const stockOp = stockOpFromPath(item.path);
+    if (stockOp) {
+      addTab({
+        title: 'Items',
+        path: '/stock',
+        component: <StockItemsPage />,
+        closable: true,
+      });
+      window.setTimeout(() => requestStockOp(stockOp), 60);
+      return;
+    }
     addTab({
       title: item.label,
       path: item.path,
       component: item.component,
       closable: item.path !== '/dashboard',
       // Sidebar document ops remount so startNew form shows again.
-      remount: item.path.startsWith('/accounts/ops/') || item.path.startsWith('/stock/ops/'),
+      remount: item.path.startsWith('/accounts/ops/'),
     });
   };
 
