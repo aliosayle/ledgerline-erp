@@ -314,6 +314,37 @@ class ApiService {
     );
   }
 
+  getMasters(kind: 'jobs' | 'departments' | 'contacts' | 'transaction_scopes') {
+    return this.request<{ success: boolean; data: any[] }>(
+      `/masters/${encodeURIComponent(kind)}`
+    );
+  }
+
+  createMaster(kind: 'jobs' | 'departments' | 'contacts' | 'transaction_scopes', body: any) {
+    return this.request<{ success: boolean; data: any }>(`/masters/${encodeURIComponent(kind)}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  updateMaster(
+    kind: 'jobs' | 'departments' | 'contacts' | 'transaction_scopes',
+    id: string,
+    body: any
+  ) {
+    return this.request<{ success: boolean; data: any }>(
+      `/masters/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+
+  deleteMaster(kind: 'jobs' | 'departments' | 'contacts' | 'transaction_scopes', id: string) {
+    return this.request<{ success: boolean }>(
+      `/masters/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  }
+
   getVouchers(opts?: { partyAccountId?: string | null; docType?: string | null; limit?: number }) {
     const params = new URLSearchParams();
     if (opts?.partyAccountId) params.set('partyAccountId', opts.partyAccountId);

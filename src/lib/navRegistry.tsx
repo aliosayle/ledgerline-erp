@@ -12,6 +12,10 @@ import {
   Receipt,
   Wallet,
   NotebookPen,
+  Briefcase,
+  Building2,
+  Contact,
+  Tags,
 } from 'lucide-react';
 import { Dashboard } from '../components/dashboard/Dashboard';
 import { UsersPage } from '../components/users/UsersPage';
@@ -20,6 +24,12 @@ import { AuditLogsPage } from '../components/admin/AuditLogsPage';
 import { CurrenciesPage } from '../components/currencies/CurrenciesPage';
 import { AccountsPage } from '../components/accounts/AccountsPage';
 import { StockItemsPage } from '../components/stock/StockItemsPage';
+import {
+  JobsPage,
+  DepartmentsPage,
+  ContactsPage,
+  TransactionScopesPage,
+} from '../components/masters/VoucherMasterPage';
 import { ACCOUNT_OP_GROUPS, type AccountOpId } from './accountOperations';
 import { accountOpComponent, accountOpPath } from './accountOpNav';
 import type { Permission } from '../types';
@@ -108,6 +118,34 @@ export const mainNavItems: NavItem[] = [
     label: 'Currencies',
     requiredPermissions: ['currencies:read'],
     component: <CurrenciesPage />,
+  },
+  {
+    path: '/jobs',
+    icon: Briefcase,
+    label: 'Jobs',
+    requiredPermissions: ['masters:read', 'accounts:read'],
+    component: <JobsPage />,
+  },
+  {
+    path: '/departments',
+    icon: Building2,
+    label: 'Departments',
+    requiredPermissions: ['masters:read', 'accounts:read'],
+    component: <DepartmentsPage />,
+  },
+  {
+    path: '/contacts',
+    icon: Contact,
+    label: 'Contacts',
+    requiredPermissions: ['masters:read', 'accounts:read'],
+    component: <ContactsPage />,
+  },
+  {
+    path: '/transaction-scopes',
+    icon: Tags,
+    label: 'Transaction',
+    requiredPermissions: ['masters:read', 'accounts:read'],
+    component: <TransactionScopesPage />,
   },
   {
     path: '/accounts',
