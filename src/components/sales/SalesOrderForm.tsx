@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, { Column, Editing, Lookup } from 'devextreme-react/data-grid';
+import type { DataGridRef } from 'devextreme-react/data-grid';
 import SelectBox from 'devextreme-react/select-box';
 import DateBox from 'devextreme-react/date-box';
 import NumberBox from 'devextreme-react/number-box';
@@ -19,6 +20,7 @@ import {
   confirmLineDeleteIfNeeded,
   handleLinesArrowKey,
   isStockLineEmpty,
+  normalizeStockCode,
   prepareLinesFilterEditors,
   stockLineDisplayValue,
   stockLookupDisplayExpr,
@@ -38,7 +40,7 @@ function blankLine(n: number): SalesOrderLine {
     lineNo: n,
     itemCode: '',
     description: '',
-    qty: 0,
+    qty: 1,
     frac: 0,
     pack: 1,
     price: 0,
@@ -151,6 +153,9 @@ export function SalesOrderForm({
     status: 'draft' as SalesOrder['status'],
   });
   const [lines, setLines] = useState<SalesOrderLine[]>([blankLine(1)]);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
+  const linesGridRef = useRef<DataGridRef>(null);
   const stockCacheRef = useRef(new Map<string, StockItem>());
 
   const isPosted = Boolean(postedJournalId);
@@ -168,14 +173,27 @@ export function SalesOrderForm({
     }
   }, []);
 
+  const syncLine = useCallback((lineNo: number, patch: Partial<SalesOrderLine>) => {
+    setLines((prev) => {
+      const next = prev.map((l) => (l.lineNo === lineNo ? recalcLine({ ...l, ...patch }) : l));
+      linesRef.current = next;
+      return next;
+    });
+  }, []);
+
   const applyStockToLine = useCallback(
-    (rowData: Record<string, unknown>, itemCode: string | null | undefined) => {
-      const code = String(itemCode || '').trim();
+    (rowData: Record<string, unknown>, itemCode: unknown) => {
+      const code = normalizeStockCode(itemCode);
+      const lineNo = Number(rowData.lineNo) || 0;
       rowData.itemCode = code;
       if (!code) {
         rowData.description = '';
+        if (lineNo) syncLine(lineNo, { itemCode: '', description: '' });
         return;
       }
+      // Selecting a stock item must produce a postable line (qty defaults to 1).
+      if (!(Number(rowData.qty) > 0)) rowData.qty = 1;
+
       const apply = (item: StockItem) => {
         rowData.description = item.description || '';
         rowData.price = Number(item.price) || 0;
@@ -184,31 +202,46 @@ export function SalesOrderForm({
         if (item.warehouse) rowData.warehouse = item.warehouse;
       };
       const cached = stockCacheRef.current.get(code);
-      if (cached) {
-        apply(cached);
-        return;
+      if (cached) apply(cached);
+
+      if (lineNo) {
+        syncLine(lineNo, {
+          itemCode: code,
+          description: String(rowData.description || ''),
+          qty: Number(rowData.qty) || 1,
+          price: Number(rowData.price) || 0,
+          vatPct: Number(rowData.vatPct) || 0,
+          pack: Number(rowData.pack) || 1,
+          warehouse: String(rowData.warehouse || ''),
+        });
       }
+
+      if (cached) return;
       void apiService.getStockItemByCode(code).then((r) => {
         const item = r.data as StockItem;
         if (!item?.itemCode) return;
         stockCacheRef.current.set(item.itemCode, item);
-        setLines((prev) =>
-          prev.map((l) =>
-            l.itemCode === code
+        setLines((prev) => {
+          const next = prev.map((l) =>
+            l.itemCode === code || (lineNo && l.lineNo === lineNo)
               ? recalcLine({
                   ...l,
+                  itemCode: code,
                   description: item.description || '',
+                  qty: Number(l.qty) > 0 ? l.qty : 1,
                   price: Number(item.price) || l.price,
                   vatPct: Number(item.vatPct) || l.vatPct,
                   pack: item.pack != null && Number(item.pack) > 0 ? Number(item.pack) : l.pack,
                   warehouse: item.warehouse || l.warehouse,
                 })
               : l
-          )
-        );
+          );
+          linesRef.current = next;
+          return next;
+        });
       });
     },
-    []
+    [syncLine]
   );
 
   const stockStore = useMemo(
@@ -361,7 +394,12 @@ export function SalesOrderForm({
       toast.error('Select a customer account');
       return null;
     }
-    const payloadLines = lines
+    try {
+      await linesGridRef.current?.instance()?.saveEditData?.();
+    } catch {
+      /* ignore flush errors — linesRef is the source of truth */
+    }
+    const payloadLines = linesRef.current
       .filter((l) => l.itemCode?.trim())
       .map((l, i) => {
         const r = recalcLine(l);
@@ -632,6 +670,7 @@ export function SalesOrderForm({
 
       <div className="atlas-so-body">
         <DataGrid
+          ref={linesGridRef}
           dataSource={lines}
           keyExpr="lineNo"
           height="100%"
@@ -647,12 +686,20 @@ export function SalesOrderForm({
           onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
           onRowUpdated={(e) => {
             const updated = recalcLine(e.data as SalesOrderLine);
-            setLines((prev) => prev.map((l) => (l.lineNo === updated.lineNo ? updated : l)));
+            setLines((prev) => {
+              const next = prev.map((l) => (l.lineNo === updated.lineNo ? updated : l));
+              linesRef.current = next;
+              return next;
+            });
           }}
           onRowInserted={(e) => {
-            const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
+            const nextNo = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
             const row = recalcLine({ ...blankLine(nextNo), ...(e.data as SalesOrderLine), lineNo: nextNo });
-            setLines((prev) => [...prev, row]);
+            setLines((prev) => {
+              const next = [...prev, row];
+              linesRef.current = next;
+              return next;
+            });
           }}
           onRowRemoving={(e) => {
             if (!confirmLineDeleteIfNeeded(isStockLineEmpty(e.data as SalesOrderLine))) {
@@ -663,7 +710,9 @@ export function SalesOrderForm({
             const id = (e.data as SalesOrderLine).lineNo;
             setLines((prev) => {
               const next = prev.filter((l) => l.lineNo !== id);
-              return next.length ? next : [blankLine(1)];
+              const out = next.length ? next : [blankLine(1)];
+              linesRef.current = out;
+              return out;
             });
           }}
         >

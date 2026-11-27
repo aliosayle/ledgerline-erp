@@ -154,6 +154,27 @@ export async function ensureVoucherMastersSchema() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 
+  // Unique non-null codes for jobs/departments/contacts (MySQL allows multiple NULLs).
+  // Empty strings are normalized to NULL so Minerva blanks do not collide.
+  for (const [table, indexName] of [
+    ['jobs', 'uq_jobs_code'],
+    ['departments', 'uq_departments_code'],
+    ['contacts', 'uq_contacts_code'],
+  ] as const) {
+    await executeQuery(
+      `UPDATE ${table} SET code = NULL WHERE code IS NOT NULL AND TRIM(code) = ''`
+    );
+    const hasIdx = await executeQuerySingle<{ ok: number }>(
+      `SELECT 1 AS ok FROM information_schema.statistics
+       WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?
+       LIMIT 1`,
+      [table, indexName]
+    );
+    if (!hasIdx) {
+      await executeQuery(`ALTER TABLE ${table} ADD UNIQUE KEY ${indexName} (code)`);
+    }
+  }
+
   // Permissions (idempotent)
   for (const [name, description, resource, action] of [
     ['masters:read', 'Read voucher masters', 'masters', 'read'],
@@ -182,6 +203,45 @@ export async function ensureVoucherMastersSchema() {
 
 function isKind(v: string): v is MasterKind {
   return v in TABLES;
+}
+
+/** Empty / whitespace → null so UNIQUE(code) allows many blank Minerva rows. */
+function normalizeMasterCode(raw: unknown): string | null {
+  if (raw == null) return null;
+  const code = String(raw).trim();
+  return code ? code : null;
+}
+
+async function assertUniqueMasterCode(
+  kind: MasterKind,
+  code: string | null,
+  excludeId?: string | null
+) {
+  if (!code) return;
+  const table = TABLES[kind];
+  const row = excludeId
+    ? await executeQuerySingle<{ id: string }>(
+        `SELECT id FROM ${table} WHERE code = ? AND id <> ? LIMIT 1`,
+        [code, excludeId]
+      )
+    : await executeQuerySingle<{ id: string }>(
+        `SELECT id FROM ${table} WHERE code = ? LIMIT 1`,
+        [code]
+      );
+  if (row) {
+    throw Object.assign(new Error('Code already exists'), { status: 400 });
+  }
+}
+
+function rethrowDuplicateCode(err: any): never {
+  if (err?.status) throw err;
+  const msg = String(err?.sqlMessage || err?.message || '');
+  if (err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062) {
+    if (/code/i.test(msg) || /uq_.*_code/i.test(msg)) {
+      throw Object.assign(new Error('Code already exists'), { status: 400 });
+    }
+  }
+  throw err;
 }
 
 export async function listMasters(kind: string) {
@@ -226,89 +286,98 @@ export async function createMaster(kind: string, data: any) {
   const id = uuidv4();
   const name = String(data.name || data.code || '').trim();
   if (!name) throw Object.assign(new Error('Name is required'), { status: 400 });
-  const code = data.code != null ? String(data.code).trim() : null;
   const notes = data.notes || null;
   const isActive = data.isActive !== false && data.isActive !== 0;
   const sourceId = data.sourceId != null ? String(data.sourceId) : null;
   const sourceSystem = data.sourceSystem || null;
 
-  if (kind === 'jobs') {
-    await executeQuery(
-      `INSERT INTO jobs
-        (id, code, name, notes, budget_income, budget_expense, start_date, end_date, perc,
-         is_active, source_id, source_system)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id,
-        code,
-        name,
-        notes,
-        data.budgetIncome ?? null,
-        data.budgetExpense ?? null,
-        data.startDate || null,
-        data.endDate || null,
-        data.perc ?? null,
-        isActive,
-        sourceId,
-        sourceSystem,
-      ]
-    );
-  } else if (kind === 'departments') {
-    await executeQuery(
-      `INSERT INTO departments
-        (id, code, name, notes, budget_income, budget_expense, perc, cat1, cat2, cat3,
-         is_active, source_id, source_system)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id,
-        code,
-        name,
-        notes,
-        data.budgetIncome ?? null,
-        data.budgetExpense ?? null,
-        data.perc ?? null,
-        data.cat1 || null,
-        data.cat2 || null,
-        data.cat3 || null,
-        isActive,
-        sourceId,
-        sourceSystem,
-      ]
-    );
-  } else if (kind === 'contacts') {
-    await executeQuery(
-      `INSERT INTO contacts
-        (id, code, name, company, job_descr, work_phone, home_phone, cell, email,
-         address1, address2, fax, po_box, notes, is_active, source_id, source_system)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id,
-        code,
-        name,
-        data.company || null,
-        data.jobDescr || null,
-        data.workPhone || null,
-        data.homePhone || null,
-        data.cell || null,
-        data.email || null,
-        data.address1 || null,
-        data.address2 || null,
-        data.fax || null,
-        data.poBox || null,
-        notes,
-        isActive,
-        sourceId,
-        sourceSystem,
-      ]
-    );
-  } else {
-    const scopeCode = String(data.code || name).trim().toUpperCase();
-    await executeQuery(
-      `INSERT INTO transaction_scopes
-        (id, code, name, notes, is_active, source_id, source_system)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, scopeCode, name, notes, isActive, sourceId, sourceSystem]
-    );
+  try {
+    if (kind === 'transaction_scopes') {
+      const scopeCode = String(data.code || name).trim().toUpperCase();
+      if (!scopeCode) throw Object.assign(new Error('Code is required'), { status: 400 });
+      await assertUniqueMasterCode(kind, scopeCode);
+      await executeQuery(
+        `INSERT INTO transaction_scopes
+          (id, code, name, notes, is_active, source_id, source_system)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, scopeCode, name, notes, isActive, sourceId, sourceSystem]
+      );
+    } else {
+      const code = normalizeMasterCode(data.code);
+      await assertUniqueMasterCode(kind, code);
+      if (kind === 'jobs') {
+        await executeQuery(
+          `INSERT INTO jobs
+            (id, code, name, notes, budget_income, budget_expense, start_date, end_date, perc,
+             is_active, source_id, source_system)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            code,
+            name,
+            notes,
+            data.budgetIncome ?? null,
+            data.budgetExpense ?? null,
+            data.startDate || null,
+            data.endDate || null,
+            data.perc ?? null,
+            isActive,
+            sourceId,
+            sourceSystem,
+          ]
+        );
+      } else if (kind === 'departments') {
+        await executeQuery(
+          `INSERT INTO departments
+            (id, code, name, notes, budget_income, budget_expense, perc, cat1, cat2, cat3,
+             is_active, source_id, source_system)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            code,
+            name,
+            notes,
+            data.budgetIncome ?? null,
+            data.budgetExpense ?? null,
+            data.perc ?? null,
+            data.cat1 || null,
+            data.cat2 || null,
+            data.cat3 || null,
+            isActive,
+            sourceId,
+            sourceSystem,
+          ]
+        );
+      } else {
+        await executeQuery(
+          `INSERT INTO contacts
+            (id, code, name, company, job_descr, work_phone, home_phone, cell, email,
+             address1, address2, fax, po_box, notes, is_active, source_id, source_system)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            code,
+            name,
+            data.company || null,
+            data.jobDescr || null,
+            data.workPhone || null,
+            data.homePhone || null,
+            data.cell || null,
+            data.email || null,
+            data.address1 || null,
+            data.address2 || null,
+            data.fax || null,
+            data.poBox || null,
+            notes,
+            isActive,
+            sourceId,
+            sourceSystem,
+          ]
+        );
+      }
+    }
+  } catch (err) {
+    rethrowDuplicateCode(err);
   }
 
   const row = await executeQuerySingle(`SELECT * FROM ${TABLES[kind]} WHERE id = ?`, [id]);
@@ -355,8 +424,14 @@ export async function updateMaster(kind: string, id: string, data: any) {
     if (data[k] !== undefined) {
       fields.push(`${col} = ?`);
       let val = data[k];
-      if (k === 'code' && kind === 'transaction_scopes' && typeof val === 'string') {
-        val = val.toUpperCase();
+      if (k === 'code') {
+        if (kind === 'transaction_scopes') {
+          val = String(val || '').trim().toUpperCase();
+          if (!val) throw Object.assign(new Error('Code is required'), { status: 400 });
+        } else {
+          val = normalizeMasterCode(val);
+        }
+        await assertUniqueMasterCode(kind, val, id);
       }
       if (k === 'isActive') val = val ? 1 : 0;
       params.push(val);
@@ -364,7 +439,11 @@ export async function updateMaster(kind: string, id: string, data: any) {
   }
   if (fields.length) {
     params.push(id);
-    await executeQuery(`UPDATE ${table} SET ${fields.join(', ')} WHERE id = ?`, params);
+    try {
+      await executeQuery(`UPDATE ${table} SET ${fields.join(', ')} WHERE id = ?`, params);
+    } catch (err) {
+      rethrowDuplicateCode(err);
+    }
   }
   const row = await executeQuerySingle(`SELECT * FROM ${table} WHERE id = ?`, [id]);
   return mapRow(kind, row);

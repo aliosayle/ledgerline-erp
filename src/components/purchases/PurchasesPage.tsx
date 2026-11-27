@@ -27,6 +27,7 @@ import {
   confirmLineDeleteIfNeeded,
   handleLinesArrowKey,
   isStockLineEmpty,
+  normalizeStockCode,
   prepareLinesFilterEditors,
   stockLineDisplayValue,
   stockLookupDisplayExpr,
@@ -64,7 +65,7 @@ function blankLine(n: number) {
     lineNo: n,
     itemCode: '',
     description: '',
-    qty: 0,
+    qty: 1,
     frac: 0,
     pack: 1,
     price: 0,
@@ -157,6 +158,9 @@ export function PurchasesPage({
     postedJournalId: null as string | null,
   });
   const [lines, setLines] = useState([blankLine(1)]);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
+  const linesGridRef = useRef<DataGridRef>(null);
 
   const {
     layoutReady,
@@ -266,42 +270,75 @@ export function PurchasesPage({
     []
   );
 
-  const applyStockToLine = useCallback((rowData: Record<string, unknown>, itemCode: string | null | undefined) => {
-    const code = String(itemCode || '').trim();
-    rowData.itemCode = code;
-    if (!code) {
-      rowData.description = '';
-      return;
-    }
-    const item = stockCacheRef.current.get(code);
-    if (!item) {
+  const syncLine = useCallback((lineNo: number, patch: Record<string, unknown>) => {
+    setLines((prev) => {
+      const next = prev.map((l) => (l.lineNo === lineNo ? recalc({ ...l, ...patch }) : l));
+      linesRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const applyStockToLine = useCallback(
+    (rowData: Record<string, unknown>, itemCode: unknown) => {
+      const code = normalizeStockCode(itemCode);
+      const lineNo = Number(rowData.lineNo) || 0;
+      rowData.itemCode = code;
+      if (!code) {
+        rowData.description = '';
+        if (lineNo) syncLine(lineNo, { itemCode: '', description: '' });
+        return;
+      }
+      if (!(Number(rowData.qty) > 0)) rowData.qty = 1;
+
+      const apply = (item: StockItem) => {
+        rowData.description = item.description || '';
+        rowData.price = Number(item.price) || 0;
+        rowData.vatPct = Number(item.vatPct) || 0;
+        if (item.pack != null && Number(item.pack) > 0) rowData.pack = Number(item.pack);
+        if (item.warehouse) rowData.warehouse = item.warehouse;
+      };
+      const cached = stockCacheRef.current.get(code);
+      if (cached) apply(cached);
+
+      if (lineNo) {
+        syncLine(lineNo, {
+          itemCode: code,
+          description: String(rowData.description || ''),
+          qty: Number(rowData.qty) || 1,
+          price: Number(rowData.price) || 0,
+          vatPct: Number(rowData.vatPct) || 0,
+          pack: Number(rowData.pack) || 1,
+          warehouse: String(rowData.warehouse || ''),
+        });
+      }
+
+      if (cached) return;
       void apiService.getStockItemByCode(code).then((r) => {
         const fetched = r.data as StockItem;
         if (!fetched?.itemCode) return;
         stockCacheRef.current.set(fetched.itemCode, fetched);
-        setLines((prev) =>
-          prev.map((l) =>
-            l.itemCode === code
-              ? {
+        setLines((prev) => {
+          const next = prev.map((l) =>
+            l.itemCode === code || (lineNo && l.lineNo === lineNo)
+              ? recalc({
                   ...l,
+                  itemCode: code,
                   description: fetched.description || '',
+                  qty: Number(l.qty) > 0 ? l.qty : 1,
                   price: Number(fetched.price) || l.price,
                   vatPct: Number(fetched.vatPct) || l.vatPct,
                   pack: fetched.pack != null && Number(fetched.pack) > 0 ? Number(fetched.pack) : l.pack,
                   warehouse: fetched.warehouse || l.warehouse,
-                }
+                })
               : l
-          )
-        );
+          );
+          linesRef.current = next;
+          return next;
+        });
       });
-      return;
-    }
-    rowData.description = item.description || '';
-    rowData.price = Number(item.price) || 0;
-    rowData.vatPct = Number(item.vatPct) || 0;
-    if (item.pack != null && Number(item.pack) > 0) rowData.pack = Number(item.pack);
-    if (item.warehouse) rowData.warehouse = item.warehouse;
-  }, []);
+    },
+    [syncLine]
+  );
 
   const accountStore = useMemo(
     () =>
@@ -395,6 +432,11 @@ export function PurchasesPage({
     setSaving(true);
     setPosting(true);
     try {
+      try {
+        await linesGridRef.current?.instance()?.saveEditData?.();
+      } catch {
+        /* linesRef is source of truth */
+      }
       const body = {
         docType,
         supplierAccountId: supplierId,
@@ -408,7 +450,9 @@ export function PurchasesPage({
         invAccountId: header.invAccountId || null,
         vatAccountId: header.vatAccountId || null,
         note: header.note || null,
-        lines: lines.filter((l) => l.itemCode?.trim()).map((l, i) => ({ ...recalc(l), lineNo: i + 1 })),
+        lines: linesRef.current
+          .filter((l) => l.itemCode?.trim())
+          .map((l, i) => ({ ...recalc(l), lineNo: i + 1 })),
       };
       const res = editingId
         ? await apiService.updatePurchaseOrder(editingId, body)
@@ -610,6 +654,7 @@ export function PurchasesPage({
 
         <div className="atlas-so-body">
           <DataGrid
+            ref={linesGridRef}
             dataSource={lines}
             keyExpr="lineNo"
             height="100%"
@@ -625,11 +670,19 @@ export function PurchasesPage({
             onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
             onRowUpdated={(e) => {
               const updated = recalc(e.data);
-              setLines((prev) => prev.map((l) => (l.lineNo === updated.lineNo ? updated : l)));
+              setLines((prev) => {
+                const next = prev.map((l) => (l.lineNo === updated.lineNo ? updated : l));
+                linesRef.current = next;
+                return next;
+              });
             }}
             onRowInserted={(e) => {
-              const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
-              setLines((prev) => [...prev, recalc({ ...blankLine(nextNo), ...e.data, lineNo: nextNo })]);
+              const nextNo = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
+              setLines((prev) => {
+                const next = [...prev, recalc({ ...blankLine(nextNo), ...e.data, lineNo: nextNo })];
+                linesRef.current = next;
+                return next;
+              });
             }}
             onRowRemoving={(e) => {
               if (!confirmLineDeleteIfNeeded(isStockLineEmpty(e.data))) {
@@ -639,7 +692,9 @@ export function PurchasesPage({
             onRowRemoved={(e) =>
               setLines((prev) => {
                 const next = prev.filter((l) => l.lineNo !== e.data.lineNo);
-                return next.length ? next : [blankLine(1)];
+                const out = next.length ? next : [blankLine(1)];
+                linesRef.current = out;
+                return out;
               })
             }
           >

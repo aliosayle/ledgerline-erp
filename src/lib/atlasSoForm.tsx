@@ -85,6 +85,16 @@ export function atlasSoAddLineHeader(
   );
 }
 
+/** Normalize Lookup setCellValue payloads (string key or full stock row). */
+export function normalizeStockCode(value: unknown): string {
+  if (value == null || value === '') return '';
+  if (typeof value === 'object') {
+    const row = value as { itemCode?: string | null };
+    return String(row.itemCode || '').trim();
+  }
+  return String(value).trim();
+}
+
 /** Display label for stock ITEM cells / lookup rows: "CODE — Description". */
 export function formatStockItemLabel(
   itemCode?: string | null,
