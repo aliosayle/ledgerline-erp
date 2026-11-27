@@ -1,6 +1,6 @@
-import { Router, Response } from 'express';
-import { gzip } from 'zlib';
-import { promisify } from 'util';
+import { Router, Response, Request } from 'express';
+import { createGzip } from 'zlib';
+import { Readable } from 'stream';
 import {
   getJournalLedgerByJournalId,
   listJournalLedger,
@@ -10,9 +10,53 @@ import {
 import { authenticateToken, requirePermission } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 
-const gzipAsync = promisify(gzip);
 const router = Router();
 router.use(authenticateToken);
+
+/** Stream JSON so large Journals payloads never hit V8 max-string on stringify. */
+function sendJournalLedgerPayload(
+  req: Request,
+  res: Response,
+  data: { rows: unknown[]; totalCount: number }
+) {
+  const accept = String(req.headers['accept-encoding'] || '');
+  const wantGzip = /\bgzip\b/.test(accept);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Vary', 'Accept-Encoding');
+
+  const rows = data.rows;
+  let i = -1;
+  const readable = new Readable({
+    read() {
+      if (i < 0) {
+        i = 0;
+        this.push(`{"success":true,"totalCount":${Number(data.totalCount) || 0},"rows":[`);
+        return;
+      }
+      if (i >= rows.length) {
+        this.push(']}');
+        this.push(null);
+        return;
+      }
+      // Push in batches to keep the stream moving without tiny syscalls.
+      const batchEnd = Math.min(i + 256, rows.length);
+      let chunk = '';
+      for (; i < batchEnd; i++) {
+        if (i > 0) chunk += ',';
+        chunk += JSON.stringify(rows[i]);
+      }
+      this.push(chunk);
+    },
+  });
+
+  if (wantGzip && rows.length > 400) {
+    res.setHeader('Content-Encoding', 'gzip');
+    const gz = createGzip({ level: 1 });
+    readable.pipe(gz).pipe(res);
+    return;
+  }
+  readable.pipe(res);
+}
 
 router.get(
   '/',
@@ -23,28 +67,23 @@ router.get(
     const docTypeRaw = typeof req.query.docType === 'string' ? req.query.docType : '';
     const docType =
       docTypeRaw !== '' && !Number.isNaN(Number(docTypeRaw)) ? Number(docTypeRaw) : null;
+    // take=0 → full filtered window (Journals grid). Omitted → legacy default 100.
+    const takeRaw = req.query.take;
+    const take =
+      takeRaw === undefined || takeRaw === ''
+        ? 100
+        : Number(takeRaw);
     const data = await listJournalLedger({
       from: typeof req.query.from === 'string' ? req.query.from : null,
       to: typeof req.query.to === 'string' ? req.query.to : null,
       docType,
       q: typeof req.query.q === 'string' ? req.query.q : null,
       skip: req.query.skip ? Number(req.query.skip) : 0,
-      // Default 100 for legacy callers; Journals grid requests full window (≤250k).
-      take: req.query.take ? Number(req.query.take) : 100,
+      take,
       sortField: sortField || 'entryDate',
       sortOrder: sortDir === 'asc' ? 'asc' : 'desc',
     });
-    const body = JSON.stringify({ success: true, ...data });
-    const accept = String(req.headers['accept-encoding'] || '');
-    if (body.length > 256_000 && /\bgzip\b/.test(accept)) {
-      const buf = await gzipAsync(Buffer.from(body, 'utf8'));
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Vary', 'Accept-Encoding');
-      res.send(buf);
-      return;
-    }
-    res.type('json').send(body);
+    sendJournalLedgerPayload(req, res, data);
   })
 );
 

@@ -1,4 +1,4 @@
-import { executeQuery, executeQuerySingle } from '../database/connection';
+import { executeQuery, executeQuerySingle, pool } from '../database/connection';
 import {
   docTypeLabel,
   ensureAccountMovementsTable,
@@ -41,7 +41,7 @@ export async function ensureJournalLedgerIndexes(): Promise<void> {
 }
 
 function num(v: any, digits = 4): number {
-  const n = Number(v || 0);
+  const n = +v || 0;
   if (!Number.isFinite(n)) return 0;
   const f = 10 ** digits;
   return Math.round(n * f) / f;
@@ -102,59 +102,58 @@ function put(out: Record<string, unknown>, key: string, value: unknown) {
 
 /** Lean Journals grid row — omit nulls; Net replaces debit/credit in the list payload. */
 function mapLedgerRow(row: any, maps: NonNullable<typeof nameMaps>) {
-  const debit = num(row.debit);
-  const credit = num(row.credit);
-  const debitLc = num(row.debit_lc);
-  const creditLc = num(row.credit_lc);
-  const hasOther = row.debit2 != null || row.credit2 != null;
-  const debit2 = row.debit2 != null ? num(row.debit2) : 0;
-  const credit2 = row.credit2 != null ? num(row.credit2) : 0;
-  const accountId = row.account_id ? String(row.account_id) : '';
-  const accountCode = row.account_code || null;
-  const account2Code = row.account2_code || null;
-  const jobId = row.job_id || null;
-  const contactId = row.contact_id || null;
-  const departmentId = row.mgroup_id || null;
-  const toSiteId = row.to_site_id || null;
-
+  const debit = +row.debit || 0;
+  const credit = +row.credit || 0;
   const out: Record<string, unknown> = {
-    id: String(row.id),
-    journalId: String(row.journal_id),
+    id: '' + row.id,
+    journalId: '' + row.journal_id,
     net: num(debit - credit),
-    netLc: num(debitLc - creditLc),
-    isClosing: Boolean(row.is_closing),
+    netLc: num((+row.debit_lc || 0) - (+row.credit_lc || 0)),
+    isClosing: !!row.is_closing,
   };
   put(out, 'siteCode', row.site_code || null);
   put(out, 'entryDate', ymd(row.entry_date));
   put(out, 'valueDate', ymd(row.value_date));
   put(out, 'transNo', row.trans_no || null);
   put(out, 'refNo', row.ref_no || null);
-  put(out, 'accountCode', accountCode);
-  put(out, 'accountName', (accountId && maps.accountsById.get(accountId)) || null);
+  if (row.account_code) out.accountCode = row.account_code;
+  if (row.account_id) {
+    const name = maps.accountsById.get(String(row.account_id));
+    if (name) out.accountName = name;
+  }
   put(out, 'currencyCode', row.currency_code || null);
-  if (hasOther) out.other = num(debit2 - credit2);
+  if (row.debit2 != null || row.credit2 != null) {
+    out.other = num((+row.debit2 || 0) - (+row.credit2 || 0));
+  }
   if (row.vat_amt != null) out.vatAmt = num(row.vat_amt);
-  put(
-    out,
-    'departmentName',
-    departmentId ? maps.departments.get(String(departmentId)) || null : null
-  );
-  put(out, 'contactName', contactId ? maps.contacts.get(String(contactId)) || null : null);
-  put(out, 'jobName', jobId ? maps.jobs.get(String(jobId)) || null : null);
+  if (row.mgroup_id) {
+    const name = maps.departments.get(String(row.mgroup_id));
+    if (name) out.departmentName = name;
+  }
+  if (row.contact_id) {
+    const name = maps.contacts.get(String(row.contact_id));
+    if (name) out.contactName = name;
+  }
+  if (row.job_id) {
+    const name = maps.jobs.get(String(row.job_id));
+    if (name) out.jobName = name;
+  }
   put(out, 'note', row.note || null);
-  if (row.is_paid != null) out.isPaid = Boolean(row.is_paid);
+  if (row.is_paid != null) out.isPaid = !!row.is_paid;
   put(out, 'closingDate', ymd(row.closing_date));
   put(out, 'postedBy', row.posted_by || null);
   put(out, 'transactionType', row.transaction_type || null);
-  put(out, 'account2Code', account2Code);
-  put(
-    out,
-    'account2Name',
-    account2Code ? maps.accountsByCode.get(String(account2Code)) || null : null
-  );
-  put(out, 'toSiteName', toSiteId ? maps.departments.get(String(toSiteId)) || null : null);
+  if (row.account2_code) {
+    out.account2Code = row.account2_code;
+    const name = maps.accountsByCode.get(String(row.account2_code));
+    if (name) out.account2Name = name;
+  }
+  if (row.to_site_id) {
+    const name = maps.departments.get(String(row.to_site_id));
+    if (name) out.toSiteName = name;
+  }
   put(out, 'otherCurrencyCode', row.other_currency_code || null);
-  if (row.doc_type != null) out.docType = Number(row.doc_type);
+  if (row.doc_type != null) out.docType = +row.doc_type;
   put(out, 'docTypeLabel', row.doc_type_label || docTypeLabel(row.doc_type));
   put(out, 'autoNo', row.auto_no || null);
   return out;
@@ -198,15 +197,15 @@ const SORTABLE: Record<string, string> = {
   journalId: 'm.journal_id',
 };
 
+/** List projection only — skip unused exchange_rate / note2 / qty. */
 const SELECT_COLS = `
   m.id, m.journal_id, m.entry_date, m.value_date, m.trans_no, m.ref_no,
   m.account_id, m.account_code, m.account2_code, m.currency_code, m.other_currency_code,
   m.debit, m.credit, m.debit_lc, m.credit_lc, m.debit2, m.credit2,
-  m.exchange_rate, m.exchange_rate2,
   m.doc_type, m.doc_type_label,
   m.job_id, m.contact_id, m.mgroup_id, m.to_site_id, m.site_code,
-  m.note, m.note2, m.posted_by, m.transaction_type, m.is_closing, m.is_paid, m.closing_date,
-  m.auto_no, m.qty, m.vat_amt
+  m.note, m.posted_by, m.transaction_type, m.is_closing, m.is_paid, m.closing_date,
+  m.auto_no, m.vat_amt
 `;
 
 function buildWhere(opts: JournalLedgerQuery) {
@@ -243,41 +242,74 @@ function buildWhere(opts: JournalLedgerQuery) {
   };
 }
 
-/** Cap for one-shot Journals grid fetch (client-side paging). */
-export const JOURNAL_LEDGER_FULL_TAKE = 250_000;
+/**
+ * Soft ceiling only (DoS guard). `take=0` / negative = unlimited filtered set.
+ * Product model: load the whole date/type window client-side (no server paging).
+ */
+export const JOURNAL_LEDGER_SOFT_MAX = 5_000_000;
+
+function resolveTake(raw: number | undefined | null): { unlimited: boolean; take: number } {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n === 0 || n < 0) {
+    return { unlimited: true, take: JOURNAL_LEDGER_SOFT_MAX };
+  }
+  return { unlimited: false, take: Math.min(Math.max(Math.trunc(n), 1), JOURNAL_LEDGER_SOFT_MAX) };
+}
+
+/** pool.query is faster than prepared execute for large Journals scans. */
+async function queryRows<T = any>(sql: string, params: any[] = []): Promise<T[]> {
+  const [rows] = await pool.query(sql, params);
+  return (Array.isArray(rows) ? rows : [rows]) as T[];
+}
 
 export async function listJournalLedger(opts: JournalLedgerQuery) {
   await ensureJournalLedgerIndexes();
   const w = buildWhere(opts);
   const sortCol = SORTABLE[opts.sortField || ''] || 'm.entry_date';
   const sortDir = opts.sortOrder === 'asc' ? 'ASC' : 'DESC';
-  const take = Math.min(
-    Math.max(Number(opts.take) || 100, 1),
-    JOURNAL_LEDGER_FULL_TAKE
-  );
+  const { unlimited, take } = resolveTake(opts.take);
   const skip = Math.max(Number(opts.skip) || 0, 0);
 
   // Lean path: no SQL JOINs (collation CONVERT on masters was ~5× slower).
   // Resolve account / job / contact / depart names from in-memory maps.
-  const [countRow, rows, maps] = await Promise.all([
-    executeQuerySingle<{ cnt: number }>(
-      `SELECT COUNT(*) AS cnt FROM account_movements m ${w.whereSql}`,
-      w.params
-    ),
-    executeQuery(
-      `SELECT ${SELECT_COLS}
-       FROM account_movements m
-       ${w.whereSql}
-       ORDER BY ${sortCol} ${sortDir}, m.id ${sortDir}
-       LIMIT ? OFFSET ?`,
-      [...w.params, take, skip]
-    ),
-    loadNameMaps(),
-  ]);
+  const orderSql = `ORDER BY ${sortCol} ${sortDir}, m.id ${sortDir}`;
+
+  // Always LIMIT — mysql2 range scans with an explicit high LIMIT beat unbounded SELECTs.
+  const rowsPromise = queryRows(
+    `SELECT ${SELECT_COLS}
+     FROM account_movements m
+     ${w.whereSql}
+     ${orderSql}
+     LIMIT ? OFFSET ?`,
+    [...w.params, take, skip]
+  );
+  const mapsPromise = loadNameMaps();
+
+  // Full-window (take=0): totalCount = rows.length (skip separate COUNT).
+  // Limited page: COUNT so callers know if the window was truncated by take.
+  let rows: any[];
+  let totalCount: number;
+  let maps: NonNullable<typeof nameMaps>;
+  if (unlimited && skip === 0) {
+    [rows, maps] = await Promise.all([rowsPromise, mapsPromise]);
+    totalCount = rows.length;
+  } else {
+    const [countRow, rowResult, mapsResult] = await Promise.all([
+      executeQuerySingle<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM account_movements m ${w.whereSql}`,
+        w.params
+      ),
+      rowsPromise,
+      mapsPromise,
+    ]);
+    rows = rowResult;
+    maps = mapsResult;
+    totalCount = Number(countRow?.cnt || 0);
+  }
 
   return {
     rows: rows.map((r) => mapLedgerRow(r, maps)),
-    totalCount: Number(countRow?.cnt || 0),
+    totalCount,
   };
 }
 

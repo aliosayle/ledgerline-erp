@@ -26,8 +26,8 @@ import {
 
 const STORAGE_KEY = 'ledgerline-journals-list-grid-v2';
 const FORCE_VISIBLE = ['entryDate', 'transNo', 'accountCode', 'accountName', 'net'];
-/** Cap for one-shot journals fetch (matches API max). */
-const FULL_TAKE = 250_000;
+/** take=0 → API returns the full filtered window (no artificial 250k cap). */
+const FULL_TAKE = 0;
 const HEAVY_ROWS = 5_000;
 
 function toYmd(d: Date | null): string | null {
@@ -101,11 +101,6 @@ export function JournalsListPage() {
       });
       if (seq !== loadSeq.current) return;
       const rows = res.rows || [];
-      if ((res.totalCount || 0) > FULL_TAKE) {
-        toast.warning(
-          `Loaded ${FULL_TAKE.toLocaleString()} of ${Number(res.totalCount).toLocaleString()} lines — narrow the date range`
-        );
-      }
       storeDataRef.current.splice(0, storeDataRef.current.length, ...rows);
       setTotalCount(res.totalCount || rows.length);
       const ms = Math.round(performance.now() - t0);
