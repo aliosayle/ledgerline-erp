@@ -6,7 +6,7 @@ import DataGrid, {
   Item as GridItem,
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
-import CustomStore from 'devextreme/data/custom_store';
+import ArrayStore from 'devextreme/data/array_store';
 import DateBox from 'devextreme-react/date-box';
 import SelectBox from 'devextreme-react/select-box';
 import { toast } from 'sonner';
@@ -24,8 +24,11 @@ import {
   journalDocumentTabMeta,
 } from '../../lib/openJournalDocument';
 
-const STORAGE_KEY = 'ledgerline-journals-list-grid-v1';
+const STORAGE_KEY = 'ledgerline-journals-list-grid-v2';
 const FORCE_VISIBLE = ['entryDate', 'transNo', 'accountCode', 'accountName', 'net'];
+/** Cap for one-shot journals fetch (matches API max). */
+const FULL_TAKE = 250_000;
+const HEAVY_ROWS = 5_000;
 
 function toYmd(d: Date | null): string | null {
   if (!d || Number.isNaN(d.getTime())) return null;
@@ -42,17 +45,6 @@ function daysAgo(n: number) {
   return d;
 }
 
-function parseDxSort(loadOptions: any): string {
-  const sort = loadOptions?.sort;
-  if (Array.isArray(sort) && sort.length) {
-    const s = sort[0];
-    const field = s?.selector || s;
-    const desc = s?.desc ? 'desc' : 'asc';
-    if (typeof field === 'string' && field) return `${field}:${desc}`;
-  }
-  return 'entryDate:desc';
-}
-
 export function JournalsListPage() {
   const { addTab } = useTabs();
   const [from, setFrom] = useState<Date | null>(() => daysAgo(30));
@@ -60,12 +52,24 @@ export function JournalsListPage() {
   const [docType, setDocType] = useState<number | null>(null);
   const [types, setTypes] = useState<{ docType: number; label: string; count: number }[]>([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [gridSeeded, setGridSeeded] = useState(false);
   const [opening, setOpening] = useState(false);
   const gridRef = useRef<DataGridRef>(null);
-  const filtersRef = useRef({ from, to, docType });
-  filtersRef.current = { from, to, docType };
+  const loadSeq = useRef(0);
+  const seededRef = useRef(false);
 
-  useTabWeight(totalCount >= 5000 ? 'heavy' : 'light');
+  const storeDataRef = useRef<any[]>([]);
+  const storeRef = useRef<ArrayStore | null>(null);
+  if (!storeRef.current) {
+    storeRef.current = new ArrayStore({
+      key: 'id',
+      data: storeDataRef.current,
+    });
+  }
+  const dataSource = useMemo(() => storeRef.current!, []);
+
+  useTabWeight(totalCount >= HEAVY_ROWS ? 'heavy' : 'light');
 
   const {
     layoutReady,
@@ -81,46 +85,64 @@ export function JournalsListPage() {
       .catch(() => setTypes([]));
   }, []);
 
-  const store = useMemo(
-    () =>
-      new CustomStore({
-        key: 'id',
-        load: async (loadOptions) => {
-          const f = filtersRef.current;
-          const skip = Number(loadOptions.skip) || 0;
-          const take = Math.min(Number(loadOptions.take) || 100, 5000);
-          const q = String(loadOptions.searchValue ?? '').trim();
-          const res = await apiService.getJournalLedger({
-            from: toYmd(f.from),
-            to: toYmd(f.to),
-            docType: f.docType,
-            q: q || null,
-            skip,
-            take,
-            sort: parseDxSort(loadOptions),
-          });
-          setTotalCount(res.totalCount || 0);
-          return {
-            data: res.rows || [],
-            totalCount: res.totalCount || 0,
-          };
-        },
-      }),
-    []
-  );
-
-  const reload = useCallback(() => {
+  const loadAll = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    setLoading(true);
+    const t0 = performance.now();
     try {
-      gridRef.current?.instance()?.refresh?.();
-    } catch {
-      /* ignore */
+      const res = await apiService.getJournalLedger({
+        from: toYmd(from),
+        to: toYmd(to),
+        docType,
+        q: null,
+        skip: 0,
+        take: FULL_TAKE,
+        sort: 'entryDate:desc',
+      });
+      if (seq !== loadSeq.current) return;
+      const rows = res.rows || [];
+      if ((res.totalCount || 0) > FULL_TAKE) {
+        toast.warning(
+          `Loaded ${FULL_TAKE.toLocaleString()} of ${Number(res.totalCount).toLocaleString()} lines — narrow the date range`
+        );
+      }
+      storeDataRef.current.splice(0, storeDataRef.current.length, ...rows);
+      setTotalCount(res.totalCount || rows.length);
+      const ms = Math.round(performance.now() - t0);
+      if (rows.length >= 10_000) {
+        console.info(`[journals] loaded ${rows.length.toLocaleString()} lines in ${ms}ms`);
+      }
+      if (seededRef.current) {
+        requestAnimationFrame(() => {
+          try {
+            gridRef.current?.instance()?.refresh?.();
+          } catch {
+            /* ignore */
+          }
+        });
+      } else {
+        seededRef.current = true;
+        setGridSeeded(true);
+      }
+    } catch (e: any) {
+      if (seq !== loadSeq.current) return;
+      toast.error(e.message || 'Failed to load journals');
+      storeDataRef.current.splice(0, storeDataRef.current.length);
+      setTotalCount(0);
+      seededRef.current = true;
+      setGridSeeded(true);
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
     }
-  }, []);
+  }, [from, to, docType]);
 
   useEffect(() => {
     if (!layoutReady) return;
-    reload();
-  }, [from, to, docType, layoutReady, reload]);
+    const t = window.setTimeout(() => {
+      void loadAll();
+    }, 50);
+    return () => window.clearTimeout(t);
+  }, [layoutReady, loadAll]);
 
   const openDetails = useCallback(
     async (row: any) => {
@@ -167,6 +189,15 @@ export function JournalsListPage() {
     [types]
   );
 
+  const refreshToolbarOptions = useMemo(
+    () => ({
+      icon: 'refresh',
+      hint: 'Reload journals',
+      onClick: () => void loadAll(),
+    }),
+    [loadAll]
+  );
+
   if (!layoutReady) {
     return <div className="h-full erp-grid-host" />;
   }
@@ -210,109 +241,144 @@ export function JournalsListPage() {
         />
         <span className="ml-auto text-xs tabular-nums text-slate-500">
           {totalCount.toLocaleString()} lines
+          {loading ? ' · loading…' : ''}
           {opening ? ' · opening…' : ''}
         </span>
       </div>
 
       <div className="min-h-0 flex-1">
-        <DataGrid
-          ref={gridRef}
-          {...erpGridProps}
-          dataSource={store}
-          remoteOperations={{ paging: true, sorting: true, filtering: false }}
-          height="100%"
-          focusedRowEnabled
-          onExporting={(e) => void onErpGridExporting(e, 'journals-list')}
-          onRowDblClick={(e) => void openDetails(e.data)}
-          onKeyDown={(e) => {
-            if (e.event?.key === 'Enter') {
-              const keys = e.component.getSelectedRowKeys?.() || [];
-              const focused = e.component.option('focusedRowKey');
-              const key = focused ?? keys[0];
-              if (key == null) return;
-              const rowIndex = e.component.getRowIndexByKey(key);
-              const row = e.component.getVisibleRows?.()?.[rowIndex]?.data;
-              if (row) void openDetails(row);
-            }
-          }}
-        >
-          <LoadPanel enabled showIndicator showPane shading={false} text="Loading journals…" />
-          <ErpGridChrome
-            storageKey={STORAGE_KEY}
-            defaultPageSize={100}
-            pageSizes={[50, 100, 200, 500]}
-            searchPlaceholder="Search no, account, note, user…"
-            stateStoringProps={stateStoringProps}
-          />
-          <Toolbar>
-            <GridItem name="searchPanel" />
-            <GridItem name="exportButton" />
-            <GridItem name="columnChooserButton" />
-            <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
-            <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
-            <GridItem
-              widget="dxButton"
-              location="after"
-              options={{ icon: 'refresh', hint: 'Refresh', onClick: () => reload() }}
+        {!gridSeeded ? (
+          <div className="flex h-full items-center justify-center text-sm text-slate-500">
+            {loading ? 'Loading journals…' : 'No data'}
+          </div>
+        ) : (
+          <DataGrid
+            ref={gridRef}
+            {...erpGridProps}
+            dataSource={dataSource}
+            remoteOperations={false}
+            height="100%"
+            focusedRowEnabled
+            repaintChangesOnly
+            onExporting={(e) => void onErpGridExporting(e, 'journals-list')}
+            onRowDblClick={(e) => void openDetails(e.data)}
+            onKeyDown={(e) => {
+              if (e.event?.key === 'Enter') {
+                const keys = e.component.getSelectedRowKeys?.() || [];
+                const focused = e.component.option('focusedRowKey');
+                const key = focused ?? keys[0];
+                if (key == null) return;
+                const rowIndex = e.component.getRowIndexByKey(key);
+                const row = e.component.getVisibleRows?.()?.[rowIndex]?.data;
+                if (row) void openDetails(row);
+              }
+            }}
+          >
+            <LoadPanel
+              enabled={loading}
+              showIndicator
+              showPane
+              shading={false}
+              text="Loading journals…"
             />
-          </Toolbar>
+            <ErpGridChrome
+              storageKey={STORAGE_KEY}
+              defaultPageSize={100}
+              pageSizes={[50, 100, 200, 500, 1000]}
+              searchPlaceholder="Search no, account, note, user…"
+              stateStoringProps={stateStoringProps}
+            />
+            <Toolbar>
+              <GridItem name="searchPanel" />
+              <GridItem name="exportButton" />
+              <GridItem name="columnChooserButton" />
+              <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={refreshToolbarOptions} />
+            </Toolbar>
 
-          <Column
-            dataField="entryDate"
-            caption="Date"
-            dataType="date"
-            format="yyyy-MM-dd"
-            width={100}
-            sortOrder="desc"
-            allowHiding={false}
-          />
-          <Column
-            dataField="valueDate"
-            caption="Due"
-            dataType="date"
-            format="yyyy-MM-dd"
-            width={100}
-          />
-          <Column dataField="transNo" caption="No" width={120} allowHiding={false} />
-          <Column dataField="refNo" caption="Rel" width={90} />
-          <Column dataField="accountCode" caption="Acc#" width={100} allowHiding={false} />
-          <Column dataField="accountName" caption="Name" minWidth={160} allowHiding={false} />
-          <Column dataField="currencyCode" caption="Curr" width={64} />
-          <Column
-            dataField="net"
-            caption="Net"
-            dataType="number"
-            format="#,##0.00"
-            width={110}
-            allowHiding={false}
-          />
-          <Column
-            dataField="netLc"
-            caption="Net LC"
-            dataType="number"
-            format="#,##0.00"
-            width={110}
-          />
-          <Column dataField="docTypeLabel" caption="Type" width={120} />
-          <Column dataField="departmentName" caption="Depart" width={110} />
-          <Column dataField="contactName" caption="Contact" width={110} />
-          <Column dataField="jobName" caption="Job" width={110} />
-          <Column dataField="note" caption="Note" minWidth={140} />
-          <Column dataField="isClosing" caption="Closing" dataType="boolean" width={80} />
-          <Column dataField="postedBy" caption="User" width={100} />
-          <Column dataField="transactionType" caption="All/NOM" width={80} />
-          <Column dataField="autoNo" caption="Auto" width={80} visible={false} />
-          <Column dataField="journalId" caption="Journal" width={100} visible={false} />
-          <Column dataField="debit" caption="Debit" dataType="number" format="#,##0.00" visible={false} />
-          <Column dataField="credit" caption="Credit" dataType="number" format="#,##0.00" visible={false} />
-          <Column
-            dataField="id"
-            visible={false}
-            showInColumnChooser={false}
-            allowExporting={false}
-            allowSearch={false}
-          />
-        </DataGrid>
+            <Column dataField="siteCode" caption="Site" width={80} />
+            <Column
+              dataField="entryDate"
+              caption="Date"
+              dataType="date"
+              format="yyyy-MM-dd"
+              width={100}
+              sortOrder="desc"
+              allowHiding={false}
+            />
+            <Column
+              dataField="valueDate"
+              caption="Due"
+              dataType="date"
+              format="yyyy-MM-dd"
+              width={100}
+            />
+            <Column dataField="transNo" caption="No" width={120} allowHiding={false} />
+            <Column dataField="refNo" caption="Rel" width={90} />
+            <Column dataField="accountCode" caption="Acc#" width={100} allowHiding={false} />
+            <Column dataField="accountName" caption="Name" minWidth={160} allowHiding={false} />
+            <Column dataField="currencyCode" caption="Curr" width={64} />
+            <Column
+              dataField="net"
+              caption="Net"
+              dataType="number"
+              format="#,##0.00"
+              width={110}
+              allowHiding={false}
+            />
+            <Column
+              dataField="other"
+              caption="OTHER"
+              dataType="number"
+              format="#,##0.00"
+              width={100}
+            />
+            <Column
+              dataField="netLc"
+              caption="Net LC"
+              dataType="number"
+              format="#,##0.00"
+              width={110}
+            />
+            <Column
+              dataField="vatAmt"
+              caption="Vat"
+              dataType="number"
+              format="#,##0.00"
+              width={90}
+            />
+            <Column dataField="departmentName" caption="Depart" width={110} />
+            <Column dataField="contactName" caption="Contact" width={110} />
+            <Column dataField="jobName" caption="Job" width={110} />
+            <Column dataField="note" caption="Note" minWidth={140} />
+            <Column dataField="isPaid" caption="Paid" dataType="boolean" width={70} />
+            <Column dataField="isClosing" caption="Closing" dataType="boolean" width={80} />
+            <Column
+              dataField="closingDate"
+              caption="Closing Date"
+              dataType="date"
+              format="yyyy-MM-dd"
+              width={110}
+            />
+            <Column dataField="postedBy" caption="User" width={100} />
+            <Column dataField="transactionType" caption="All/NOM" width={80} />
+            <Column dataField="account2Name" caption="Name 2" minWidth={140} />
+            <Column dataField="toSiteName" caption="To Site" width={110} />
+            <Column dataField="docTypeLabel" caption="Type" width={120} />
+            <Column dataField="account2Code" caption="Acc# 2" width={100} visible={false} />
+            <Column dataField="otherCurrencyCode" caption="Curr 2" width={64} visible={false} />
+            <Column dataField="autoNo" caption="Auto" width={80} visible={false} />
+            <Column dataField="journalId" caption="Journal" width={100} visible={false} />
+            <Column
+              dataField="id"
+              visible={false}
+              showInColumnChooser={false}
+              allowExporting={false}
+              allowSearch={false}
+            />
+          </DataGrid>
+        )}
       </div>
     </div>
   );

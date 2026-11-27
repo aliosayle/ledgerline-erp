@@ -1,4 +1,6 @@
 import { Router, Response } from 'express';
+import { gzip } from 'zlib';
+import { promisify } from 'util';
 import {
   getJournalLedgerByJournalId,
   listJournalLedger,
@@ -8,6 +10,7 @@ import {
 import { authenticateToken, requirePermission } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 
+const gzipAsync = promisify(gzip);
 const router = Router();
 router.use(authenticateToken);
 
@@ -26,11 +29,22 @@ router.get(
       docType,
       q: typeof req.query.q === 'string' ? req.query.q : null,
       skip: req.query.skip ? Number(req.query.skip) : 0,
+      // Default 100 for legacy callers; Journals grid requests full window (≤250k).
       take: req.query.take ? Number(req.query.take) : 100,
       sortField: sortField || 'entryDate',
       sortOrder: sortDir === 'asc' ? 'asc' : 'desc',
     });
-    res.json({ success: true, ...data });
+    const body = JSON.stringify({ success: true, ...data });
+    const accept = String(req.headers['accept-encoding'] || '');
+    if (body.length > 256_000 && /\bgzip\b/.test(accept)) {
+      const buf = await gzipAsync(Buffer.from(body, 'utf8'));
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.send(buf);
+      return;
+    }
+    res.type('json').send(body);
   })
 );
 

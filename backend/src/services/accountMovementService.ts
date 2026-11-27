@@ -107,6 +107,53 @@ export async function ensureAccountMovementsTable(): Promise<void> {
     'transaction_type',
     'transaction_type VARCHAR(64) NULL AFTER mgroup_id'
   );
+  // Minerva Journals List parity: OTHER (DEBIT2/CREDIT2), Name 2 (SSID),
+  // To Site (MYMGROUPID), Site / Vat / Paid / Closing Date (nullable; backfill when known).
+  await ensureColumn(
+    'account_movements',
+    'debit2',
+    'debit2 DECIMAL(18, 4) NULL AFTER credit_lc'
+  );
+  await ensureColumn(
+    'account_movements',
+    'credit2',
+    'credit2 DECIMAL(18, 4) NULL AFTER debit2'
+  );
+  await ensureColumn(
+    'account_movements',
+    'account2_code',
+    'account2_code VARCHAR(32) NULL AFTER account_code'
+  );
+  await ensureColumn(
+    'account_movements',
+    'other_currency_code',
+    'other_currency_code VARCHAR(10) NULL AFTER currency_code'
+  );
+  await ensureColumn(
+    'account_movements',
+    'to_site_id',
+    'to_site_id VARCHAR(32) NULL AFTER mgroup_id'
+  );
+  await ensureColumn(
+    'account_movements',
+    'site_code',
+    'site_code VARCHAR(32) NULL AFTER to_site_id'
+  );
+  await ensureColumn(
+    'account_movements',
+    'vat_amt',
+    'vat_amt DECIMAL(18, 4) NULL AFTER qty'
+  );
+  await ensureColumn(
+    'account_movements',
+    'is_paid',
+    'is_paid TINYINT(1) NULL AFTER is_closing'
+  );
+  await ensureColumn(
+    'account_movements',
+    'closing_date',
+    'closing_date DATE NULL AFTER is_paid'
+  );
   // Covering index for CoA grid debit/credit aggregates (SUM per account).
   await ensureIndex('account_movements', 'idx_mv_account_dc', 'account_id, debit, credit');
   ensured = true;

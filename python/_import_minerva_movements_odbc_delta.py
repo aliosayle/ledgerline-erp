@@ -86,24 +86,25 @@ def longest_parent(code: str, codes: set[str]) -> str | None:
 
 SQL = """
 INSERT INTO account_movements (
-  id, journal_id, account_id, account_code, entry_date, value_date,
+  id, journal_id, account_id, account_code, account2_code, entry_date, value_date,
   doc_type, doc_type_label, trans_no, ref_no, note, note2,
-  currency_id, currency_code, exchange_rate,
-  debit, credit, debit_lc, credit_lc, qty,
-  posted_by, job_id, contact_id, salesman_id, mgroup_id,
+  currency_id, currency_code, other_currency_code, exchange_rate,
+  debit, credit, debit_lc, credit_lc, debit2, credit2, qty,
+  posted_by, job_id, contact_id, salesman_id, mgroup_id, to_site_id, transaction_type,
   is_closing, edited, server_at, auto_no
 ) VALUES (
+  %s,%s,%s,%s,%s,%s,%s,
   %s,%s,%s,%s,%s,%s,
-  %s,%s,%s,%s,%s,%s,
-  %s,%s,%s,
-  %s,%s,%s,%s,%s,
-  %s,%s,%s,%s,%s,
+  %s,%s,%s,%s,
+  %s,%s,%s,%s,%s,%s,%s,
+  %s,%s,%s,%s,%s,%s,%s,
   %s,%s,%s,%s
 )
 ON DUPLICATE KEY UPDATE
   journal_id=VALUES(journal_id),
   account_id=VALUES(account_id),
   account_code=VALUES(account_code),
+  account2_code=VALUES(account2_code),
   entry_date=VALUES(entry_date),
   value_date=VALUES(value_date),
   doc_type=VALUES(doc_type),
@@ -114,17 +115,22 @@ ON DUPLICATE KEY UPDATE
   note2=VALUES(note2),
   currency_id=VALUES(currency_id),
   currency_code=VALUES(currency_code),
+  other_currency_code=VALUES(other_currency_code),
   exchange_rate=VALUES(exchange_rate),
   debit=VALUES(debit),
   credit=VALUES(credit),
   debit_lc=VALUES(debit_lc),
   credit_lc=VALUES(credit_lc),
+  debit2=VALUES(debit2),
+  credit2=VALUES(credit2),
   qty=VALUES(qty),
   posted_by=VALUES(posted_by),
   job_id=VALUES(job_id),
   contact_id=VALUES(contact_id),
   salesman_id=VALUES(salesman_id),
   mgroup_id=VALUES(mgroup_id),
+  to_site_id=VALUES(to_site_id),
+  transaction_type=VALUES(transaction_type),
   is_closing=VALUES(is_closing),
   edited=VALUES(edited),
   server_at=VALUES(server_at),
@@ -180,10 +186,11 @@ def main():
     # InterBase: fetch by ID > watermark
     ibc.execute(
         """
-        SELECT ID, JID, SID, ADATE, AIDATE, ATYPE, CURRID, CURRVAL,
-               SDEBIT, SCREDIT, SDEBITLC, SCREDITLC, QTY,
+        SELECT ID, JID, SID, SSID, ADATE, AIDATE, ATYPE, CURRID, CURRVAL, CURRVALLC,
+               SDEBIT, SCREDIT, SDEBITLC, SCREDITLC, DEBIT2, CREDIT2, QTY,
                TRANSNO, REF, NOTE, NOTE2, USER_, JOBID, CONTACTID,
-               SALESMANID, MGROUPID, CLOSING, EDITED, SERVERDATE, SERVERTIME, AUTONO
+               SALESMANID, MGROUPID, MYMGROUPID, MYSCURRID, YESNO,
+               CLOSING, EDITED, SERVERDATE, SERVERTIME, AUTONO
         FROM SACCOUNT
         WHERE ID > ?
         ORDER BY ID
@@ -228,11 +235,20 @@ def main():
             if aid is None:
                 missing.add(sid)
             closing = s(row.get("CLOSING")).lower() in ("1", "true", "yes", "y")
+            ssid = s(row.get("SSID"))[:32] or None
+            myc = s(row.get("MYSCURRID"))
+            other_curr = curr_by_id.get(myc)
+            myg = s(row.get("MYMGROUPID"))
+            to_site = myg[:32] if myg and myg not in ("0",) else None
+            yesno = s(row.get("YESNO"))[:64] or None
+            d2 = row.get("DEBIT2")
+            c2 = row.get("CREDIT2")
             tup = (
                 line_id,
                 journal_id,
                 aid,
                 sid,
+                ssid,
                 entry,
                 parse_date(row.get("AIDATE")),
                 atype,
@@ -243,17 +259,22 @@ def main():
                 (s(row.get("NOTE2")) or None)[:500] if row.get("NOTE2") else None,
                 curr[0] if curr else None,
                 curr[1] if curr else None,
+                other_curr[1] if other_curr else None,
                 dec(row.get("CURRVAL"), "1"),
                 dec(row.get("SDEBIT")),
                 dec(row.get("SCREDIT")),
                 dec(row.get("SDEBITLC")),
                 dec(row.get("SCREDITLC")),
+                dec(d2) if d2 not in (None, "") else None,
+                dec(c2) if c2 not in (None, "") else None,
                 dec(row.get("QTY")) if row.get("QTY") not in (None, "") else None,
                 (s(row.get("USER_")) or None)[:100] if row.get("USER_") else None,
                 (s(row.get("JOBID")) or None)[:32] if row.get("JOBID") else None,
                 (s(row.get("CONTACTID")) or None)[:32] if row.get("CONTACTID") else None,
                 (s(row.get("SALESMANID")) or None)[:32] if row.get("SALESMANID") else None,
                 (s(row.get("MGROUPID")) or None)[:32] if row.get("MGROUPID") else None,
+                to_site,
+                yesno,
                 1 if closing else 0,
                 (s(row.get("EDITED")) or None)[:20] if row.get("EDITED") else None,
                 parse_dt(row.get("SERVERDATE"), row.get("SERVERTIME")),
