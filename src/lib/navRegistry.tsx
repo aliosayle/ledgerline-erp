@@ -16,6 +16,7 @@ import {
   Building2,
   Contact,
   Tags,
+  BookOpen,
 } from 'lucide-react';
 import { Dashboard } from '../components/dashboard/Dashboard';
 import { UsersPage } from '../components/users/UsersPage';
@@ -24,6 +25,7 @@ import { AuditLogsPage } from '../components/admin/AuditLogsPage';
 import { CurrenciesPage } from '../components/currencies/CurrenciesPage';
 import { AccountsPage } from '../components/accounts/AccountsPage';
 import { StockItemsPage } from '../components/stock/StockItemsPage';
+import { JournalsListPage } from '../components/journals/JournalsListPage';
 import {
   JobsPage,
   DepartmentsPage,
@@ -154,6 +156,13 @@ export const mainNavItems: NavItem[] = [
     requiredPermissions: ['accounts:read'],
     component: <AccountsPage />,
     children: buildAccountsChildren(),
+  },
+  {
+    path: '/journals',
+    icon: BookOpen,
+    label: 'Journals',
+    requiredPermissions: ['accounts:read', 'journals:read'],
+    component: <JournalsListPage />,
   },
   {
     path: '/stock',

@@ -24,9 +24,11 @@ import lookupRoutes from './routes/lookups';
 import voucherMasterRoutes from './routes/voucherMasters';
 import purchaseOrderRoutes from './routes/purchaseOrders';
 import journalRoutes from './routes/journals';
+import journalLedgerRoutes from './routes/journalLedger';
 import gridLayoutRoutes from './routes/gridLayouts';
 import { ensureGridLayoutsTable } from './services/gridLayoutService';
 import { ensureAccountMovementsTable } from './services/accountMovementService';
+import { ensureJournalLedgerIndexes } from './services/journalLedgerService';
 import { ensureSalesOrdersSchema } from './services/salesOrderService';
 import { ensureStockItemsSchema } from './services/stockItemService';
 import { ensureVouchersSchema } from './services/voucherService';
@@ -82,6 +84,7 @@ app.use(`${API_PREFIX}/lookups`, lookupRoutes);
 app.use(`${API_PREFIX}/masters`, voucherMasterRoutes);
 app.use(`${API_PREFIX}/purchase-orders`, purchaseOrderRoutes);
 app.use(`${API_PREFIX}/journals`, journalRoutes);
+app.use(`${API_PREFIX}/journal-ledger`, journalLedgerRoutes);
 app.use(`${API_PREFIX}/grid-layouts`, gridLayoutRoutes);
 
 app.use(notFoundHandler);
@@ -91,6 +94,7 @@ async function start() {
   await testConnection();
   await ensureGridLayoutsTable();
   await ensureAccountMovementsTable();
+  await ensureJournalLedgerIndexes();
   await ensureSalesOrdersSchema();
   await ensureStockItemsSchema();
   await ensureVouchersSchema();

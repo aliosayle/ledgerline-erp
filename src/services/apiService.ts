@@ -431,6 +431,59 @@ class ApiService {
     const qs = params.toString();
     return this.request<{ success: boolean; data: any[] }>(`/journals${qs ? `?${qs}` : ''}`);
   }
+  getJournalLedger(opts?: {
+    from?: string | null;
+    to?: string | null;
+    docType?: number | null;
+    q?: string | null;
+    skip?: number;
+    take?: number;
+    sort?: string | null;
+  }) {
+    const params = new URLSearchParams();
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    if (opts?.docType != null) params.set('docType', String(opts.docType));
+    if (opts?.q) params.set('q', opts.q);
+    if (opts?.skip != null) params.set('skip', String(opts.skip));
+    if (opts?.take != null) params.set('take', String(opts.take));
+    if (opts?.sort) params.set('sort', opts.sort);
+    const qs = params.toString();
+    return this.request<{ success: boolean; rows: any[]; totalCount: number }>(
+      `/journal-ledger${qs ? `?${qs}` : ''}`
+    );
+  }
+  getJournalLedgerTypes() {
+    return this.request<{
+      success: boolean;
+      data: { docType: number; label: string; count: number }[];
+    }>('/journal-ledger/types');
+  }
+  getJournalLedgerById(journalId: string) {
+    return this.request<{ success: boolean; journalId: string | null; rows: any[] }>(
+      `/journal-ledger/${encodeURIComponent(journalId)}`
+    );
+  }
+  resolveJournalDocument(opts: {
+    journalId: string;
+    transNo?: string | null;
+    docType?: number | null;
+  }) {
+    const params = new URLSearchParams();
+    if (opts.transNo) params.set('transNo', opts.transNo);
+    if (opts.docType != null) params.set('docType', String(opts.docType));
+    const qs = params.toString();
+    return this.request<{
+      success: boolean;
+      data: {
+        family: 'sales' | 'purchase' | 'voucher' | 'journal';
+        docType: string;
+        id: string;
+        docNo: string | null;
+        label: string;
+      } | null;
+    }>(`/journal-ledger/${encodeURIComponent(opts.journalId)}/document${qs ? `?${qs}` : ''}`);
+  }
   getJournal(id: string) {
     return this.request<{ success: boolean; data: any }>(`/journals/${encodeURIComponent(id)}`);
   }

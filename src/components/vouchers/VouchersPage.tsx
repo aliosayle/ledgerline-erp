@@ -178,6 +178,7 @@ export function VouchersPage({
   partyCode = null,
   partyName = null,
   startNew = false,
+  documentId = null,
 }: {
   docType: VoucherDocType;
   partyAccountId?: string | null;
@@ -185,6 +186,8 @@ export function VouchersPage({
   partyName?: string | null;
   /** Open on blank New form (sidebar document ops). */
   startNew?: boolean;
+  /** Open this document in form mode (Journals list → Details). */
+  documentId?: string | null;
 }) {
   const label = LABELS[docType] || docType;
   const isCheque = docType.includes('cheque');
@@ -196,10 +199,12 @@ export function VouchersPage({
   const storageKey = `ledgerline-vouchers-${docType}-grid-v1`;
 
   const [rows, setRows] = useState<any[]>([]);
-  const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
+  const [mode, setMode] = useState<'list' | 'form'>(
+    documentId || startNew ? 'form' : 'list'
+  );
   /** Soft in-tab switch — do not open a new shell tab. */
   const [formView, setFormView] = useState<'voucher' | 'journal'>('voucher');
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(documentId || null);
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
@@ -270,16 +275,21 @@ export function VouchersPage({
   }, []);
 
   useEffect(() => {
-    setMode(startNew ? 'form' : 'list');
     setFormView('voucher');
-    setEditingId(null);
-    if (startNew) {
-      setForm(emptyForm(docType, partyAccountId, partyCode, partyName));
-      setLines([blankLine(1)]);
-      void refreshPartyBalance(partyAccountId);
+    if (documentId) {
+      setEditingId(documentId);
+      setMode('form');
+    } else {
+      setMode(startNew ? 'form' : 'list');
+      setEditingId(null);
+      if (startNew) {
+        setForm(emptyForm(docType, partyAccountId, partyCode, partyName));
+        setLines([blankLine(1)]);
+        void refreshPartyBalance(partyAccountId);
+      }
     }
     void load();
-  }, [load, docType, partyAccountId, partyCode, partyName, startNew, refreshPartyBalance]);
+  }, [load, docType, partyAccountId, partyCode, partyName, startNew, refreshPartyBalance, documentId]);
 
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
@@ -339,7 +349,43 @@ export function VouchersPage({
     void (async () => {
       try {
         const full = await apiService.getVoucher(row.id);
-        const ls = (full.data?.lines || []).map((l: any, i: number) => ({
+        const v = full.data;
+        if (v) {
+          setForm({
+            docNo: v.docNo || '',
+            refNo: v.refNo || '',
+            voucherDate: v.voucherDate || today(),
+            partyAccountId: v.partyAccountId || partyAccountId || '',
+            partyCode: v.partyCode || partyCode || '',
+            partyName: v.partyName || partyName || '',
+            partyDisplayName: v.partyDisplayName || v.partyName || '',
+            cashAccountId: v.cashAccountId || '',
+            cashAccount2Id: v.cashAccount2Id || '',
+            currencyId: v.currencyId || '',
+            currRate: v.currRate ?? null,
+            rate2: v.rate2 ?? null,
+            currValue: v.currValue ?? null,
+            amount: Number(v.amount) || 0,
+            amountFin: v.amountFin ?? null,
+            amount2: v.amount2 ?? null,
+            amountLc: v.amountLc ?? null,
+            accAmount: v.accAmount ?? null,
+            dueDate: v.dueDate || '',
+            autoNo: v.autoNo !== false,
+            job: v.job || '',
+            contact: v.contact || '',
+            department: v.department || '',
+            transactionType: v.transactionType || '',
+            note: v.note || '',
+            chequeNo: v.chequeNo || '',
+            chequeBank: v.chequeBank || '',
+            chequeDueDate: v.chequeDueDate || '',
+            status: v.status || 'draft',
+            postedJournalId: v.postedJournalId || null,
+          });
+          void refreshPartyBalance(v.partyAccountId || partyAccountId);
+        }
+        const ls = (v?.lines || []).map((l: any, i: number) => ({
           lineNo: l.lineNo || i + 1,
           lineType: l.lineType || '',
           lineDate: l.lineDate || today(),
@@ -358,6 +404,12 @@ export function VouchersPage({
     void refreshPartyBalance(row.partyAccountId || partyAccountId);
     setMode('form');
   };
+
+  useEffect(() => {
+    if (!documentId) return;
+    openEdit({ id: documentId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId]);
 
   const setField = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
     setForm((f) => ({ ...f, [key]: value }));

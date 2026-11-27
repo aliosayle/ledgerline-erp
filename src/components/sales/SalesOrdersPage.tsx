@@ -27,6 +27,8 @@ export type SalesOrdersPageProps = {
   customerCode?: string | null;
   customerName?: string | null;
   startNew?: boolean;
+  /** Open this document in form mode (Journals list → Details). */
+  documentId?: string | null;
 };
 
 export function SalesOrdersPage({
@@ -35,11 +37,14 @@ export function SalesOrdersPage({
   customerCode = null,
   customerName = null,
   startNew = false,
+  documentId = null,
 }: SalesOrdersPageProps) {
   const storageKey = `ledgerline-sales-docs-${docType}-grid-v1`;
   const [rows, setRows] = useState<SalesOrder[]>([]);
-  const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'list' | 'form'>(
+    documentId || startNew ? 'form' : 'list'
+  );
+  const [editingId, setEditingId] = useState<string | null>(documentId || null);
   const gridRef = useRef<DataGridRef>(null);
   const label = SALES_DOC_LABELS[docType];
 
@@ -67,10 +72,15 @@ export function SalesOrdersPage({
   }, [customerAccountId, docType, label]);
 
   useEffect(() => {
-    setMode(startNew ? 'form' : 'list');
-    setEditingId(null);
+    if (documentId) {
+      setEditingId(documentId);
+      setMode('form');
+    } else {
+      setMode(startNew ? 'form' : 'list');
+      setEditingId(null);
+    }
     void load();
-  }, [load, startNew, docType, customerAccountId]);
+  }, [load, startNew, docType, customerAccountId, documentId]);
 
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());

@@ -121,6 +121,7 @@ export function PurchasesPage({
   supplierCode = null,
   supplierName = null,
   startNew = false,
+  documentId = null,
 }: {
   docType: PurchaseDocType;
   supplierAccountId?: string | null;
@@ -128,12 +129,16 @@ export function PurchasesPage({
   supplierName?: string | null;
   /** Open on blank New form (sidebar document ops). */
   startNew?: boolean;
+  /** Open this document in form mode (Journals list → Details). */
+  documentId?: string | null;
 }) {
   const label = LABELS[docType];
   const storageKey = `ledgerline-purchases-${docType}-grid-v1`;
   const [rows, setRows] = useState<any[]>([]);
-  const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'list' | 'form'>(
+    documentId || startNew ? 'form' : 'list'
+  );
+  const [editingId, setEditingId] = useState<string | null>(documentId || null);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -186,32 +191,37 @@ export function PurchasesPage({
   }, [supplierAccountId, docType]);
 
   useEffect(() => {
-    setMode(startNew ? 'form' : 'list');
-    setEditingId(null);
-    if (startNew) {
-      setHeader({
-        docNo: '',
-        refNo: '',
-        orderDate: today(),
-        dueDate: today(),
-        supplierAccountId: supplierAccountId || '',
-        supplierCode: supplierCode || '',
-        supplierName: supplierName || '',
-        currencyId: '',
-        currRate: null,
-        warehouse: '',
-        invAccountId: '',
-        vatAccountId: '',
-        note: '',
-        toPrint: false,
-        closed: false,
-        status: 'draft',
-        postedJournalId: null,
-      });
-      setLines([blankLine(1)]);
+    if (documentId) {
+      setEditingId(documentId);
+      setMode('form');
+    } else {
+      setMode(startNew ? 'form' : 'list');
+      setEditingId(null);
+      if (startNew) {
+        setHeader({
+          docNo: '',
+          refNo: '',
+          orderDate: today(),
+          dueDate: today(),
+          supplierAccountId: supplierAccountId || '',
+          supplierCode: supplierCode || '',
+          supplierName: supplierName || '',
+          currencyId: '',
+          currRate: null,
+          warehouse: '',
+          invAccountId: '',
+          vatAccountId: '',
+          note: '',
+          toPrint: false,
+          closed: false,
+          status: 'draft',
+          postedJournalId: null,
+        });
+        setLines([blankLine(1)]);
+      }
     }
     void load();
-  }, [load, docType, supplierAccountId, supplierCode, supplierName, startNew]);
+  }, [load, docType, supplierAccountId, supplierCode, supplierName, startNew, documentId]);
 
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
@@ -413,6 +423,12 @@ export function PurchasesPage({
       toast.error(e.message || 'Load failed');
     }
   };
+
+  useEffect(() => {
+    if (!documentId) return;
+    void openEdit({ id: documentId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId]);
 
   const setField = <K extends keyof typeof header>(key: K, value: (typeof header)[K]) => {
     setHeader((h) => ({ ...h, [key]: value }));

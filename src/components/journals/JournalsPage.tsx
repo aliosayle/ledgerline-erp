@@ -65,6 +65,7 @@ export function JournalsPage({
   controlAccountCode,
   controlAccountName,
   startNew = false,
+  documentId = null,
 }: {
   docType: JournalDocType;
   controlAccountId?: string;
@@ -72,13 +73,17 @@ export function JournalsPage({
   controlAccountName?: string;
   /** Open on blank New form (sidebar document ops). */
   startNew?: boolean;
+  /** Open this document in form mode (Journals list → Details). */
+  documentId?: string | null;
 }) {
   const label = LABELS[docType];
   const isMulti = docType === 'multi_credit' || docType === 'multi_debit';
   const storageKey = `ledgerline-journals-${docType}-grid-v1`;
   const [rows, setRows] = useState<any[]>([]);
-  const [mode, setMode] = useState<'list' | 'form'>(startNew ? 'form' : 'list');
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'list' | 'form'>(
+    documentId || startNew ? 'form' : 'list'
+  );
+  const [editingId, setEditingId] = useState<string | null>(documentId || null);
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
   const gridRef = useRef<DataGridRef>(null);
@@ -130,23 +135,28 @@ export function JournalsPage({
   }, [docType]);
 
   useEffect(() => {
-    setMode(startNew ? 'form' : 'list');
-    setEditingId(null);
-    if (startNew) {
-      setHeader({
-        docNo: '',
-        journalDate: today(),
-        note: '',
-        controlAccountId: controlAccountId || '',
-        controlAccountCode: controlAccountCode || '',
-        controlAccountName: controlAccountName || '',
-        status: 'draft',
-        postedJournalId: null,
-      });
-      setLines([blankLine(1)]);
+    if (documentId) {
+      setEditingId(documentId);
+      setMode('form');
+    } else {
+      setMode(startNew ? 'form' : 'list');
+      setEditingId(null);
+      if (startNew) {
+        setHeader({
+          docNo: '',
+          journalDate: today(),
+          note: '',
+          controlAccountId: controlAccountId || '',
+          controlAccountCode: controlAccountCode || '',
+          controlAccountName: controlAccountName || '',
+          status: 'draft',
+          postedJournalId: null,
+        });
+        setLines([blankLine(1)]);
+      }
     }
     void load();
-  }, [load, docType, controlAccountId, controlAccountCode, controlAccountName, startNew]);
+  }, [load, docType, controlAccountId, controlAccountCode, controlAccountName, startNew, documentId]);
 
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
@@ -194,6 +204,12 @@ export function JournalsPage({
       toast.error(e.message || 'Load failed');
     }
   };
+
+  useEffect(() => {
+    if (!documentId) return;
+    void openEdit({ id: documentId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId]);
 
   const setField = <K extends keyof typeof header>(key: K, value: (typeof header)[K]) => {
     setHeader((h) => ({ ...h, [key]: value }));
