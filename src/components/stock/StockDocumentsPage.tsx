@@ -1,0 +1,189 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import DataGrid, { Column, Editing, Lookup, Toolbar, Item as GridItem } from 'devextreme-react/data-grid';
+import { Button } from 'devextreme-react/button';
+import { DateBox } from 'devextreme-react/date-box';
+import { TextBox } from 'devextreme-react/text-box';
+import { toast } from 'sonner';
+import CustomStore from 'devextreme/data/custom_store';
+import apiService from '../../services/apiService';
+import type { StockItem } from '../../types';
+import { normalizeStockCode, stockLookupDisplayExpr } from '../../lib/atlasSoForm';
+
+export type StockDocType =
+  | 'stock_adjust_in'
+  | 'stock_adjust_out'
+  | 'stock_opening'
+  | 'stock_transfer';
+
+const LABELS: Record<StockDocType, string> = {
+  stock_adjust_in: 'Adjust In',
+  stock_adjust_out: 'Adjust Out',
+  stock_opening: 'Opening Qty',
+  stock_transfer: 'Transfer',
+};
+
+type Line = { id: string; itemCode: string; description?: string | null; qty: number };
+
+function newLine(): Line {
+  return { id: crypto.randomUUID(), itemCode: '', description: '', qty: 0 };
+}
+
+type Props = { docType: StockDocType; startNew?: boolean };
+
+export function StockDocumentsPage({ docType }: Props) {
+  const [docDate, setDocDate] = useState<Date>(new Date());
+  const [siteFrom, setSiteFrom] = useState('');
+  const [siteTo, setSiteTo] = useState('');
+  const [note, setNote] = useState('');
+  const [lines, setLines] = useState<Line[]>([newLine()]);
+  const [saving, setSaving] = useState(false);
+  const stockCacheRef = useRef(new Map<string, StockItem>());
+
+  const stockDisplay = useCallback(
+    (s: StockItem | string | null | undefined) => stockLookupDisplayExpr(s, stockCacheRef.current),
+    []
+  );
+
+  const stockStore = useMemo(
+    () =>
+      new CustomStore({
+        key: 'itemCode',
+        byKey: async (key) => {
+          const code = normalizeStockCode(key);
+          if (!code) return { itemCode: '' };
+          const cached = stockCacheRef.current.get(code);
+          if (cached) return cached;
+          const res = await apiService.getStockItemByCode(code);
+          const item = res.data as StockItem;
+          if (item?.itemCode) stockCacheRef.current.set(item.itemCode, item);
+          return item;
+        },
+        load: async (opts) => {
+          const q = String((opts as any)?.searchValue || '').trim();
+          const res = await apiService.searchStockItems(q, { limit: 200 });
+          const rows = (res.data || []) as StockItem[];
+          for (const s of rows) if (s?.itemCode) stockCacheRef.current.set(s.itemCode, s);
+          return rows;
+        },
+      }),
+    []
+  );
+
+  const resetNew = useCallback(() => {
+    setDocDate(new Date());
+    setSiteFrom('');
+    setSiteTo('');
+    setNote('');
+    setLines([newLine()]);
+  }, []);
+
+  useEffect(() => {
+    resetNew();
+  }, [docType, resetNew]);
+
+  const buildPayload = () => ({
+    docType,
+    docDate: docDate?.toISOString?.() || new Date().toISOString(),
+    siteFrom: siteFrom || null,
+    siteTo: siteTo || null,
+    note: note || null,
+    lines: lines
+      .filter((l) => String(l.itemCode || '').trim() && Number(l.qty) > 0)
+      .map((l) => ({
+        itemCode: normalizeStockCode(l.itemCode),
+        description: l.description || null,
+        qty: Number(l.qty) || 0,
+      })),
+  });
+
+  const post = async () => {
+    const payload = buildPayload();
+    if (!payload.lines.length) {
+      toast.error('Add at least one line with qty');
+      return;
+    }
+    if (docType === 'stock_transfer' && (!payload.siteFrom || !payload.siteTo)) {
+      toast.error('Transfer needs site From and To');
+      return;
+    }
+    setSaving(true);
+    try {
+      const created = await apiService.createStockDocument(payload);
+      await apiService.postStockDocument(created.data.id);
+      toast.success(`${LABELS[docType]} posted`);
+      resetNew();
+    } catch (e: any) {
+      toast.error(e.message || 'Post failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3 p-3">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="text-sm font-medium text-slate-700">{LABELS[docType]}</div>
+        <div className="w-40">
+          <div className="mb-1 text-xs text-slate-500">Date</div>
+          <DateBox value={docDate} onValueChanged={(e) => setDocDate(e.value as Date)} />
+        </div>
+        {docType === 'stock_transfer' && (
+          <>
+            <div className="w-28">
+              <div className="mb-1 text-xs text-slate-500">From</div>
+              <TextBox value={siteFrom} onValueChanged={(e) => setSiteFrom(String(e.value || ''))} />
+            </div>
+            <div className="w-28">
+              <div className="mb-1 text-xs text-slate-500">To</div>
+              <TextBox value={siteTo} onValueChanged={(e) => setSiteTo(String(e.value || ''))} />
+            </div>
+          </>
+        )}
+        <div className="min-w-[200px] flex-1">
+          <div className="mb-1 text-xs text-slate-500">Note</div>
+          <TextBox value={note} onValueChanged={(e) => setNote(String(e.value || ''))} />
+        </div>
+        <Button text="Post" type="success" disabled={saving} onClick={() => void post()} />
+        <Button text="Clear" stylingMode="outlined" onClick={resetNew} />
+      </div>
+
+      <div className="min-h-0 flex-1">
+        <DataGrid
+          dataSource={lines}
+          keyExpr="id"
+          height="100%"
+          showBorders
+          onInitNewRow={(e) => {
+            e.data.id = crypto.randomUUID();
+            e.data.itemCode = '';
+            e.data.qty = 0;
+          }}
+          onRowInserted={(e) => setLines((prev) => [...prev, e.data as Line])}
+          onRowUpdated={(e) =>
+            setLines((prev) => prev.map((l) => (l.id === (e.data as Line).id ? (e.data as Line) : l)))
+          }
+          onRowRemoved={(e) => setLines((prev) => prev.filter((l) => l.id !== (e.data as Line).id))}
+        >
+          <Editing mode="cell" allowUpdating allowAdding allowDeleting newRowPosition="last" />
+          <Toolbar>
+            <GridItem name="addRowButton" />
+          </Toolbar>
+          <Column
+            dataField="itemCode"
+            caption="ITEM"
+            setCellValue={(rowData: Line, value) => {
+              const code = normalizeStockCode(value);
+              rowData.itemCode = code;
+              const cached = stockCacheRef.current.get(code);
+              if (cached) rowData.description = cached.description;
+            }}
+          >
+            <Lookup dataSource={stockStore} valueExpr="itemCode" displayExpr={stockDisplay} />
+          </Column>
+          <Column dataField="description" caption="Description" />
+          <Column dataField="qty" caption="Qty" dataType="number" width={120} />
+        </DataGrid>
+      </div>
+    </div>
+  );
+}

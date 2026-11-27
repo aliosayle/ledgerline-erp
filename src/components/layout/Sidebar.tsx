@@ -12,7 +12,10 @@ export function Sidebar() {
   const { addTab, activeTabId, tabs } = useTabs();
   const { isCollapsed, toggleSidebar } = useSidebar();
   const [settingsOpen, setSettingsOpen] = useState(true);
-  const [accountsOpen, setAccountsOpen] = useState(true);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    '/accounts': true,
+    '/stock': true,
+  });
   const [navQuery, setNavQuery] = useState('');
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -35,14 +38,14 @@ export function Sidebar() {
       component: item.component,
       closable: item.path !== '/dashboard',
       // Sidebar document ops remount so startNew form shows again.
-      remount: item.path.startsWith('/accounts/ops/'),
+      remount: item.path.startsWith('/accounts/ops/') || item.path.startsWith('/stock/ops/'),
     });
   };
 
   const isActive = (path: string) => activeTab?.path === path;
-  const isAccountsBranchActive = Boolean(
-    activeTab?.path === '/accounts' || activeTab?.path?.startsWith('/accounts/')
-  );
+  const isBranchActive = (rootPath: string) =>
+    Boolean(activeTab?.path === rootPath || activeTab?.path?.startsWith(`${rootPath}/`));
+  const isSectionOpen = (rootPath: string) => searching || openSections[rootPath] !== false;
 
   const mainFlat = useMemo(() => {
     return mainNavItems.filter((item) => visible(item.requiredPermissions, item.adminOnly));
@@ -107,8 +110,8 @@ export function Sidebar() {
 
   const renderExpandable = (item: NavItem) => {
     const Icon = item.icon;
-    const expanded = searching || accountsOpen;
-    const branchActive = isAccountsBranchActive;
+    const expanded = isSectionOpen(item.path);
+    const branchActive = isBranchActive(item.path);
     const childLinks =
       item.children?.filter((c) => c.kind === 'link' && visible(c.requiredPermissions)) || [];
     const matchingChildren = searching
@@ -132,7 +135,10 @@ export function Sidebar() {
               openLink(item);
               return;
             }
-            setAccountsOpen((v) => !v);
+            setOpenSections((prev) => ({
+              ...prev,
+              [item.path]: !(prev[item.path] !== false),
+            }));
           }}
           onDoubleClick={() => openLink(item)}
           title={item.label}

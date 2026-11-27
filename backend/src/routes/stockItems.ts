@@ -8,12 +8,39 @@ import {
   searchStockItems,
   updateStockItem,
 } from '../services/stockItemService';
+import { listStockMovements } from '../services/stockLedgerService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 
 const router = Router();
 router.use(authenticateToken);
+
+router.get(
+  '/movements',
+  requirePermission('stock:read', 'sales_orders:read'),
+  asyncHandler(async (req, res: Response) => {
+    const data = await listStockMovements({
+      itemCode: typeof req.query.itemCode === 'string' ? req.query.itemCode : null,
+      docId: typeof req.query.docId === 'string' ? req.query.docId : null,
+      limit: req.query.limit ? Number(req.query.limit) : 200,
+    });
+    res.json({ success: true, data });
+  })
+);
+
+router.get(
+  '/by-code/:code/movements',
+  requirePermission('stock:read', 'sales_orders:read'),
+  asyncHandler(async (req, res: Response) => {
+    const code = decodeURIComponent(req.params.code);
+    const data = await listStockMovements({
+      itemCode: code,
+      limit: req.query.limit ? Number(req.query.limit) : 200,
+    });
+    res.json({ success: true, data });
+  })
+);
 
 router.get(
   '/',

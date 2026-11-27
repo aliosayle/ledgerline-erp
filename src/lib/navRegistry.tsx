@@ -17,6 +17,10 @@ import {
   Contact,
   Tags,
   BookOpen,
+  ArrowLeftRight,
+  PlusCircle,
+  MinusCircle,
+  CircleDot,
 } from 'lucide-react';
 import { Dashboard } from '../components/dashboard/Dashboard';
 import { UsersPage } from '../components/users/UsersPage';
@@ -25,6 +29,7 @@ import { AuditLogsPage } from '../components/admin/AuditLogsPage';
 import { CurrenciesPage } from '../components/currencies/CurrenciesPage';
 import { AccountsPage } from '../components/accounts/AccountsPage';
 import { StockItemsPage } from '../components/stock/StockItemsPage';
+import { StockDocumentsPage } from '../components/stock/StockDocumentsPage';
 import { JournalsListPage } from '../components/journals/JournalsListPage';
 import {
   JobsPage,
@@ -170,6 +175,49 @@ export const mainNavItems: NavItem[] = [
     label: 'Stock',
     requiredPermissions: ['stock:read'],
     component: <StockItemsPage />,
+    children: [
+      {
+        kind: 'link',
+        path: '/stock',
+        label: 'Items',
+        icon: Package,
+        component: <StockItemsPage />,
+        requiredPermissions: ['stock:read'],
+      },
+      { kind: 'section', id: 'stock-ops', label: 'Operations' },
+      {
+        kind: 'link',
+        path: '/stock/ops/transfer',
+        label: 'Transfer',
+        icon: ArrowLeftRight,
+        component: <StockDocumentsPage docType="stock_transfer" startNew />,
+        requiredPermissions: ['stock:write', 'stock:read'],
+      },
+      {
+        kind: 'link',
+        path: '/stock/ops/adjust-in',
+        label: 'Adjust In',
+        icon: PlusCircle,
+        component: <StockDocumentsPage docType="stock_adjust_in" startNew />,
+        requiredPermissions: ['stock:write', 'stock:read'],
+      },
+      {
+        kind: 'link',
+        path: '/stock/ops/adjust-out',
+        label: 'Adjust Out',
+        icon: MinusCircle,
+        component: <StockDocumentsPage docType="stock_adjust_out" startNew />,
+        requiredPermissions: ['stock:write', 'stock:read'],
+      },
+      {
+        kind: 'link',
+        path: '/stock/ops/opening',
+        label: 'Opening Qty',
+        icon: CircleDot,
+        component: <StockDocumentsPage docType="stock_opening" startNew />,
+        requiredPermissions: ['stock:write', 'stock:read'],
+      },
+    ],
   },
 ];
 

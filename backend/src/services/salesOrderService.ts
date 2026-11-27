@@ -1,11 +1,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { toMysqlDate } from '../utils/mysqlDate';
-import {
-  applyStockQtyDelta,
-  postJournal,
-  resolveAccountByIdOrCode,
-} from './postingService';
+import { postJournal, resolveAccountByIdOrCode } from './postingService';
+import { applyStockLedger } from './stockLedgerService';
 
 /** Minerva-aligned default sales / VAT CoA when SO header leaves them blank. */
 const DEFAULT_SALES_ACCOUNT_CODE = '7010002';
@@ -192,6 +189,8 @@ function mapHeader(row: any, lines?: any[]) {
     postedJournalId: row.posted_journal_id != null ? String(row.posted_journal_id) : null,
     postedAt: row.posted_at || null,
     postedBy: row.posted_by || null,
+    sourceOrderId: row.source_order_id || null,
+    stockCommitted: Boolean(row.stock_committed),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lines: lines ? lines.map(mapLine) : undefined,
@@ -317,6 +316,12 @@ export async function ensureSalesOrdersSchema() {
   await ensureColumn('sales_orders', 'posted_journal_id', 'posted_journal_id BIGINT NULL');
   await ensureColumn('sales_orders', 'posted_at', 'posted_at DATETIME NULL');
   await ensureColumn('sales_orders', 'posted_by', 'posted_by VARCHAR(100) NULL');
+  await ensureColumn('sales_orders', 'source_order_id', 'source_order_id VARCHAR(36) NULL');
+  await ensureColumn(
+    'sales_orders',
+    'stock_committed',
+    'stock_committed TINYINT(1) NOT NULL DEFAULT 0'
+  );
 
   // Permissions (idempotent)
   const perms = [
@@ -743,12 +748,72 @@ export async function postSalesOrder(id: string, postedBy?: string | null) {
     lines: mvLines,
   });
 
-  if (meta.stockSign !== 0) {
+  let stockCommitted = 0;
+  if (docType === 'sales_order') {
     for (const line of lines) {
       const qty = n(line.totalQty);
       if (!qty) continue;
-      await applyStockQtyDelta(line.itemCode, meta.stockSign * qty);
+      await applyStockLedger({
+        itemCode: line.itemCode,
+        reserveDelta: qty,
+        docFamily: 'sales',
+        docType,
+        docId: id,
+        docNo: order.docNo,
+        lineId: line.id,
+        note: 'SO reserve',
+        postedBy: who,
+      });
     }
+    stockCommitted = 1;
+  } else if (docType === 'sales_invoice') {
+    const sourceOrderId = (order as any).sourceOrderId as string | null;
+    let sourceLines: any[] = [];
+    if (sourceOrderId) {
+      const src = await getSalesOrderById(sourceOrderId);
+      sourceLines = src?.lines || [];
+    }
+    for (const line of lines) {
+      const qty = n(line.totalQty);
+      if (!qty) continue;
+      let reserveConsume = 0;
+      if (sourceOrderId && sourceLines.length) {
+        const match = sourceLines.find(
+          (s) => String(s.itemCode || '').trim() === String(line.itemCode || '').trim()
+        );
+        if (match) reserveConsume = Math.min(qty, n(match.totalQty));
+      }
+      await applyStockLedger({
+        itemCode: line.itemCode,
+        qtyDelta: -qty,
+        reserveDelta: reserveConsume ? -reserveConsume : 0,
+        docFamily: 'sales',
+        docType,
+        docId: id,
+        docNo: order.docNo,
+        lineId: line.id,
+        note: reserveConsume ? 'SI consume reserve' : 'SI qty out',
+        postedBy: who,
+      });
+    }
+    stockCommitted = 1;
+  } else if (docType === 'sales_return') {
+    for (const line of lines) {
+      const qty = n(line.totalQty);
+      if (!qty) continue;
+      await applyStockLedger({
+        itemCode: line.itemCode,
+        qtyDelta: qty,
+        docFamily: 'sales',
+        docType,
+        docId: id,
+        docNo: order.docNo,
+        lineId: line.id,
+        note: 'RS qty in',
+        postedBy: who,
+      });
+    }
+    stockCommitted = 1;
   }
 
   await executeQuery(
@@ -757,11 +822,48 @@ export async function postSalesOrder(id: string, postedBy?: string | null) {
          posted_journal_id = ?,
          posted_at = NOW(),
          posted_by = ?,
+         stock_committed = ?,
          inv_account_id = COALESCE(inv_account_id, ?),
          vat_account_id = COALESCE(vat_account_id, ?)
      WHERE id = ? AND posted_journal_id IS NULL`,
-    [journalId, who, salesAcct.id, vatAcct.id, id]
+    [journalId, who, stockCommitted, salesAcct.id, vatAcct.id, id]
   );
 
+  return getSalesOrderById(id);
+}
+
+/** Cancel confirmed SO: reverse reserve if stock_committed. */
+export async function cancelSalesOrder(id: string, cancelledBy?: string | null) {
+  await ensureSalesOrdersSchema();
+  const order = await getSalesOrderById(id);
+  if (!order) throw Object.assign(new Error('Sales document not found'), { status: 404 });
+  if (order.status === 'cancelled') return order;
+  const docType = (order.docType || 'sales_order') as SalesDocType;
+  if (docType !== 'sales_order') {
+    throw Object.assign(new Error('Cancel stock commitment only supported for Sales Orders'), {
+      status: 400,
+    });
+  }
+  if ((order as any).stockCommitted) {
+    for (const line of order.lines || []) {
+      const qty = n(line.totalQty);
+      if (!qty) continue;
+      await applyStockLedger({
+        itemCode: line.itemCode,
+        reserveDelta: -qty,
+        docFamily: 'sales',
+        docType: 'sales_order_cancel',
+        docId: id,
+        docNo: order.docNo,
+        lineId: line.id,
+        note: 'SO cancel reverse reserve',
+        postedBy: cancelledBy,
+      });
+    }
+  }
+  await executeQuery(
+    `UPDATE sales_orders SET status='cancelled', stock_committed=0 WHERE id=?`,
+    [id]
+  );
   return getSalesOrderById(id);
 }

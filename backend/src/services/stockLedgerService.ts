@@ -1,0 +1,196 @@
+import { v4 as uuidv4 } from 'uuid';
+import { executeQuery, executeQuerySingle } from '../database/connection';
+
+let ensured = false;
+
+export async function ensureStockLedgerSchema() {
+  if (ensured) return;
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS stock_movements (
+      id VARCHAR(36) PRIMARY KEY,
+      item_code VARCHAR(64) NOT NULL,
+      moved_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      qty_in DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      qty_out DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      qty_delta DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      reserve_delta DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      order_delta DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      b_qty_delta DECIMAL(18, 4) NOT NULL DEFAULT 0,
+      doc_family VARCHAR(24) NOT NULL DEFAULT 'stock',
+      doc_type VARCHAR(32) NOT NULL,
+      doc_id VARCHAR(36) NULL,
+      doc_no VARCHAR(64) NULL,
+      line_id VARCHAR(36) NULL,
+      site_from VARCHAR(64) NULL,
+      site_to VARCHAR(64) NULL,
+      note VARCHAR(500) NULL,
+      posted_by VARCHAR(100) NULL,
+      source_item_id VARCHAR(64) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_sm_item_moved (item_code, moved_at),
+      INDEX idx_sm_doc (doc_family, doc_type, doc_id),
+      UNIQUE KEY uq_sm_source_item (source_item_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  ensured = true;
+}
+
+export type StockLedgerApply = {
+  itemCode: string;
+  qtyDelta?: number;
+  reserveDelta?: number;
+  orderDelta?: number;
+  bQtyDelta?: number;
+  docFamily: 'sales' | 'purchase' | 'stock';
+  docType: string;
+  docId?: string | null;
+  docNo?: string | null;
+  lineId?: string | null;
+  siteFrom?: string | null;
+  siteTo?: string | null;
+  note?: string | null;
+  postedBy?: string | null;
+  sourceItemId?: string | null;
+  movedAt?: Date | string | null;
+};
+
+function round4(x: number) {
+  return Math.round(x * 10000) / 10000;
+}
+
+/** Apply balance deltas and append a stock_movements row. Free = max(0, qty − reserve). */
+export async function applyStockLedger(input: StockLedgerApply) {
+  await ensureStockLedgerSchema();
+  const code = String(input.itemCode || '').trim();
+  if (!code) return null;
+
+  const qtyDelta = round4(Number(input.qtyDelta) || 0);
+  const reserveDelta = round4(Number(input.reserveDelta) || 0);
+  const orderDelta = round4(Number(input.orderDelta) || 0);
+  const bQtyDelta = round4(Number(input.bQtyDelta) || 0);
+  if (!qtyDelta && !reserveDelta && !orderDelta && !bQtyDelta) return null;
+
+  if (input.sourceItemId) {
+    const existing = await executeQuerySingle<{ id: string }>(
+      `SELECT id FROM stock_movements WHERE source_item_id = ? LIMIT 1`,
+      [input.sourceItemId]
+    );
+    if (existing) return existing.id;
+  }
+
+  const row = await executeQuerySingle<{
+    qty: number;
+    reserve_qty: number;
+    order_qty: number;
+    b_qty: number;
+  }>(`SELECT qty, reserve_qty, order_qty, b_qty FROM stock_items WHERE item_code = ? LIMIT 1`, [code]);
+  if (!row) {
+    throw Object.assign(new Error(`Stock item ${code} not found`), { status: 400 });
+  }
+
+  const qty = round4(Number(row.qty) + qtyDelta);
+  const reserve = Math.max(0, round4(Number(row.reserve_qty) + reserveDelta));
+  const orderQty = Math.max(0, round4(Number(row.order_qty) + orderDelta));
+  const bQty = round4(Number(row.b_qty) + bQtyDelta);
+  const free = Math.max(0, round4(qty - reserve));
+
+  await executeQuery(
+    `UPDATE stock_items
+     SET qty = ?, reserve_qty = ?, order_qty = ?, b_qty = ?, free_qty = ?
+     WHERE item_code = ?`,
+    [qty, reserve, orderQty, bQty, free, code]
+  );
+
+  const id = uuidv4();
+  const qtyIn = qtyDelta > 0 ? qtyDelta : 0;
+  const qtyOut = qtyDelta < 0 ? -qtyDelta : 0;
+  await executeQuery(
+    `INSERT INTO stock_movements (
+      id, item_code, moved_at, qty_in, qty_out, qty_delta, reserve_delta, order_delta, b_qty_delta,
+      doc_family, doc_type, doc_id, doc_no, line_id, site_from, site_to, note, posted_by, source_item_id
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [
+      id,
+      code,
+      input.movedAt ? new Date(input.movedAt) : new Date(),
+      qtyIn,
+      qtyOut,
+      qtyDelta,
+      reserveDelta,
+      orderDelta,
+      bQtyDelta,
+      input.docFamily,
+      input.docType,
+      input.docId || null,
+      input.docNo || null,
+      input.lineId || null,
+      input.siteFrom || null,
+      input.siteTo || null,
+      input.note ? String(input.note).slice(0, 500) : null,
+      input.postedBy ? String(input.postedBy).slice(0, 100) : null,
+      input.sourceItemId || null,
+    ]
+  );
+  return id;
+}
+
+/** Recompute free_qty = max(0, qty − reserve_qty) for one or all items. */
+export async function recomputeFreeQty(itemCode?: string) {
+  if (itemCode) {
+    await executeQuery(
+      `UPDATE stock_items SET free_qty = GREATEST(0, qty - reserve_qty) WHERE item_code = ?`,
+      [String(itemCode).trim()]
+    );
+    return;
+  }
+  await executeQuery(`UPDATE stock_items SET free_qty = GREATEST(0, qty - reserve_qty)`);
+}
+
+export async function listStockMovements(opts: {
+  itemCode?: string | null;
+  docId?: string | null;
+  limit?: number;
+}) {
+  await ensureStockLedgerSchema();
+  const where: string[] = [];
+  const params: any[] = [];
+  if (opts.itemCode) {
+    where.push('item_code = ?');
+    params.push(String(opts.itemCode).trim());
+  }
+  if (opts.docId) {
+    where.push('doc_id = ?');
+    params.push(opts.docId);
+  }
+  const lim = Math.min(2000, Math.max(1, Number(opts.limit) || 200));
+  const sql = `
+    SELECT * FROM stock_movements
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY moved_at DESC, created_at DESC
+    LIMIT ?
+  `;
+  params.push(lim);
+  const rows = await executeQuery(sql, params);
+  return rows.map((row: any) => ({
+    id: row.id,
+    itemCode: row.item_code,
+    movedAt: row.moved_at,
+    qtyIn: Number(row.qty_in ?? 0),
+    qtyOut: Number(row.qty_out ?? 0),
+    qtyDelta: Number(row.qty_delta ?? 0),
+    reserveDelta: Number(row.reserve_delta ?? 0),
+    orderDelta: Number(row.order_delta ?? 0),
+    bQtyDelta: Number(row.b_qty_delta ?? 0),
+    docFamily: row.doc_family,
+    docType: row.doc_type,
+    docId: row.doc_id,
+    docNo: row.doc_no,
+    lineId: row.line_id,
+    siteFrom: row.site_from,
+    siteTo: row.site_to,
+    note: row.note,
+    postedBy: row.posted_by,
+    sourceItemId: row.source_item_id,
+    createdAt: row.created_at,
+  }));
+}

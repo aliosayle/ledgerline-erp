@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import {
+  cancelPurchaseOrder,
   createPurchaseOrder,
   deletePurchaseOrder,
   getPurchaseOrderById,
@@ -77,6 +78,17 @@ router.post(
     res.json({
       success: true,
       data: await postPurchaseOrder(req.params.id, req.user?.username || req.user?.id),
+    });
+  })
+);
+
+router.post(
+  '/:id/cancel',
+  requirePermission('purchase_orders:write', 'sales_orders:write'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    res.json({
+      success: true,
+      data: await cancelPurchaseOrder(req.params.id, req.user?.username || req.user?.id),
     });
   })
 );

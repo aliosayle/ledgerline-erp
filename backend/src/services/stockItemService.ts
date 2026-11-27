@@ -226,9 +226,9 @@ export async function ensureStockItemsSchema() {
 
 function valuesFromWrite(data: StockItemWrite) {
   const qty = n(data.qty, 0) ?? 0;
-  const reserve = n(data.reserveQty, 0) ?? 0;
-  let free = n(data.freeQty, null);
-  if (free == null) free = Math.max(0, qty - reserve);
+  const reserve = Math.max(0, n(data.reserveQty, 0) ?? 0);
+  // Always derive Free from QTY − Reserve (ignore divergent freeQty writes).
+  const free = Math.max(0, qty - reserve);
   return [
     String(data.itemCode || '').trim(),
     String(data.description ?? '').trim(),
@@ -329,6 +329,10 @@ export async function createStockItem(data: StockItemWrite) {
     [code]
   );
   if (dup) throw Object.assign(new Error('Item code already exists'), { status: 400 });
+  // Guard: reject stress-seed style codes that flood the master (STRESS-*, TEST-DUP-*)
+  if (/^(STRESS|TEST-DUP|SEED-STOCK)[-_]/i.test(code)) {
+    throw Object.assign(new Error('Blocked stress/seed item code'), { status: 400 });
+  }
   const id = uuidv4();
   const vals = valuesFromWrite({ ...data, itemCode: code });
   await executeQuery(

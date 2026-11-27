@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import {
+  cancelSalesOrder,
   createSalesOrder,
   deleteSalesOrder,
   getSalesOrderById,
@@ -103,6 +104,15 @@ router.post(
         netAmt: row!.netAmt,
       },
     });
+    res.json({ success: true, data: row });
+  })
+);
+
+router.post(
+  '/:id/cancel',
+  requirePermission('sales_orders:write'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const row = await cancelSalesOrder(req.params.id, req.user?.username || req.user?.id);
     res.json({ success: true, data: row });
   })
 );

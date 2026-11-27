@@ -305,6 +305,81 @@ class ApiService {
     );
   }
 
+  getStockMovements(opts?: { itemCode?: string; docId?: string; limit?: number }) {
+    const params = new URLSearchParams();
+    if (opts?.itemCode) params.set('itemCode', opts.itemCode);
+    if (opts?.docId) params.set('docId', opts.docId);
+    if (opts?.limit != null) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-items/movements${qs ? `?${qs}` : ''}`
+    );
+  }
+
+  getStockItemMovements(itemCode: string, limit = 200) {
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/movements?limit=${limit}`
+    );
+  }
+
+  getStockDocuments(opts?: { docType?: string; limit?: number }) {
+    const params = new URLSearchParams();
+    if (opts?.docType) params.set('docType', opts.docType);
+    if (opts?.limit != null) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-documents${qs ? `?${qs}` : ''}`
+    );
+  }
+
+  getStockDocument(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/stock-documents/${encodeURIComponent(id)}`
+    );
+  }
+
+  createStockDocument(body: any) {
+    return this.request<{ success: boolean; data: any }>('/stock-documents', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  updateStockDocument(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/stock-documents/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+
+  postStockDocument(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/stock-documents/${encodeURIComponent(id)}/post`,
+      { method: 'POST' }
+    );
+  }
+
+  deleteStockDocument(id: string) {
+    return this.request<{ success: boolean }>(
+      `/stock-documents/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  }
+
+  cancelSalesOrder(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/sales-orders/${encodeURIComponent(id)}/cancel`,
+      { method: 'POST' }
+    );
+  }
+
+  cancelPurchaseOrder(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/purchase-orders/${encodeURIComponent(id)}/cancel`,
+      { method: 'POST' }
+    );
+  }
+
   getLookups(kind: 'jobs' | 'contacts' | 'departments' | 'transaction_types', q?: string) {
     const params = new URLSearchParams();
     if (q) params.set('q', q);

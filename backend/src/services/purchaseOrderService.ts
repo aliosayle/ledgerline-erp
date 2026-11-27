@@ -1,7 +1,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { toMysqlDate } from '../utils/mysqlDate';
-import { applyStockQtyDelta, postJournal, resolveAccountByIdOrCode } from './postingService';
+import { postJournal, resolveAccountByIdOrCode } from './postingService';
+import { applyStockLedger } from './stockLedgerService';
 
 const DOC_TYPES = ['purchase_order', 'purchase_invoice', 'purchase_return'] as const;
 export type PurchaseDocType = (typeof DOC_TYPES)[number];
@@ -97,6 +98,8 @@ function mapHeader(row: any, lines?: any[]) {
     vatAccountId: row.vat_account_id || null,
     vatAccountCode: row.vat_account_code || null,
     warehouse: row.warehouse || null,
+    sourceOrderId: row.source_order_id || null,
+    stockCommitted: Boolean(row.stock_committed),
     note: row.note || null,
     subtotal: n(row.subtotal),
     vatAmt: n(row.vat_amt),
@@ -184,6 +187,19 @@ export async function ensurePurchaseOrdersSchema() {
       `INSERT IGNORE INTO user_permissions (user_id, permission_id, granted_by)
        SELECT u.id, ?, u.id FROM users u WHERE u.role = 'admin'`,
       [pid]
+    );
+  }
+  const cols = await executeQuery(
+    `SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'purchase_orders'`
+  );
+  const have = new Set((cols as any[]).map((r) => String(r.c)));
+  if (!have.has('source_order_id')) {
+    await executeQuery(`ALTER TABLE purchase_orders ADD COLUMN source_order_id VARCHAR(36) NULL`);
+  }
+  if (!have.has('stock_committed')) {
+    await executeQuery(
+      `ALTER TABLE purchase_orders ADD COLUMN stock_committed TINYINT(1) NOT NULL DEFAULT 0`
     );
   }
   ensured = true;
@@ -390,16 +406,39 @@ export async function postPurchaseOrder(id: string, postedBy?: string | null) {
   await ensurePurchaseOrdersSchema();
   const order = await getPurchaseOrderById(id);
   if (!order) throw Object.assign(new Error('Not found'), { status: 404 });
-  if (order.postedJournalId) return order;
+  if (order.postedJournalId || (order.status === 'confirmed' && (order as any).stockCommitted)) {
+    return order;
+  }
   const docType = order.docType as PurchaseDocType;
   const meta = META[docType];
-  if (docType === 'purchase_order') {
-    throw Object.assign(new Error('Purchase orders do not post to statement — convert to Purchase Invoice'), {
-      status: 400,
-    });
-  }
   const lines = (order.lines || []).filter((l: any) => String(l.itemCode || '').trim());
   if (!lines.length) throw Object.assign(new Error('Add lines first'), { status: 400 });
+  const who = (postedBy || '').slice(0, 100) || null;
+
+  // Purchase Order: commit on-order qty only (no GL statement).
+  if (docType === 'purchase_order') {
+    for (const line of lines) {
+      const qty = n(line.totalQty);
+      if (!qty) continue;
+      await applyStockLedger({
+        itemCode: line.itemCode,
+        orderDelta: qty,
+        docFamily: 'purchase',
+        docType,
+        docId: id,
+        docNo: order.docNo,
+        lineId: line.id,
+        note: 'PO on-order',
+        postedBy: who,
+      });
+    }
+    await executeQuery(
+      `UPDATE purchase_orders SET status='confirmed', stock_committed=1, posted_at=NOW(), posted_by=?
+       WHERE id=? AND status <> 'confirmed'`,
+      [who, id]
+    );
+    return getPurchaseOrderById(id);
+  }
 
   const net = round4(n(order.netAmt));
   const subtotal = round4(n(order.subtotal));
@@ -455,18 +494,92 @@ export async function postPurchaseOrder(id: string, postedBy?: string | null) {
     lines: mvLines,
   });
 
-  if (meta.stockSign !== 0) {
+  if (docType === 'purchase_invoice') {
+    const sourceOrderId = (order as any).sourceOrderId as string | null;
+    let sourceLines: any[] = [];
+    if (sourceOrderId) {
+      const src = await getPurchaseOrderById(sourceOrderId);
+      sourceLines = src?.lines || [];
+    }
     for (const line of lines) {
       const qty = n(line.totalQty);
-      if (qty) await applyStockQtyDelta(line.itemCode, meta.stockSign * qty);
+      if (!qty) continue;
+      let orderConsume = 0;
+      if (sourceOrderId && sourceLines.length) {
+        const match = sourceLines.find(
+          (s) => String(s.itemCode || '').trim() === String(line.itemCode || '').trim()
+        );
+        if (match) orderConsume = Math.min(qty, n(match.totalQty));
+      }
+      await applyStockLedger({
+        itemCode: line.itemCode,
+        qtyDelta: qty,
+        orderDelta: orderConsume ? -orderConsume : 0,
+        docFamily: 'purchase',
+        docType,
+        docId: id,
+        docNo: order.docNo,
+        lineId: line.id,
+        note: orderConsume ? 'PI consume on-order' : 'PI qty in',
+        postedBy: who,
+      });
+    }
+  } else if (docType === 'purchase_return') {
+    for (const line of lines) {
+      const qty = n(line.totalQty);
+      if (!qty) continue;
+      await applyStockLedger({
+        itemCode: line.itemCode,
+        qtyDelta: -qty,
+        docFamily: 'purchase',
+        docType,
+        docId: id,
+        docNo: order.docNo,
+        lineId: line.id,
+        note: 'RP qty out',
+        postedBy: who,
+      });
     }
   }
 
   await executeQuery(
     `UPDATE purchase_orders SET status='confirmed', posted_journal_id=?, posted_at=NOW(), posted_by=?,
+     stock_committed=1,
      inv_account_id=COALESCE(inv_account_id,?), vat_account_id=COALESCE(vat_account_id,?)
      WHERE id=? AND posted_journal_id IS NULL`,
-    [journalId, (postedBy || '').slice(0, 100) || null, purch.id, vat.id, id]
+    [journalId, who, purch.id, vat.id, id]
+  );
+  return getPurchaseOrderById(id);
+}
+
+export async function cancelPurchaseOrder(id: string, cancelledBy?: string | null) {
+  await ensurePurchaseOrdersSchema();
+  const order = await getPurchaseOrderById(id);
+  if (!order) throw Object.assign(new Error('Not found'), { status: 404 });
+  if (order.status === 'cancelled') return order;
+  if (order.docType !== 'purchase_order') {
+    throw Object.assign(new Error('Cancel commitment only for Purchase Orders'), { status: 400 });
+  }
+  if ((order as any).stockCommitted) {
+    for (const line of order.lines || []) {
+      const qty = n(line.totalQty);
+      if (!qty) continue;
+      await applyStockLedger({
+        itemCode: line.itemCode,
+        orderDelta: -qty,
+        docFamily: 'purchase',
+        docType: 'purchase_order_cancel',
+        docId: id,
+        docNo: order.docNo,
+        lineId: line.id,
+        note: 'PO cancel reverse on-order',
+        postedBy: cancelledBy,
+      });
+    }
+  }
+  await executeQuery(
+    `UPDATE purchase_orders SET status='cancelled', stock_committed=0 WHERE id=?`,
+    [id]
   );
   return getPurchaseOrderById(id);
 }

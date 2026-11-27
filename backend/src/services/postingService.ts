@@ -156,14 +156,13 @@ export async function postJournal(input: PostJournalInput): Promise<number> {
   return journalId;
 }
 
+/** @deprecated Prefer applyStockLedger — kept for callers; enforces Free = qty − reserve. */
 export async function applyStockQtyDelta(itemCode: string, deltaQty: number) {
-  const code = String(itemCode || '').trim();
-  if (!code || !deltaQty) return;
-  await executeQuery(
-    `UPDATE stock_items
-     SET qty = qty + ?,
-         free_qty = GREATEST(0, free_qty + ?)
-     WHERE item_code = ?`,
-    [deltaQty, deltaQty, code]
-  );
+  const { applyStockLedger } = await import('./stockLedgerService');
+  await applyStockLedger({
+    itemCode,
+    qtyDelta: deltaQty,
+    docFamily: 'stock',
+    docType: 'legacy_qty_delta',
+  });
 }

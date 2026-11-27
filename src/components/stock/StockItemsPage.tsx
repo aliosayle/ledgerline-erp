@@ -27,6 +27,9 @@ const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
 
 export function StockItemsPage() {
   const [rows, setRows] = useState<StockItem[]>([]);
+  const [tab, setTab] = useState<'list' | 'statement'>('list');
+  const [selected, setSelected] = useState<StockItem | null>(null);
+  const [movements, setMovements] = useState<any[]>([]);
   const gridRef = useRef<DataGridRef>(null);
 
   const {
@@ -48,6 +51,16 @@ export function StockItemsPage() {
     }
   }, []);
 
+  const loadMovements = useCallback(async (itemCode: string) => {
+    try {
+      const res = await apiService.getStockItemMovements(itemCode, 500);
+      setMovements(res.data || []);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to load statement');
+      setMovements([]);
+    }
+  }, []);
+
   useEffect(() => {
     void load();
   }, [load]);
@@ -55,6 +68,12 @@ export function StockItemsPage() {
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
   }, [pinned, applyPinToGrid, rows]);
+
+  useEffect(() => {
+    if (tab === 'statement' && selected?.itemCode) {
+      void loadMovements(selected.itemCode);
+    }
+  }, [tab, selected, loadMovements]);
 
   const pinToolbarOptions = useMemo(
     () => pinActionsToolbarOptions(pinned, togglePinned),
@@ -68,7 +87,47 @@ export function StockItemsPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col erp-grid-host">
-      {!layoutReady ? (
+      <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-1.5 text-sm">
+        <button
+          type="button"
+          className={`rounded px-2 py-1 ${tab === 'list' ? 'bg-slate-800 text-white' : 'text-slate-600'}`}
+          onClick={() => setTab('list')}
+        >
+          List
+        </button>
+        <button
+          type="button"
+          className={`rounded px-2 py-1 ${tab === 'statement' ? 'bg-slate-800 text-white' : 'text-slate-600'}`}
+          onClick={() => {
+            if (!selected) {
+              toast.message('Select an item on the List tab first');
+              return;
+            }
+            setTab('statement');
+          }}
+        >
+          Statement{selected ? ` · ${selected.itemCode}` : ''}
+        </button>
+      </div>
+
+      {tab === 'statement' ? (
+        <div className="min-h-0 flex-1 p-2">
+          <DataGrid dataSource={movements} keyExpr="id" height="100%" showBorders columnAutoWidth>
+            <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} />
+            <Column dataField="docType" caption="Type" width={140} />
+            <Column dataField="docNo" caption="Doc" width={100} />
+            <Column dataField="qtyIn" caption="In" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="qtyOut" caption="Out" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="qtyDelta" caption="Δ Qty" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="reserveDelta" caption="Δ Reserve" dataType="number" format="#,##0.###" width={100} />
+            <Column dataField="orderDelta" caption="Δ Order" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="siteFrom" caption="From" width={80} />
+            <Column dataField="siteTo" caption="To" width={80} />
+            <Column dataField="note" caption="Note" />
+            <Column dataField="postedBy" caption="By" width={100} />
+          </DataGrid>
+        </div>
+      ) : !layoutReady ? (
         <div className="min-h-0 flex-1" />
       ) : (
         <DataGrid
@@ -78,6 +137,10 @@ export function StockItemsPage() {
           keyExpr="id"
           height="100%"
           onExporting={(e) => void onErpGridExporting(e, 'stock-items')}
+          onSelectionChanged={(e) => {
+            const row = (e.selectedRowsData?.[0] as StockItem) || null;
+            setSelected(row);
+          }}
           onContentReady={(e) => {
             applyPinToGrid(e.component);
             try {
@@ -161,9 +224,6 @@ export function StockItemsPage() {
               <FormItem dataField="profitPct" editorType="dxNumberBox" editorOptions={{ format: '#0.##' }}>
                 <Label text="Profit %" />
               </FormItem>
-              <FormItem dataField="freeQty" editorType="dxNumberBox">
-                <Label text="Free" />
-              </FormItem>
               <FormItem dataField="reserveQty" editorType="dxNumberBox">
                 <Label text="Reserve" />
               </FormItem>
@@ -179,32 +239,14 @@ export function StockItemsPage() {
               <FormItem dataField="bQty" editorType="dxNumberBox">
                 <Label text="BQTY" />
               </FormItem>
-              <FormItem dataField="salesUnit" editorOptions={{ maxLength: 64 }}>
-                <Label text="SUNIT" />
-              </FormItem>
               <FormItem dataField="categoryName" editorOptions={{ maxLength: 255 }}>
                 <Label text="CATEGORY" />
-              </FormItem>
-              <FormItem dataField="categoryCode" editorOptions={{ maxLength: 64 }}>
-                <Label text="Cat. Code" />
               </FormItem>
               <FormItem dataField="subcat1Name" editorOptions={{ maxLength: 255 }}>
                 <Label text="SUBCAT1" />
               </FormItem>
-              <FormItem dataField="supplierName" editorOptions={{ maxLength: 255 }}>
-                <Label text="Supplier" />
-              </FormItem>
-              <FormItem dataField="minStock" editorType="dxNumberBox">
-                <Label text="MINSTOCK" />
-              </FormItem>
               <FormItem dataField="stockType" editorOptions={{ maxLength: 32 }}>
                 <Label text="STYPE" />
-              </FormItem>
-              <FormItem dataField="masdar" editorOptions={{ maxLength: 64 }}>
-                <Label text="MASDAR" />
-              </FormItem>
-              <FormItem dataField="barcode" editorOptions={{ maxLength: 64 }}>
-                <Label text="Barcode" />
               </FormItem>
               <FormItem dataField="isActive" editorType="dxCheckBox">
                 <Label text="Active" />
@@ -234,23 +276,11 @@ export function StockItemsPage() {
           <Column dataField="salesUnit" caption="SUNIT" width={70} />
           <Column dataField="categoryName" caption="CATEGORY" width={110} />
           <Column dataField="subcat1Name" caption="SUBCAT1" width={100} />
-          <Column dataField="supplierName" caption="Supplier" width={120} visible={false} showInColumnChooser />
           <Column dataField="minStock" caption="MINSTOCK" dataType="number" width={90} />
           <Column dataField="stockType" caption="STYPE" width={70} />
           <Column dataField="masdar" caption="MASDAR" width={80} />
-          <Column dataField="categoryCode" caption="Cat. Code" visible={false} showInColumnChooser />
-          <Column dataField="subcat1" caption="SUBCAT1 Code" visible={false} showInColumnChooser />
-          <Column dataField="barcode" caption="Barcode" visible={false} showInColumnChooser />
-          <Column dataField="costUs" caption="Cost US" dataType="number" visible={false} showInColumnChooser />
-          <Column dataField="warehouse" caption="Where" visible={false} showInColumnChooser />
           <Column dataField="isActive" caption="Active" dataType="boolean" width={70} />
-          <Column
-            dataField="id"
-            visible={false}
-            showInColumnChooser={false}
-            allowExporting={false}
-            allowSearch={false}
-          />
+          <Column dataField="id" visible={false} showInColumnChooser={false} />
           <ErpActionsColumn pinned={pinned} />
         </DataGrid>
       )}
