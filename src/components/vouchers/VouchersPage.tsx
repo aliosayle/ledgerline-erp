@@ -776,19 +776,20 @@ export function VouchersPage({
                   />
                 )
               )}
-              {dual(
-                field(
-                  'Name',
-                  <TextBox
-                    value={form.partyDisplayName}
-                    height={H}
-                    stylingMode="outlined"
-                    disabled={posted}
-                    onValueChanged={(e) => setField('partyDisplayName', e.value || '')}
-                  />
-                ),
-                isCheque
-                  ? field(
+              {field(
+                'Name',
+                <TextBox
+                  value={form.partyDisplayName}
+                  height={H}
+                  stylingMode="outlined"
+                  disabled={posted}
+                  onValueChanged={(e) => setField('partyDisplayName', e.value || '')}
+                />,
+                'atlas-so-field-wide'
+              )}
+              {isCheque
+                ? dual(
+                    field(
                       'Cheque No',
                       <TextBox
                         value={form.chequeNo}
@@ -797,11 +798,7 @@ export function VouchersPage({
                         disabled={posted}
                         onValueChanged={(e) => setField('chequeNo', e.value || '')}
                       />
-                    )
-                  : undefined
-              )}
-              {isCheque
-                ? dual(
+                    ),
                     field(
                       'Bank',
                       <TextBox

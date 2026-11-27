@@ -911,6 +911,19 @@ body {
   min-height: 22px;
   gap: 6px;
 }
+/* Full-width Name row — same total input span as dual rows above */
+.atlas-voucher-dense > .atlas-so-header .atlas-so-field-wide,
+.atlas-voucher-header .atlas-so-field-wide {
+  width: 100%;
+}
+.atlas-voucher-dense .atlas-voucher-header .atlas-so-field-wide .atlas-so-label {
+  width: 68px;
+  min-width: 68px;
+}
+.atlas-voucher-header .atlas-so-field-wide .atlas-so-control {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .atlas-voucher-dense .atlas-so-party-bar .atlas-so-party-editor .dx-texteditor-input,
 .atlas-voucher-dense .atlas-so-party-bar .atlas-so-party-editor .dx-selectbox .dx-texteditor-input {
   font-size: 12px !important;
