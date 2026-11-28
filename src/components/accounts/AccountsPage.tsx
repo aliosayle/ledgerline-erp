@@ -26,6 +26,7 @@ import {
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
 import { cn } from '../../lib/utils';
+import { useActiveAccount } from '../../contexts/ActiveAccountContext';
 
 type AccountsView = 'accounts' | 'movements';
 
@@ -63,6 +64,18 @@ export function AccountsPage() {
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   const editingRowIdRef = useRef<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
+  const { setActiveAccount, clearActiveAccount } = useActiveAccount();
+
+  const syncActiveFromRow = useCallback(
+    (row: Account | null) => {
+      if (row?.id && row.code) {
+        setActiveAccount({ id: row.id, code: row.code, name: row.name || '' });
+      } else {
+        clearActiveAccount();
+      }
+    },
+    [setActiveAccount, clearActiveAccount]
+  );
 
   const openMovements = useCallback((row: Account | undefined | null) => {
     if (!row?.id) {
@@ -70,8 +83,9 @@ export function AccountsPage() {
       return;
     }
     setSelectedAccount(row);
+    syncActiveFromRow(row);
     setView('movements');
-  }, []);
+  }, [syncActiveFromRow]);
 
   const {
     layoutReady,
@@ -271,7 +285,8 @@ export function AccountsPage() {
             onExporting={(e) => void onErpGridExporting(e, 'chart-of-accounts')}
             onSelectionChanged={(e) => {
               const row = (e.selectedRowsData?.[0] as Account | undefined) || null;
-              if (row) setSelectedAccount(row);
+              setSelectedAccount(row);
+              syncActiveFromRow(row);
             }}
             onRowDblClick={(e) => openMovements(e.data as Account)}
             onCellDblClick={(e) => {

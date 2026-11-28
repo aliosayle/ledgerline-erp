@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthProvider } from './contexts/AuthContext';
 import { TabProvider } from './contexts/TabContext';
+import { ActiveAccountProvider } from './contexts/ActiveAccountContext';
 import { AuthGuard } from './components/auth/AuthGuard';
 import { LoginPage } from './components/auth/LoginPage';
 import Index from './pages/Index';
@@ -23,22 +24,24 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <TabProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/404" element={<NotFound />} />
-              <Route path="/" element={<Navigate to="/dashboard" replace />} />
-              <Route
-                path="/*"
-                element={
-                  <AuthGuard>
-                    <Index />
-                  </AuthGuard>
-                }
-              />
-            </Routes>
-          </BrowserRouter>
-          <Toaster richColors position="top-right" />
+          <ActiveAccountProvider>
+            <BrowserRouter>
+              <Routes>
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/404" element={<NotFound />} />
+                <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                <Route
+                  path="/*"
+                  element={
+                    <AuthGuard>
+                      <Index />
+                    </AuthGuard>
+                  }
+                />
+              </Routes>
+            </BrowserRouter>
+            <Toaster richColors position="top-right" />
+          </ActiveAccountProvider>
         </TabProvider>
       </AuthProvider>
     </QueryClientProvider>
