@@ -43,12 +43,89 @@ function round4(x: number) {
   return Math.round(x * 10000) / 10000;
 }
 
+type AccountRow = {
+  id: string;
+  code: string;
+  name: string;
+  is_header: number | boolean;
+  has_children: number | boolean;
+};
+
+const ACCOUNT_POSTABLE_SELECT = `
+  SELECT id, code, name, is_header,
+         EXISTS (SELECT 1 FROM accounts c WHERE c.parent_id = accounts.id) AS has_children
+  FROM accounts
+`;
+
+/** Main/header = CoA Header flag OR any child accounts (non-postable group). */
+export function isMainAccount(row: {
+  isHeader?: boolean;
+  is_header?: number | boolean;
+  hasChildren?: boolean;
+  has_children?: number | boolean;
+}) {
+  return (
+    Boolean(row.isHeader ?? row.is_header) || Boolean(row.hasChildren ?? row.has_children)
+  );
+}
+
+function mainAccountError(label: string, code: string, name: string) {
+  return Object.assign(
+    new Error(
+      `${label} account ${code} (${name}) is a main/header account and cannot be used on transactions`
+    ),
+    { status: 400, code: 'MAIN_ACCOUNT' }
+  );
+}
+
+/** Reject header/parent accounts used as party or journal lines. */
+export async function assertPostableAccount(opts: {
+  id?: string | null;
+  code?: string | null;
+  label: string;
+}) {
+  let row: AccountRow | null = null;
+  if (opts.id) {
+    row = await executeQuerySingle<AccountRow>(
+      `${ACCOUNT_POSTABLE_SELECT} WHERE id = ? LIMIT 1`,
+      [opts.id]
+    );
+  }
+  if (!row) {
+    const code = String(opts.code || '').trim();
+    if (code) {
+      row = await executeQuerySingle<AccountRow>(
+        `${ACCOUNT_POSTABLE_SELECT} WHERE code = ? LIMIT 1`,
+        [code]
+      );
+    }
+  }
+  if (!row) {
+    throw Object.assign(new Error(`${opts.label} account not found`), { status: 400 });
+  }
+  if (isMainAccount(row)) {
+    throw mainAccountError(opts.label, row.code, row.name);
+  }
+  return { id: row.id, code: row.code, name: row.name };
+}
+
 export async function resolveAccountByIdOrCode(opts: {
   id?: string | null;
   code?: string | null;
   fallbackCode?: string | null;
   label: string;
+  /** Default true — main/header accounts cannot be used on transactions. */
+  requirePostable?: boolean;
 }) {
+  const requirePostable = opts.requirePostable !== false;
+  if (requirePostable) {
+    const code = String(opts.code || opts.fallbackCode || '').trim() || null;
+    if (opts.id || code) {
+      return assertPostableAccount({ id: opts.id, code, label: opts.label });
+    }
+    throw Object.assign(new Error(`${opts.label} account required`), { status: 400 });
+  }
+
   if (opts.id) {
     const byId = await executeQuerySingle<{ id: string; code: string; name: string }>(
       `SELECT id, code, name FROM accounts WHERE id = ? LIMIT 1`,
@@ -98,6 +175,11 @@ export async function postJournal(input: PostJournalInput): Promise<number> {
   let nextLineId = Number(maxIds?.mid || 0) + 1;
 
   for (const line of input.lines) {
+    await assertPostableAccount({
+      id: line.accountId,
+      code: line.accountCode,
+      label: 'Journal line',
+    });
     const debit = round4(Number(line.debit) || 0);
     const credit = round4(Number(line.credit) || 0);
     const debitLc =

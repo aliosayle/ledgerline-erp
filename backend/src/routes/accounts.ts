@@ -34,6 +34,11 @@ router.get(
       q: typeof req.query.q === 'string' ? req.query.q : '',
       limit: req.query.limit ? Number(req.query.limit) : 40,
       excludeId: typeof req.query.excludeId === 'string' ? req.query.excludeId : null,
+      postableOnly:
+        req.query.postableOnly === '1' ||
+        req.query.postableOnly === 'true' ||
+        req.query.postable === '1' ||
+        req.query.postable === 'true',
     });
     res.json({ success: true, data });
   })

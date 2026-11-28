@@ -295,7 +295,7 @@ export function SalesOrderForm({
         },
         load: async (loadOptions) => {
           const q = String(loadOptions.searchValue ?? '').trim();
-          const res = await apiService.searchAccounts(q, { limit: 40 });
+          const res = await apiService.searchAccounts(q, { limit: 40, postableOnly: true });
           return res.data;
         },
       }),

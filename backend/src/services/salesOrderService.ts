@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { toMysqlDate } from '../utils/mysqlDate';
-import { postJournal, resolveAccountByIdOrCode } from './postingService';
+import { assertPostableAccount, postJournal, resolveAccountByIdOrCode } from './postingService';
 import { applyStockLedger } from './stockLedgerService';
 
 /** Minerva-aligned default sales / VAT CoA when SO header leaves them blank. */
@@ -353,12 +353,7 @@ export async function ensureSalesOrdersSchema() {
 }
 
 async function resolveCustomer(accountId: string) {
-  const row = await executeQuerySingle<{ id: string; code: string; name: string }>(
-    `SELECT id, code, name FROM accounts WHERE id = ? LIMIT 1`,
-    [accountId]
-  );
-  if (!row) throw Object.assign(new Error('Customer account not found'), { status: 400 });
-  return row;
+  return assertPostableAccount({ id: accountId, label: 'Customer' });
 }
 
 async function nextDocNo(): Promise<string> {

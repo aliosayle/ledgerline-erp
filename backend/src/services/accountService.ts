@@ -221,10 +221,13 @@ export async function searchAccounts(opts: {
   q?: string;
   limit?: number;
   excludeId?: string | null;
+  /** Party/line pickers: exclude Header flag and parents with children. */
+  postableOnly?: boolean;
 }) {
   const limit = Math.min(Math.max(Number(opts.limit) || 40, 1), 100);
   const q = (opts.q || '').trim();
   const excludeId = opts.excludeId || null;
+  const postableOnly = Boolean(opts.postableOnly);
   const esc = q.replace(/[%_\\]/g, '\\$&');
   const params: any[] = [];
   const where: string[] = [];
@@ -232,6 +235,11 @@ export async function searchAccounts(opts: {
   if (excludeId) {
     where.push('a.id <> ?');
     params.push(excludeId);
+  }
+
+  if (postableOnly) {
+    where.push('a.is_header = 0');
+    where.push('NOT EXISTS (SELECT 1 FROM accounts ch WHERE ch.parent_id = a.id)');
   }
 
   if (q) {
@@ -257,12 +265,15 @@ export async function searchAccounts(opts: {
     return rows.map(mapPicker);
   }
 
-  // No query: return a fast top slice (headers first, then short codes) for open/focus.
+  // No query: return a fast top slice. Headers first unless postable-only.
   params.push(limit);
+  const order = postableOnly
+    ? 'LENGTH(a.code) ASC, a.code ASC'
+    : 'a.is_header DESC, LENGTH(a.code) ASC, a.code ASC';
   const rows = await executeQuery(
     `${SELECT_ACCOUNT}
      ${whereSql}
-     ORDER BY a.is_header DESC, LENGTH(a.code) ASC, a.code ASC
+     ORDER BY ${order}
      LIMIT ?`,
     params
   );

@@ -68,13 +68,19 @@ export function AccountsPage() {
 
   const syncActiveFromRow = useCallback(
     (row: Account | null) => {
-      if (row?.id && row.code) {
-        setActiveAccount({ id: row.id, code: row.code, name: row.name || '' });
-      } else {
+      if (!row?.id || !row.code) {
         clearActiveAccount();
+        return;
       }
+      // Main/header accounts (Header flag or parents with children) are not postable — skip sticky ops context.
+      const hasChildren = rows.some((r) => r.parentId === row.id);
+      if (row.isHeader || hasChildren) {
+        clearActiveAccount();
+        return;
+      }
+      setActiveAccount({ id: row.id, code: row.code, name: row.name || '' });
     },
-    [setActiveAccount, clearActiveAccount]
+    [setActiveAccount, clearActiveAccount, rows]
   );
 
   const openMovements = useCallback((row: Account | undefined | null) => {
