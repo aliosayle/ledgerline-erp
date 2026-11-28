@@ -25,6 +25,7 @@ import {
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
+import { syncLineDiscount } from '../../lib/lineDiscount';
 import { cn } from '../../lib/utils';
 
 function todayIso() {
@@ -46,6 +47,7 @@ function blankLine(n: number): SalesOrderLine {
     price: 0,
     discountPct: 0,
     discount2Pct: 0,
+    discountAmt: 0,
     totalQty: 0,
     vatPct: 0,
     lineTotal: 0,
@@ -54,20 +56,11 @@ function blankLine(n: number): SalesOrderLine {
   };
 }
 
-function recalcLine(line: SalesOrderLine): SalesOrderLine {
-  const qty = Number(line.qty) || 0;
-  const frac = Number(line.frac) || 0;
-  const pack = Number(line.pack) || 1;
-  const price = Number(line.price) || 0;
-  const d1 = Number(line.discountPct) || 0;
-  const d2 = Number(line.discount2Pct) || 0;
-  const vatPct = Number(line.vatPct) || 0;
-  const totalQty = qty * pack + frac;
-  let base = totalQty * price;
-  base *= 1 - d1 / 100;
-  base *= 1 - d2 / 100;
-  const lineTotal = base + base * (vatPct / 100);
-  return { ...line, totalQty, lineTotal: Math.round(lineTotal * 10000) / 10000 };
+function recalcLine(
+  line: SalesOrderLine,
+  edited: 'discountPct' | 'discountAmt' | null = null
+): SalesOrderLine {
+  return syncLineDiscount(line, edited) as SalesOrderLine;
 }
 
 function sumLines(lines: SalesOrderLine[]) {
@@ -78,10 +71,9 @@ function sumLines(lines: SalesOrderLine[]) {
     if (!raw.itemCode?.trim()) continue;
     const line = recalcLine(raw);
     const gross = (Number(line.totalQty) || 0) * (Number(line.price) || 0);
-    let base = gross;
-    base *= 1 - (Number(line.discountPct) || 0) / 100;
-    base *= 1 - (Number(line.discount2Pct) || 0) / 100;
-    discountAmt += gross - base;
+    const disc = Number(line.discountAmt) || 0;
+    const base = Math.max(0, gross - disc);
+    discountAmt += disc;
     subtotal += base;
     vatAmt += base * ((Number(line.vatPct) || 0) / 100);
   }
@@ -741,7 +733,16 @@ export function SalesOrderForm({
           }}
           onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
           onRowUpdated={(e) => {
-            const updated = recalcLine(e.data as SalesOrderLine);
+            const data = e.data as SalesOrderLine;
+            const prev = linesRef.current.find((l) => l.lineNo === data.lineNo);
+            let edited: 'discountPct' | 'discountAmt' | null = null;
+            if (prev) {
+              const pctChanged = Number(prev.discountPct) !== Number(data.discountPct);
+              const amtChanged = Number(prev.discountAmt || 0) !== Number(data.discountAmt || 0);
+              if (amtChanged && !pctChanged) edited = 'discountAmt';
+              else if (pctChanged && !amtChanged) edited = 'discountPct';
+            }
+            const updated = recalcLine(data, edited);
             setLines((prev) => {
               const next = prev.map((l) => (l.lineNo === updated.lineNo ? updated : l));
               linesRef.current = next;
@@ -821,8 +822,35 @@ export function SalesOrderForm({
           <Column dataField="frac" caption="FRAC" dataType="number" width={56} />
           <Column dataField="pack" caption="PACK" dataType="number" width={56} />
           <Column dataField="price" caption="PRICE" dataType="number" width={78} format="#,##0.00##" />
-          <Column dataField="discountPct" caption="Disc%" dataType="number" width={56} />
-          <Column dataField="discount2Pct" caption="%2" dataType="number" width={48} />
+          <Column
+            dataField="discountPct"
+            caption="Disc%"
+            dataType="number"
+            width={56}
+            setCellValue={(rowData, value, currentRowData) => {
+              const merged = {
+                ...(currentRowData as SalesOrderLine),
+                ...(rowData as SalesOrderLine),
+                discountPct: Number(value) || 0,
+              };
+              Object.assign(rowData, syncLineDiscount(merged, 'discountPct'));
+            }}
+          />
+          <Column
+            dataField="discountAmt"
+            caption="Disc Amt"
+            dataType="number"
+            width={78}
+            format="#,##0.00##"
+            setCellValue={(rowData, value, currentRowData) => {
+              const merged = {
+                ...(currentRowData as SalesOrderLine),
+                ...(rowData as SalesOrderLine),
+                discountAmt: Number(value) || 0,
+              };
+              Object.assign(rowData, syncLineDiscount(merged, 'discountAmt'));
+            }}
+          />
           <Column dataField="totalQty" caption="TotalQty" dataType="number" width={72} allowEditing={false} />
           <Column dataField="vatPct" caption="VAT" dataType="number" width={52} />
           <Column dataField="lineTotal" caption="TOTAL" dataType="number" width={86} format="#,##0.00" allowEditing={false} />

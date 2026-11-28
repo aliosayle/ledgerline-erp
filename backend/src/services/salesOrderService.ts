@@ -35,6 +35,8 @@ export type SalesOrderLineInput = {
   price?: number;
   discountPct?: number;
   discount2Pct?: number;
+  /** Absolute discount; when set, drives Disc% on save. */
+  discountAmt?: number;
   totalQty?: number;
   vatPct?: number;
   lineTotal?: number;
@@ -87,16 +89,29 @@ function lineTotals(line: SalesOrderLineInput) {
   const frac = n(line.frac);
   const pack = n(line.pack, 1) || 1;
   const price = n(line.price);
-  const d1 = n(line.discountPct);
-  const d2 = n(line.discount2Pct);
+  let d1 = n(line.discountPct);
+  const d2Legacy = n(line.discount2Pct);
+  // UI dropped %2 — fold legacy compound into a single Disc%.
+  if (d2Legacy) {
+    d1 = round4(100 * (1 - (1 - d1 / 100) * (1 - d2Legacy / 100)));
+  }
   const vatPct = n(line.vatPct);
   const totalQty = line.totalQty != null ? n(line.totalQty) : qty * pack + frac;
-  let base = totalQty * price;
-  base *= 1 - d1 / 100;
-  base *= 1 - d2 / 100;
+  const gross = totalQty * price;
+  let discountAmt =
+    line.discountAmt != null && Number.isFinite(Number(line.discountAmt))
+      ? Math.max(0, n(line.discountAmt))
+      : round4(gross * (d1 / 100));
+  if (gross > 0 && line.discountAmt != null && Number.isFinite(Number(line.discountAmt))) {
+    d1 = round4((discountAmt / gross) * 100);
+  } else {
+    discountAmt = round4(gross * (d1 / 100));
+  }
+  if (discountAmt > gross) discountAmt = round4(gross);
+  const base = Math.max(0, gross - discountAmt);
   const vatAmt = base * (vatPct / 100);
   const lineTotal = line.lineTotal != null ? n(line.lineTotal) : base + vatAmt;
-  return { qty, frac, pack, price, d1, d2, vatPct, totalQty, lineTotal, vatAmt, base };
+  return { qty, frac, pack, price, d1, d2: 0, vatPct, totalQty, lineTotal, vatAmt, base, discountAmt };
 }
 
 function headerTotals(lines: SalesOrderLineInput[]) {
@@ -138,6 +153,9 @@ function mapLine(row: any) {
     price: n(row.price),
     discountPct: n(row.discount_pct),
     discount2Pct: n(row.discount2_pct),
+    discountAmt: round4(
+      n(row.total_qty) * n(row.price) * (n(row.discount_pct) / 100)
+    ),
     totalQty: n(row.total_qty),
     vatPct: n(row.vat_pct),
     lineTotal: n(row.line_total),

@@ -32,12 +32,35 @@ function lineTotals(line: any) {
   const frac = n(line.frac);
   const pack = n(line.pack, 1) || 1;
   const price = n(line.price);
-  const d1 = n(line.discountPct);
+  let d1 = n(line.discountPct);
   const vatPct = n(line.vatPct);
   const totalQty = line.totalQty != null ? n(line.totalQty) : qty * pack + frac;
-  let base = totalQty * price * (1 - d1 / 100);
+  const gross = totalQty * price;
+  let discountAmt =
+    line.discountAmt != null && Number.isFinite(Number(line.discountAmt))
+      ? Math.max(0, n(line.discountAmt))
+      : round4(gross * (d1 / 100));
+  if (gross > 0 && line.discountAmt != null && Number.isFinite(Number(line.discountAmt))) {
+    d1 = round4((discountAmt / gross) * 100);
+  } else {
+    discountAmt = round4(gross * (d1 / 100));
+  }
+  if (discountAmt > gross) discountAmt = round4(gross);
+  const base = Math.max(0, gross - discountAmt);
   const vatAmt = base * (vatPct / 100);
-  return { qty, frac, pack, price, d1, vatPct, totalQty, base, vatAmt, lineTotal: base + vatAmt };
+  return {
+    qty,
+    frac,
+    pack,
+    price,
+    d1,
+    vatPct,
+    totalQty,
+    base,
+    vatAmt,
+    discountAmt,
+    lineTotal: base + vatAmt,
+  };
 }
 
 function headerTotals(lines: any[]) {
@@ -70,6 +93,7 @@ function mapLine(row: any) {
     pack: n(row.pack, 1),
     price: n(row.price),
     discountPct: n(row.discount_pct),
+    discountAmt: round4(n(row.total_qty) * n(row.price) * (n(row.discount_pct) / 100)),
     totalQty: n(row.total_qty),
     vatPct: n(row.vat_pct),
     lineTotal: n(row.line_total),

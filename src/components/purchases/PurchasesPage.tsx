@@ -39,6 +39,7 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { syncLineDiscount } from '../../lib/lineDiscount';
 import { cn } from '../../lib/utils';
 
 type PurchaseDocType = 'purchase_order' | 'purchase_invoice' | 'purchase_return';
@@ -70,6 +71,7 @@ function blankLine(n: number) {
     pack: 1,
     price: 0,
     discountPct: 0,
+    discountAmt: 0,
     totalQty: 0,
     vatPct: 0,
     lineTotal: 0,
@@ -77,20 +79,8 @@ function blankLine(n: number) {
   };
 }
 
-function recalc(line: any) {
-  const qty = Number(line.qty) || 0;
-  const frac = Number(line.frac) || 0;
-  const pack = Number(line.pack) || 1;
-  const price = Number(line.price) || 0;
-  const d1 = Number(line.discountPct) || 0;
-  const vatPct = Number(line.vatPct) || 0;
-  const totalQty = qty * pack + frac;
-  let base = totalQty * price * (1 - d1 / 100);
-  return {
-    ...line,
-    totalQty,
-    lineTotal: Math.round((base + base * (vatPct / 100)) * 10000) / 10000,
-  };
+function recalc(line: any, edited: 'discountPct' | 'discountAmt' | null = null) {
+  return syncLineDiscount(line, edited);
 }
 
 function sumLines(lines: any[]) {
@@ -101,8 +91,9 @@ function sumLines(lines: any[]) {
     if (!raw.itemCode?.trim()) continue;
     const line = recalc(raw);
     const gross = (Number(line.totalQty) || 0) * (Number(line.price) || 0);
-    let base = gross * (1 - (Number(line.discountPct) || 0) / 100);
-    discountAmt += gross - base;
+    const disc = Number(line.discountAmt) || 0;
+    const base = Math.max(0, gross - disc);
+    discountAmt += disc;
     subtotal += base;
     vatAmt += base * ((Number(line.vatPct) || 0) / 100);
   }
@@ -741,7 +732,16 @@ export function PurchasesPage({
             }}
             onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
             onRowUpdated={(e) => {
-              const updated = recalc(e.data);
+              const data = e.data;
+              const prev = linesRef.current.find((l) => l.lineNo === data.lineNo);
+              let edited: 'discountPct' | 'discountAmt' | null = null;
+              if (prev) {
+                const pctChanged = Number(prev.discountPct) !== Number(data.discountPct);
+                const amtChanged = Number(prev.discountAmt || 0) !== Number(data.discountAmt || 0);
+                if (amtChanged && !pctChanged) edited = 'discountAmt';
+                else if (pctChanged && !amtChanged) edited = 'discountPct';
+              }
+              const updated = recalc(data, edited);
               setLines((prev) => {
                 const next = prev.map((l) => (l.lineNo === updated.lineNo ? updated : l));
                 linesRef.current = next;
@@ -819,7 +819,27 @@ export function PurchasesPage({
             <Column dataField="frac" caption="FRAC" dataType="number" width={56} />
             <Column dataField="pack" caption="PACK" dataType="number" width={56} />
             <Column dataField="price" caption="PRICE" dataType="number" width={78} format="#,##0.00##" />
-            <Column dataField="discountPct" caption="Disc%" dataType="number" width={56} />
+            <Column
+              dataField="discountPct"
+              caption="Disc%"
+              dataType="number"
+              width={56}
+              setCellValue={(rowData, value, currentRowData) => {
+                const merged = { ...currentRowData, ...rowData, discountPct: Number(value) || 0 };
+                Object.assign(rowData, syncLineDiscount(merged, 'discountPct'));
+              }}
+            />
+            <Column
+              dataField="discountAmt"
+              caption="Disc Amt"
+              dataType="number"
+              width={78}
+              format="#,##0.00##"
+              setCellValue={(rowData, value, currentRowData) => {
+                const merged = { ...currentRowData, ...rowData, discountAmt: Number(value) || 0 };
+                Object.assign(rowData, syncLineDiscount(merged, 'discountAmt'));
+              }}
+            />
             <Column dataField="totalQty" caption="TotalQty" dataType="number" width={72} allowEditing={false} />
             <Column dataField="vatPct" caption="VAT" dataType="number" width={52} />
             <Column

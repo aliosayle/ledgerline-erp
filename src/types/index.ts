@@ -209,7 +209,10 @@ export interface SalesOrderLine {
   pack: number;
   price: number;
   discountPct: number;
-  discount2Pct: number;
+  /** @deprecated removed from UI; folded into discountPct / discountAmt */
+  discount2Pct?: number;
+  /** Absolute discount (synced with discountPct). */
+  discountAmt?: number;
   totalQty: number;
   vatPct: number;
   lineTotal: number;
