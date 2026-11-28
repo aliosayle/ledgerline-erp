@@ -41,6 +41,14 @@ export type StockLedgerApply = {
   reserveDelta?: number;
   orderDelta?: number;
   bQtyDelta?: number;
+  /**
+   * Explicit in/out for statement when company qty is unchanged
+   * (Minerva transfer: DEBITQTY=CREDITQTY → QTY Δ0).
+   */
+  qtyIn?: number | null;
+  qtyOut?: number | null;
+  /** Insert a movement even when all balance deltas are 0. */
+  forceMovement?: boolean;
   docFamily: 'sales' | 'purchase' | 'stock';
   docType: string;
   docId?: string | null;
@@ -68,7 +76,8 @@ export async function applyStockLedger(input: StockLedgerApply) {
   const reserveDelta = round4(Number(input.reserveDelta) || 0);
   const orderDelta = round4(Number(input.orderDelta) || 0);
   const bQtyDelta = round4(Number(input.bQtyDelta) || 0);
-  if (!qtyDelta && !reserveDelta && !orderDelta && !bQtyDelta) return null;
+  const forceMovement = Boolean(input.forceMovement);
+  if (!qtyDelta && !reserveDelta && !orderDelta && !bQtyDelta && !forceMovement) return null;
 
   if (input.sourceItemId) {
     const existing = await executeQuerySingle<{ id: string }>(
@@ -94,16 +103,28 @@ export async function applyStockLedger(input: StockLedgerApply) {
   const bQty = round4(Number(row.b_qty) + bQtyDelta);
   const free = Math.max(0, round4(qty - reserve));
 
-  await executeQuery(
-    `UPDATE stock_items
-     SET qty = ?, reserve_qty = ?, order_qty = ?, b_qty = ?, free_qty = ?
-     WHERE item_code = ?`,
-    [qty, reserve, orderQty, bQty, free, code]
-  );
+  if (qtyDelta || reserveDelta || orderDelta || bQtyDelta) {
+    await executeQuery(
+      `UPDATE stock_items
+       SET qty = ?, reserve_qty = ?, order_qty = ?, b_qty = ?, free_qty = ?
+       WHERE item_code = ?`,
+      [qty, reserve, orderQty, bQty, free, code]
+    );
+  }
 
   const id = uuidv4();
-  const qtyIn = qtyDelta > 0 ? qtyDelta : 0;
-  const qtyOut = qtyDelta < 0 ? -qtyDelta : 0;
+  const qtyIn =
+    input.qtyIn != null && Number.isFinite(Number(input.qtyIn))
+      ? round4(Math.max(0, Number(input.qtyIn)))
+      : qtyDelta > 0
+        ? qtyDelta
+        : 0;
+  const qtyOut =
+    input.qtyOut != null && Number.isFinite(Number(input.qtyOut))
+      ? round4(Math.max(0, Number(input.qtyOut)))
+      : qtyDelta < 0
+        ? -qtyDelta
+        : 0;
   await executeQuery(
     `INSERT INTO stock_movements (
       id, item_code, moved_at, qty_in, qty_out, qty_delta, reserve_delta, order_delta, b_qty_delta,

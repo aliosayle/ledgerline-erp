@@ -228,6 +228,15 @@ def main():
     oq = body.get("data") or oq
     ok("post Opening + GL", st == 200 and oq.get("postedJournalId"), f"journal={oq.get('postedJournalId')}")
 
+    # Snapshot company qty before transfer (Minerva FTYPE22: company QTY unchanged)
+    st, body = req("GET", "/stock-items/by-code/F001", token=token)
+    qty_before_xfer = float((body.get("data") or {}).get("qty") or 0)
+    site20_before = 0.0
+    st, body = req("GET", "/stock-items/by-code/F001/sites", token=token)
+    for s in body.get("data") or []:
+        if s.get("siteCode") == "20":
+            site20_before = float(s.get("qty") or 0)
+
     # Transfer + sites
     st, body = req(
         "POST",
@@ -246,15 +255,81 @@ def main():
     st, body = req("POST", f"/stock-documents/{at['id']}/post", token=token)
     ok("post Transfer", st == 200, str(st))
 
+    st, body = req("GET", "/stock-items/by-code/F001", token=token)
+    qty_after_xfer = float((body.get("data") or {}).get("qty") or 0)
+    ok(
+        "Transfer company qty net 0",
+        abs(qty_after_xfer - qty_before_xfer) < 0.01,
+        f"before={qty_before_xfer} after={qty_after_xfer}",
+    )
+
     st, body = req("GET", "/stock-items/by-code/F001/sites", token=token)
     sites = body.get("data") or []
     site_map = {s.get("siteCode"): float(s.get("qty") or 0) for s in sites}
     ok("sites exist after transfer", "10" in site_map and "20" in site_map, str(site_map))
-    ok("site 20 has qty", site_map.get("20", 0) >= 2, str(site_map.get("20")))
+    ok("site 20 has qty", site_map.get("20", 0) >= site20_before + 1.9, str(site_map.get("20")))
 
-    st, body = req("GET", "/stock-items/by-code/F001/movements?limit=50", token=token)
+    st, body = req("GET", "/stock-items/by-code/F001/movements?limit=80", token=token)
     movs = body.get("data") or []
     ok("Statement movements", len(movs) >= 5, f"count={len(movs)}")
+
+    def latest(dtype):
+        return next((m for m in movs if m.get("docType") == dtype), None)
+
+    ai_m = latest("stock_adjust_in")
+    ao_m = latest("stock_adjust_out")
+    oq_m = latest("stock_opening")
+    at_m = latest("stock_transfer")
+    so_m = latest("sales_order")
+    si_m = latest("sales_invoice")
+    po_m = latest("purchase_order")
+    pi_m = latest("purchase_invoice")
+
+    ok(
+        "AI movement signs",
+        ai_m and float(ai_m.get("qtyIn") or 0) > 0 and float(ai_m.get("qtyOut") or 0) == 0,
+        str(ai_m and {k: ai_m.get(k) for k in ("qtyIn", "qtyOut", "qtyDelta")}),
+    )
+    ok(
+        "AO movement signs",
+        ao_m and float(ao_m.get("qtyOut") or 0) > 0 and float(ao_m.get("qtyIn") or 0) == 0,
+        str(ao_m and {k: ao_m.get(k) for k in ("qtyIn", "qtyOut", "qtyDelta")}),
+    )
+    ok(
+        "Opening movement signs",
+        oq_m and float(oq_m.get("qtyIn") or 0) > 0 and float(oq_m.get("qtyDelta") or 0) > 0,
+        str(oq_m and {k: oq_m.get(k) for k in ("qtyIn", "qtyOut", "qtyDelta")}),
+    )
+    ok(
+        "Transfer movement net0 signs",
+        at_m
+        and float(at_m.get("qtyIn") or 0) > 0
+        and float(at_m.get("qtyOut") or 0) > 0
+        and abs(float(at_m.get("qtyDelta") or 0)) < 0.01,
+        str(at_m and {k: at_m.get(k) for k in ("qtyIn", "qtyOut", "qtyDelta", "siteFrom", "siteTo")}),
+    )
+    ok(
+        "SO reserve movement",
+        so_m and float(so_m.get("reserveDelta") or 0) > 0 and abs(float(so_m.get("qtyDelta") or 0)) < 0.01,
+        str(so_m and {k: so_m.get(k) for k in ("reserveDelta", "qtyDelta")}),
+    )
+    ok(
+        "SI consume movement",
+        si_m
+        and float(si_m.get("qtyOut") or 0) > 0
+        and float(si_m.get("reserveDelta") or 0) < 0,
+        str(si_m and {k: si_m.get(k) for k in ("qtyOut", "reserveDelta", "note")}),
+    )
+    ok(
+        "PO order movement",
+        po_m and float(po_m.get("orderDelta") or 0) > 0,
+        str(po_m and {k: po_m.get(k) for k in ("orderDelta", "qtyDelta")}),
+    )
+    ok(
+        "PI consume movement",
+        pi_m and float(pi_m.get("qtyIn") or 0) > 0 and float(pi_m.get("orderDelta") or 0) < 0,
+        str(pi_m and {k: pi_m.get(k) for k in ("qtyIn", "orderDelta", "note")}),
+    )
 
     st, body = req("GET", "/stock-items/by-code/F001/pending-transfers?limit=20", token=token)
     pend = body.get("data") or []

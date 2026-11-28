@@ -398,31 +398,21 @@ export async function postStockDocument(id: string, postedBy?: string | null) {
   for (const line of lines) {
     const qty = n(line.qty);
     if (meta.isTransfer) {
-      // Company qty net 0 via paired legs; site balances move From→To.
+      // Minerva FTYPE 22: DEBITQTY=CREDITQTY → company QTY unchanged; SITE→TSITE only.
       await applyStockLedger({
         itemCode: line.itemCode,
-        qtyDelta: -qty,
+        qtyDelta: 0,
+        qtyIn: qty,
+        qtyOut: qty,
+        forceMovement: true,
         docFamily: 'stock',
-        docType: 'stock_transfer_out',
+        docType: 'stock_transfer',
         docId: id,
         docNo: doc.docNo,
         lineId: line.id,
         siteFrom: doc.siteFrom,
         siteTo: doc.siteTo,
-        note: `Transfer out ${doc.siteFrom}→${doc.siteTo}`,
-        postedBy: who,
-      });
-      await applyStockLedger({
-        itemCode: line.itemCode,
-        qtyDelta: qty,
-        docFamily: 'stock',
-        docType: 'stock_transfer_in',
-        docId: id,
-        docNo: doc.docNo,
-        lineId: line.id,
-        siteFrom: doc.siteFrom,
-        siteTo: doc.siteTo,
-        note: `Transfer in ${doc.siteFrom}→${doc.siteTo}`,
+        note: `Transfer ${doc.siteFrom}→${doc.siteTo}`,
         postedBy: who,
       });
       await applySiteQtyDelta(line.itemCode, String(doc.siteFrom), -qty);
