@@ -1,0 +1,189 @@
+{
+  "user": "ALIOSS",
+  "host": "100.200.10.1",
+  "database": "D:\\dolly2008\\COFU2026.DOL",
+  "select": {
+    "JOB": {
+      "ok": true,
+      "count": 52
+    },
+    "MGROUP": {
+      "ok": true,
+      "count": 303
+    },
+    "CONTACTLIST": {
+      "ok": true,
+      "count": 54
+    },
+    "USER_": {
+      "ok": true,
+      "count": 48
+    },
+    "USER_2": {
+      "ok": true,
+      "count": 17
+    },
+    "STTRANS": {
+      "ok": false,
+      "error": "('HY000', '[HY000] [Devart][ODBC][InterBase]Dynamic SQL Error\\rSQL error code = -204\\rTable unknown\\rSTTRANS (0) (SQLExecDirectW)')"
+    },
+    "DETSTOCK": {
+      "ok": true,
+      "count": 142
+    },
+    "ITEMS": {
+      "ok": true,
+      "count": 2099545
+    },
+    "ITEM": {
+      "ok": false,
+      "error": "('HY000', '[HY000] [Devart][ODBC][InterBase]Dynamic SQL Error\\rSQL error code = -204\\rTable unknown\\rITEM (0) (SQLExecDirectW)')"
+    },
+    "STOCK": {
+      "ok": true,
+      "count": 965
+    },
+    "SACCOUNT": {
+      "ok": true,
+      "count": 1555854
+    },
+    "PAYM": {
+      "ok": true,
+      "count": 496860
+    },
+    "SUB": {
+      "ok": true,
+      "count": 13211
+    },
+    "SUBINFO": {
+      "ok": true,
+      "count": 208
+    },
+    "CURRHIST": {
+      "ok": true,
+      "count": 1068
+    },
+    "YESNO": {
+      "ok": false,
+      "error": "('HY000', '[HY000] [Devart][ODBC][InterBase]Dynamic SQL Error\\rSQL error code = -204\\rTable unknown\\rYESNO (0) (SQLExecDirectW)')"
+    },
+    "TRANSACTIONTYPE": {
+      "ok": true,
+      "count": 30
+    },
+    "EMPLOYEE": {
+      "ok": true,
+      "count": 0
+    },
+    "USERINFO": {
+      "ok": true,
+      "count": 0
+    }
+  },
+  "write_denied": {
+    "INSERT": {
+      "denied": false,
+      "error": "('HY000', '[HY000] [Devart][ODBC][InterBase]Dynamic SQL Error\\rSQL error code = -204\\rTable unknown\\rYESNO (0) (SQLExecDirectW)')"
+    },
+    "UPDATE": {
+      "denied": false,
+      "error": "('HY000', '[HY000] [Devart][ODBC][InterBase]Dynamic SQL Error\\rSQL error code = -204\\rTable unknown\\rYESNO (0) (SQLExecDirectW)')"
+    },
+    "DELETE": {
+      "denied": false,
+      "error": "('HY000', '[HY000] [Devart][ODBC][InterBase]Dynamic SQL Error\\rSQL error code = -204\\rTable unknown\\rYESNO (0) (SQLExecDirectW)')"
+    },
+    "INSERT_JOB": {
+      "denied": true,
+      "error": "('HY000', '[HY000] [Devart][ODBC][InterBase]no permission for insert/write access to table JOB by user ALIOSS (0) (SQLExecDirectW)')"
+    },
+    "UPDATE_JOB": {
+      "denied": true,
+      "error": "('HY000', '[HY000] [Devart][ODBC][InterBase]no permission for update/write access to table JOB by user ALIOSS (0) (SQLExecDirectW)')"
+    },
+    "DELETE_JOB": {
+      "denied": true,
+      "error": "('HY000', '[HY000] [Devart][ODBC][InterBase]no permission for delete/write access to table JOB by user ALIOSS (0) (SQLExecDirectW)')"
+    }
+  },
+  "priv_sample": [
+    {
+      "relation": "ITEMS",
+      "privilege": "S"
+    },
+    {
+      "relation": "STOCK",
+      "privilege": "S"
+    },
+    {
+      "relation": "ACCOUNT_SHORTCUT",
+      "privilege": "S"
+    },
+    {
+      "relation": "CONTACTLIST",
+      "privilege": "S"
+    },
+    {
+      "relation": "CURRHIST",
+      "privilege": "S"
+    },
+    {
+      "relation": "DETSTOCK",
+      "privilege": "S"
+    },
+    {
+      "relation": "EMPLOYEE",
+      "privilege": "S"
+    },
+    {
+      "relation": "ITEMS2",
+      "privilege": "S"
+    },
+    {
+      "relation": "JOB",
+      "privilege": "S"
+    },
+    {
+      "relation": "MGROUP",
+      "privilege": "S"
+    },
+    {
+      "relation": "PAYM",
+      "privilege": "S"
+    },
+    {
+      "relation": "SACCOUNT",
+      "privilege": "S"
+    },
+    {
+      "relation": "STOCK2",
+      "privilege": "S"
+    },
+    {
+      "relation": "SUB",
+      "privilege": "S"
+    },
+    {
+      "relation": "SUBINFO",
+      "privilege": "S"
+    },
+    {
+      "relation": "TRANSACTIONTYPE",
+      "privilege": "S"
+    },
+    {
+      "relation": "USERINFO",
+      "privilege": "S"
+    },
+    {
+      "relation": "USER_",
+      "privilege": "S"
+    },
+    {
+      "relation": "USER_2",
+      "privilege": "S"
+    }
+  ],
+  "alioss_select_priv_count": 171,
+  "alioss_write_priv_count": 0
+}

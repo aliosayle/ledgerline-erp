@@ -2,15 +2,16 @@
 Idempotent import of Minerva voucher masters into ATLAS MariaDB.
 
 Sources:
-  - transaction_scopes (YESNO): always from COFU via ALIOSS
-  - jobs / departments / contacts: ODBC --source cofu|lub|fer
-    COFU JOB/MGROUP/CONTACTLIST require DOLLYSOFT (env MINERVA_IB_ADMIN_*)
+  - transaction_scopes / jobs / departments / contacts via ODBC --source cofu|lub|fer
+  - COFU reads use ALIOSS (SELECT-only). Pass --admin only for rare elevated ops.
 
 Usage:
   python python/import_minerva_voucher_masters.py --source lub
+  python python/import_minerva_voucher_masters.py --source cofu
+  # Optional elevated (grants/admin only):
   set MINERVA_IB_ADMIN_USER=DOLLYSOFT
   set MINERVA_IB_ADMIN_PASSWORD=...
-  python python/import_minerva_voucher_masters.py --source cofu
+  python python/import_minerva_voucher_masters.py --source cofu --admin
 """
 from __future__ import annotations
 
@@ -22,6 +23,16 @@ from typing import Any
 import pymysql
 import pyodbc
 
+# Prefer local python/.env.minerva (ALIOSS) when present
+try:
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from minerva_ib_ro import CLIENT, DRIVER  # noqa: F401
+except Exception:
+    CLIENT = os.environ.get("MINERVA_IB_CLIENT", r"C:\Windows\System32\ibclient64.dll")
+    DRIVER = "{Devart ODBC Driver for InterBase}"
+
 CLIENT = os.environ.get("MINERVA_IB_CLIENT", r"C:\Windows\System32\ibclient64.dll")
 DRIVER = "{Devart ODBC Driver for InterBase}"
 
@@ -29,22 +40,26 @@ SOURCES = {
     "cofu": {
         "host": "100.200.10.1",
         "db": r"D:\dolly2008\COFU2026.DOL",
-        "user_env": "MINERVA_IB_ADMIN_USER",
-        "pass_env": "MINERVA_IB_ADMIN_PASSWORD",
         "default_user": "ALIOSS",
-        "default_pass": "Ali@123",
+        "default_pass": os.environ.get("MINERVA_PASSWORD")
+        or os.environ.get("MINERVA_RO_PASSWORD")
+        or "",
     },
     "lub": {
         "host": "100.200.10.1",
         "db": r"D:\dolly2008\Lub2016.dol",
         "default_user": "ALIOSS",
-        "default_pass": "Ali@123",
+        "default_pass": os.environ.get("MINERVA_PASSWORD")
+        or os.environ.get("MINERVA_RO_PASSWORD")
+        or "",
     },
     "fer": {
         "host": "100.200.2.1",
         "db": r"D:\dolly2008\fer2015.dol",
         "default_user": "ALIOSS",
-        "default_pass": "Ali@123",
+        "default_pass": os.environ.get("MINERVA_PASSWORD")
+        or os.environ.get("MINERVA_RO_PASSWORD")
+        or "",
     },
 }
 
@@ -63,23 +78,11 @@ def atlas_conn():
 
 def ib_connect(source: str, admin: bool = False):
     cfg = SOURCES[source]
-    if admin or source == "cofu":
-        user = os.environ.get(cfg.get("user_env", ""), "") or (
-            os.environ.get("MINERVA_IB_ADMIN_USER") if admin or source == "cofu" else ""
-        )
-        pw = os.environ.get(cfg.get("pass_env", ""), "") or os.environ.get(
-            "MINERVA_IB_ADMIN_PASSWORD", ""
-        )
-        if not user or not pw:
-            # For cofu masters we need elevated user; for YESNO ALIOSS is enough
-            user = cfg["default_user"]
-            pw = cfg["default_pass"]
-        if admin:
-            user = os.environ.get("MINERVA_IB_ADMIN_USER") or user
-            pw = os.environ.get("MINERVA_IB_ADMIN_PASSWORD") or pw
-    else:
-        user = cfg["default_user"]
-        pw = cfg["default_pass"]
+    user = cfg["default_user"]
+    pw = cfg["default_pass"]
+    if admin:
+        user = os.environ.get("MINERVA_IB_ADMIN_USER") or user
+        pw = os.environ.get("MINERVA_IB_ADMIN_PASSWORD") or pw
     cs = (
         f"DRIVER={DRIVER};Data Source={cfg['host']};Database={cfg['db']};"
         f"User ID={user};Password={pw};Client Library={CLIENT};"
@@ -412,6 +415,11 @@ def main() -> None:
         help="After import, delete minerva rows whose source_id was not in this run "
         "(default: on for --source cofu)",
     )
+    ap.add_argument(
+        "--admin",
+        action="store_true",
+        help="Use MINERVA_IB_ADMIN_* (DOLLYSOFT) instead of ALIOSS — grants/admin only",
+    )
     args = ap.parse_args()
     if args.purge_orphans is None:
         args.purge_orphans = args.source == "cofu"
@@ -426,16 +434,11 @@ def main() -> None:
     counts = {"jobs": 0, "departments": 0, "contacts": 0}
     keep: dict[str, set[str]] = {"jobs": set(), "departments": set(), "contacts": set()}
     if not args.skip_masters:
-        admin = args.source == "cofu"
-        if admin and not (
-            os.environ.get("MINERVA_IB_ADMIN_USER")
-            and os.environ.get("MINERVA_IB_ADMIN_PASSWORD")
-        ):
-            print(
-                "WARN: COFU JOB/MGROUP/CONTACTLIST need MINERVA_IB_ADMIN_USER/"
-                "MINERVA_IB_ADMIN_PASSWORD (DOLLYSOFT). Trying ALIOSS (likely fails)."
-            )
-        print(f"=== masters from {args.source} ===")
+        admin = bool(args.admin)
+        print(
+            f"=== masters from {args.source} "
+            f"(ib={'DOLLYSOFT/admin' if admin else 'ALIOSS/readonly'}) ==="
+        )
         try:
             # Track IDs for optional orphan purge
             job_rows = fetch_table(args.source, "JOB", admin=admin)

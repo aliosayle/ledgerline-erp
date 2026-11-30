@@ -5,17 +5,16 @@ import json
 
 import pyodbc
 
-CLIENT = r"C:\Windows\System32\ibclient64.dll"
-DRIVER = "{Devart ODBC Driver for InterBase}"
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from minerva_ib_ro import connect_readonly
+
 OUT = "python/_probe_stock_parity_odbc.json"
 
 
 def connect():
-    return pyodbc.connect(
-        f"DRIVER={DRIVER};Data Source=100.200.10.1;Database=D:\\dolly2008\\COFU2026.DOL;"
-        f"User ID=DOLLYSOFT;Password=!@#$!$;Client Library={CLIENT};",
-        timeout=60,
-    )
+    return connect_readonly(timeout=60)
 
 
 def rows(cur, sql):

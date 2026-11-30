@@ -4,6 +4,7 @@ backend/dist/
 backend/node_modules/
 .env
 backend/.env
+python/.env.minerva
 *.log
 .DS_Store
 uploads/

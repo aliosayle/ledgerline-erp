@@ -11,7 +11,12 @@ CLIENT = r"C:\Windows\System32\ibclient64.dll"
 DRIVER = "{Devart ODBC Driver for InterBase}"
 HOST = "100.200.10.1"
 DB = r"D:\dolly2008\COFU2026.DOL"
-USERS = [("DOLLYSOFT", "!@#$!$"), ("ALIOSS", "Ali@123")]
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from minerva_ib_ro import RO_USER, RO_PASSWORD
+
+USERS = [(RO_USER, RO_PASSWORD)]
 
 DETDESCR_CANDIDATES = [
     Path(r"C:\Users\User\projects\ETL_minerva\csv_latest\DETDESCR.csv"),

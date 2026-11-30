@@ -15,8 +15,12 @@ from uuid import uuid4
 import mysql.connector
 import pyodbc
 
-CLIENT = r"C:\Windows\System32\ibclient64.dll"
-DRIVER = "{Devart ODBC Driver for InterBase}"
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from minerva_ib_ro import connect_readonly
+
 SI_RECENT = 100000
 AT_RECENT = 50000  # FTYPE 22 transfers — full is 213k; take recent window
 BATCH = 3000
@@ -32,11 +36,7 @@ FTYPE_MAP = {
 
 
 def connect_ib():
-    return pyodbc.connect(
-        f"DRIVER={DRIVER};Data Source=100.200.10.1;Database=D:\\dolly2008\\COFU2026.DOL;"
-        f"User ID=DOLLYSOFT;Password=!@#$!$;Client Library={CLIENT};",
-        timeout=120,
-    )
+    return connect_readonly(timeout=120)
 
 
 def atlas():
