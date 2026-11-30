@@ -547,24 +547,36 @@ export function navigateLinesHorizontal(
   if (next < 0 || next >= editableFields.length) return false;
 
   // Left → previous cell with caret at end; Right → next cell with caret at start.
-  pendingCaretMode = direction === -1 ? 'end' : 'start';
+  const caretMode: CaretMode = direction === -1 ? 'end' : 'start';
+  pendingCaretMode = caretMode;
   closeEditCellSaving(grid, editor, activeDataField || String(editableFields[from] || ''), rowIndex);
   focusEditCell(grid, rowIndex, editableFields[next]);
-  // Non-lookup editors may not hit onFocusIn select-all path — place caret explicitly.
-  window.setTimeout(() => {
-    const mode = pendingCaretMode;
-    if (mode === 'start' || mode === 'end') {
+  // Retry caret placement — NumberBox/SelectBox often steal focus briefly after editCell.
+  const tryPlace = () => {
+    const active = document.activeElement as HTMLInputElement | null;
+    if (active && active.selectionStart != null) {
       pendingCaretMode = null;
-      placeCaretInInput(document.activeElement as HTMLInputElement | null, mode);
+      return placeCaretInInput(active, caretMode);
     }
-  }, 50);
-  window.setTimeout(() => {
-    const mode = pendingCaretMode;
-    if (mode === 'start' || mode === 'end') {
+    const editing = document.querySelector(
+      '.dx-datagrid .dx-editor-cell input.dx-texteditor-input, .dx-datagrid .dx-focused input.dx-texteditor-input, .dx-datagrid .dx-texteditor-input:focus'
+    ) as HTMLInputElement | null;
+    if (editing && editing.selectionStart != null) {
+      try {
+        editing.focus();
+      } catch {
+        /* ignore */
+      }
       pendingCaretMode = null;
-      placeCaretInInput(document.activeElement as HTMLInputElement | null, mode);
+      return placeCaretInInput(editing, caretMode);
     }
-  }, 130);
+    return false;
+  };
+  for (const ms of [0, 40, 80, 150, 250]) {
+    window.setTimeout(() => {
+      if (pendingCaretMode === caretMode || pendingCaretMode == null) tryPlace();
+    }, ms);
+  }
   return true;
 }
 
