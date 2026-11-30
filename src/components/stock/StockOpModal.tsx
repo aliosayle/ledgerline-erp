@@ -124,9 +124,9 @@ function Field({
   className?: string;
 }) {
   return (
-    <label className={cn('flex items-center gap-1.5 text-[11px] text-slate-600', className)}>
-      <span className="w-[72px] shrink-0 text-right font-medium text-slate-500">{label}</span>
-      <div className="min-w-0 flex-1">{children}</div>
+    <label className={cn('flex min-w-0 items-center gap-2 text-[12px] text-slate-600', className)}>
+      <span className="w-[84px] shrink-0 text-right font-medium leading-none text-slate-500">{label}</span>
+      <div className="min-w-0 flex-1 [&_.dx-texteditor]:w-full">{children}</div>
     </label>
   );
 }
@@ -152,7 +152,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
   useEffect(() => {
     if (open) {
       reset();
-      setPos({ x: 80, y: 48 });
+      setPos({ x: 48, y: 36 });
     }
   }, [open, docType, reset]);
 
@@ -289,13 +289,14 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
 
   if (!open) return null;
 
-  const editorH = 22;
+  const editorH = 28;
+  const editorWidth = '100%';
 
   return (
     <div className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
       <div
-        className="pointer-events-auto absolute flex w-[min(1120px,calc(100%-24px))] flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-2xl"
-        style={{ left: pos.x, top: pos.y, maxHeight: 'calc(100% - 24px)' }}
+        className="atlas-stock-op-modal pointer-events-auto absolute flex w-[min(1320px,calc(100%-16px))] flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-2xl"
+        style={{ left: pos.x, top: pos.y, maxHeight: 'calc(100% - 16px)' }}
         role="dialog"
         aria-label={label}
       >
@@ -314,14 +315,22 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 bg-slate-50/80 px-3 py-2">
-          <div className="flex flex-col gap-1">
+        <div className="grid w-full grid-cols-3 gap-x-6 gap-y-1.5 border-b border-slate-200 bg-slate-50/80 px-3 py-2.5">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Field label="Auto No">
-              <TextBox value={header.autoNo} height={editorH} readOnly stylingMode="outlined" placeholder="(on save)" />
+              <TextBox
+                value={header.autoNo}
+                width={editorWidth}
+                height={editorH}
+                readOnly
+                stylingMode="outlined"
+                placeholder="(on save)"
+              />
             </Field>
             <Field label="Ref.">
               <TextBox
                 value={header.refNo}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('refNo', String(e.value || ''))}
@@ -330,6 +339,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Field label="Date">
               <DateBox
                 value={header.docDate}
+                width={editorWidth}
                 height={editorH}
                 displayFormat="dd/MM/yyyy"
                 stylingMode="outlined"
@@ -340,6 +350,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Field label="Job">
               <TextBox
                 value={header.job}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('job', String(e.value || ''))}
@@ -348,6 +359,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Field label="Depart.">
               <TextBox
                 value={header.department}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('department', String(e.value || ''))}
@@ -356,6 +368,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Field label="Currency">
               <TextBox
                 value={header.currency}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('currency', String(e.value || ''))}
@@ -363,10 +376,11 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             </Field>
           </div>
 
-          <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Field label="Contact">
               <TextBox
                 value={header.contact}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('contact', String(e.value || ''))}
@@ -375,6 +389,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Field label="From Site">
               <TextBox
                 value={header.siteFrom}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('siteFrom', String(e.value || ''))}
@@ -384,6 +399,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
               <Field label="To Site">
                 <TextBox
                   value={siteTo}
+                  width={editorWidth}
                   height={editorH}
                   stylingMode="outlined"
                   onValueChanged={(e) => setSiteTo(String(e.value || ''))}
@@ -393,6 +409,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
               <Field label="Price Cat.">
                 <TextBox
                   value={header.priceCat}
+                  width={editorWidth}
                   height={editorH}
                   stylingMode="outlined"
                   onValueChanged={(e) => setH('priceCat', String(e.value || ''))}
@@ -403,6 +420,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
               <Field label="Price Cat.">
                 <TextBox
                   value={header.priceCat}
+                  width={editorWidth}
                   height={editorH}
                   stylingMode="outlined"
                   onValueChanged={(e) => setH('priceCat', String(e.value || ''))}
@@ -417,10 +435,11 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             </Field>
           </div>
 
-          <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Field label="Acc #">
               <TextBox
                 value={header.accName}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('accName', String(e.value || ''))}
@@ -429,6 +448,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Field label="Inv. Acc">
               <TextBox
                 value={header.invAcc}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('invAcc', String(e.value || ''))}
@@ -437,6 +457,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Field label="Transaction">
               <TextBox
                 value={header.transaction}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('transaction', String(e.value || ''))}
@@ -445,6 +466,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Field label="Car No">
               <TextBox
                 value={header.carNo}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('carNo', String(e.value || ''))}
@@ -453,6 +475,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Field label="Type">
               <TextBox
                 value={header.type}
+                width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
                 onValueChanged={(e) => setH('type', String(e.value || ''))}
@@ -465,7 +488,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
           <div className="text-sm font-bold tracking-wide text-brand-steel">{label}</div>
         </div>
 
-        <div className="min-h-[220px] flex-1 px-2 py-1">
+        <div className="min-h-[240px] flex-1 px-3 py-1.5">
           <DataGrid
             dataSource={lines}
             keyExpr="id"

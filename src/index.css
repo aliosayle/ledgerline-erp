@@ -937,3 +937,22 @@ body {
   margin-bottom: 2px;
   font-size: 10px;
 }
+
+/* Stock Transaction modal — full-width header fields, no clipped placeholders */
+.atlas-stock-op-modal .dx-texteditor.dx-editor-outlined {
+  width: 100% !important;
+  max-width: 100%;
+}
+.atlas-stock-op-modal .dx-texteditor-input {
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+  line-height: 1.25 !important;
+  font-size: 12.5px !important;
+}
+.atlas-stock-op-modal .dx-placeholder::before {
+  line-height: 1.25 !important;
+  padding-top: 0 !important;
+}
+.atlas-stock-op-modal .dx-datebox.dx-texteditor {
+  width: 100% !important;
+}
