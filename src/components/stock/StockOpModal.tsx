@@ -10,7 +10,15 @@ import CustomStore from 'devextreme/data/custom_store';
 import { X } from 'lucide-react';
 import apiService from '../../services/apiService';
 import type { StockItem } from '../../types';
-import { normalizeStockCode, stockLookupDisplayExpr } from '../../lib/atlasSoForm';
+import {
+  attachLinesArrowOnEditorPreparing,
+  handleLinesArrowKey,
+  isStockLineEmpty,
+  lineDeleteCancelFlag,
+  normalizeStockCode,
+  stockLineDisplayValue,
+  stockLookupDisplayExpr,
+} from '../../lib/atlasSoForm';
 import { cn } from '../../lib/utils';
 import type { StockDocType } from './StockDocumentsPage';
 
@@ -135,6 +143,8 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
   const [header, setHeader] = useState<Header>(emptyHeader);
   const [siteTo, setSiteTo] = useState('');
   const [lines, setLines] = useState<Line[]>([blankLine(1)]);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
   const [saving, setSaving] = useState(false);
   const stockCacheRef = useRef(new Map<string, StockItem>());
   const dragRef = useRef<{ ox: number; oy: number; x: number; y: number } | null>(null);
@@ -146,8 +156,28 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
   const reset = useCallback(() => {
     setHeader(emptyHeader());
     setSiteTo('');
-    setLines([blankLine(1)]);
+    const next = [blankLine(1)];
+    linesRef.current = next;
+    setLines(next);
   }, []);
+
+  const appendLine = useCallback(() => {
+    const cur = linesRef.current;
+    const nextNo = Math.max(0, ...cur.map((l) => l.lineNo)) + 1;
+    const newIndex = cur.length;
+    const next = [...cur, blankLine(nextNo)];
+    linesRef.current = next;
+    setLines(next);
+    return newIndex;
+  }, []);
+
+  const linesArrowOpts = useMemo(
+    () => ({
+      leftmostDataField: 'itemCode',
+      onAppend: appendLine,
+    }),
+    [appendLine]
+  );
 
   useEffect(() => {
     if (open) {
@@ -488,33 +518,69 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
           <div className="text-sm font-bold tracking-wide text-brand-steel">{label}</div>
         </div>
 
-        <div className="min-h-[240px] flex-1 px-3 py-1.5">
+        <div className="atlas-stock-op-lines min-h-[240px] flex-1 px-3 py-1.5">
           <DataGrid
             dataSource={lines}
             keyExpr="id"
             height="100%"
             showBorders
             columnAutoWidth
+            keyboardNavigation={{
+              editOnKeyPress: true,
+              enterKeyAction: 'moveFocus',
+              enterKeyDirection: 'column',
+            }}
+            onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
+            onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
             onInitNewRow={(e) => {
-              const n = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
+              const n = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
               Object.assign(e.data, blankLine(n));
             }}
-            onRowInserted={(e) => setLines((prev) => [...prev, recalc(e.data as Line)])}
+            onRowInserted={(e) => {
+              setLines((prev) => {
+                const next = [...prev, recalc(e.data as Line)];
+                linesRef.current = next;
+                return next;
+              });
+            }}
             onRowUpdated={(e) =>
-              setLines((prev) =>
-                prev.map((l) => (l.id === (e.data as Line).id ? recalc(e.data as Line) : l))
-              )
+              setLines((prev) => {
+                const next = prev.map((l) =>
+                  l.id === (e.data as Line).id ? recalc(e.data as Line) : l
+                );
+                linesRef.current = next;
+                return next;
+              })
             }
-            onRowRemoved={(e) => setLines((prev) => prev.filter((l) => l.id !== (e.data as Line).id))}
+            onRowRemoving={(e) => {
+              e.cancel = lineDeleteCancelFlag(isStockLineEmpty(e.data as Line));
+            }}
+            onRowRemoved={(e) => {
+              setLines((prev) => {
+                const next = prev.filter((l) => l.id !== (e.data as Line).id);
+                const out = next.length ? next : [blankLine(1)];
+                linesRef.current = out;
+                return out;
+              });
+            }}
           >
-            <Editing mode="cell" allowUpdating allowAdding allowDeleting newRowPosition="last" />
+            <Editing
+              mode="cell"
+              allowUpdating
+              allowAdding
+              allowDeleting
+              useIcons
+              confirmDelete={false}
+              newRowPosition="last"
+            />
             <Toolbar>
               <GridItem name="addRowButton" />
             </Toolbar>
             <Column
               dataField="itemCode"
               caption="Item"
-              width={100}
+              width={160}
+              calculateDisplayValue={stockLineDisplayValue}
               setCellValue={(rowData: Line, value) => applyItem(rowData, value)}
             >
               <Lookup dataSource={stockStore} valueExpr="itemCode" displayExpr={stockDisplay} />
@@ -546,14 +612,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
               onValueChanged={(e) => setH('note', String(e.value || ''))}
             />
           </div>
-          <Button
-            text="+"
-            hint="Add row"
-            stylingMode="outlined"
-            onClick={() =>
-              setLines((prev) => [...prev, blankLine(Math.max(0, ...prev.map((l) => l.lineNo)) + 1)])
-            }
-          />
+          <Button text="+" hint="Add row" stylingMode="outlined" onClick={() => void appendLine()} />
           <Button text="Save" type="default" disabled={saving} onClick={() => void post()} />
           <Button text="Cancel" stylingMode="outlined" onClick={onClose} />
           <div className="ml-auto flex items-center gap-2 text-xs text-slate-600">

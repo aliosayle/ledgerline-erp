@@ -139,6 +139,8 @@ export function isStockLineEmpty(row: {
   pack?: number | null;
   price?: number | null;
   lineTotal?: number | null;
+  /** Stock txn modal lines use `total` instead of `lineTotal`. */
+  total?: number | null;
 }): boolean {
   const code = String(row.itemCode || '').trim();
   const desc = String(row.description || '').trim();
@@ -147,7 +149,7 @@ export function isStockLineEmpty(row: {
   const frac = Number(row.frac) || 0;
   const pack = Number(row.pack) || 0;
   const price = Number(row.price) || 0;
-  const total = Number(row.lineTotal) || 0;
+  const total = Number(row.lineTotal ?? row.total) || 0;
   // Blank lines often default qty=1 / pack=1 with no item — still empty.
   const qtyDefault = qty === 0 || qty === 1;
   const packDefault = pack === 0 || pack === 1;

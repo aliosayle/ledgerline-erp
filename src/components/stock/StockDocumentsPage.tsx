@@ -7,7 +7,15 @@ import { toast } from 'sonner';
 import CustomStore from 'devextreme/data/custom_store';
 import apiService from '../../services/apiService';
 import type { StockItem } from '../../types';
-import { normalizeStockCode, stockLookupDisplayExpr } from '../../lib/atlasSoForm';
+import {
+  attachLinesArrowOnEditorPreparing,
+  handleLinesArrowKey,
+  isStockLineEmpty,
+  lineDeleteCancelFlag,
+  normalizeStockCode,
+  stockLineDisplayValue,
+  stockLookupDisplayExpr,
+} from '../../lib/atlasSoForm';
 
 export type StockDocType =
   | 'stock_adjust_in'
@@ -36,8 +44,27 @@ export function StockDocumentsPage({ docType }: Props) {
   const [siteTo, setSiteTo] = useState('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<Line[]>([newLine()]);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
   const [saving, setSaving] = useState(false);
   const stockCacheRef = useRef(new Map<string, StockItem>());
+
+  const appendLine = useCallback(() => {
+    const cur = linesRef.current;
+    const newIndex = cur.length;
+    const next = [...cur, newLine()];
+    linesRef.current = next;
+    setLines(next);
+    return newIndex;
+  }, []);
+
+  const linesArrowOpts = useMemo(
+    () => ({
+      leftmostDataField: 'itemCode',
+      onAppend: appendLine,
+    }),
+    [appendLine]
+  );
 
   const stockDisplay = useCallback(
     (s: StockItem | string | null | undefined) => stockLookupDisplayExpr(s, stockCacheRef.current),
@@ -74,7 +101,9 @@ export function StockDocumentsPage({ docType }: Props) {
     setSiteFrom('');
     setSiteTo('');
     setNote('');
-    setLines([newLine()]);
+    const next = [newLine()];
+    linesRef.current = next;
+    setLines(next);
   }, []);
 
   useEffect(() => {
@@ -147,30 +176,66 @@ export function StockDocumentsPage({ docType }: Props) {
         <Button text="Clear" stylingMode="outlined" onClick={resetNew} />
       </div>
 
-      <div className="min-h-0 flex-1">
+      <div className="atlas-stock-doc-lines min-h-0 flex-1">
         <DataGrid
           dataSource={lines}
           keyExpr="id"
           height="100%"
           showBorders
+          keyboardNavigation={{
+            editOnKeyPress: true,
+            enterKeyAction: 'moveFocus',
+            enterKeyDirection: 'column',
+          }}
+          onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
+          onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
           onInitNewRow={(e) => {
             e.data.id = crypto.randomUUID();
             e.data.itemCode = '';
             e.data.qty = 0;
           }}
-          onRowInserted={(e) => setLines((prev) => [...prev, e.data as Line])}
+          onRowInserted={(e) => {
+            setLines((prev) => {
+              const next = [...prev, e.data as Line];
+              linesRef.current = next;
+              return next;
+            });
+          }}
           onRowUpdated={(e) =>
-            setLines((prev) => prev.map((l) => (l.id === (e.data as Line).id ? (e.data as Line) : l)))
+            setLines((prev) => {
+              const next = prev.map((l) => (l.id === (e.data as Line).id ? (e.data as Line) : l));
+              linesRef.current = next;
+              return next;
+            })
           }
-          onRowRemoved={(e) => setLines((prev) => prev.filter((l) => l.id !== (e.data as Line).id))}
+          onRowRemoving={(e) => {
+            e.cancel = lineDeleteCancelFlag(isStockLineEmpty(e.data as Line));
+          }}
+          onRowRemoved={(e) => {
+            setLines((prev) => {
+              const next = prev.filter((l) => l.id !== (e.data as Line).id);
+              const out = next.length ? next : [newLine()];
+              linesRef.current = out;
+              return out;
+            });
+          }}
         >
-          <Editing mode="cell" allowUpdating allowAdding allowDeleting newRowPosition="last" />
+          <Editing
+            mode="cell"
+            allowUpdating
+            allowAdding
+            allowDeleting
+            useIcons
+            confirmDelete={false}
+            newRowPosition="last"
+          />
           <Toolbar>
             <GridItem name="addRowButton" />
           </Toolbar>
           <Column
             dataField="itemCode"
             caption="ITEM"
+            calculateDisplayValue={stockLineDisplayValue}
             setCellValue={(rowData: Line, value) => {
               const code = normalizeStockCode(value);
               rowData.itemCode = code;
