@@ -491,9 +491,13 @@ export function SalesOrderForm({
   const field = atlasSoField;
 
   const appendLine = () => {
-    const nextNo = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
-    setLines((prev) => [...prev, blankLine(nextNo)]);
-    return lines.length;
+    const cur = linesRef.current;
+    const nextNo = Math.max(0, ...cur.map((l) => l.lineNo)) + 1;
+    const newIndex = cur.length;
+    const next = [...cur, blankLine(nextNo)];
+    linesRef.current = next;
+    setLines(next);
+    return newIndex;
   };
 
   const linesArrowOpts = {
