@@ -16,7 +16,7 @@ router.use(authenticateToken);
 
 router.get(
   '/',
-  requirePermission('stock:read'),
+  requirePermission('stock_ops:view_list', 'stock:view_list', 'stock:read'),
   asyncHandler(async (req, res: Response) => {
     const data = await listStockDocuments({
       docType: typeof req.query.docType === 'string' ? req.query.docType : null,
@@ -28,7 +28,7 @@ router.get(
 
 router.get(
   '/:id',
-  requirePermission('stock:read'),
+  requirePermission('stock_ops:view_list', 'stock:view_list', 'stock:read'),
   asyncHandler(async (req, res: Response) => {
     const row = await getStockDocumentById(req.params.id);
     if (!row) {
@@ -41,7 +41,15 @@ router.get(
 
 router.post(
   '/',
-  requirePermission('stock:write'),
+  requirePermission(
+    'stock_ops:create',
+    'stock_ops:edit',
+    'stock_ops:transfer',
+    'stock_ops:adjust',
+    'stock_ops:opening',
+    'stock_ops:post',
+    'stock:write'
+  ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await createStockDocument(req.body, req.user?.id);
     await writeAuditLog({
@@ -60,7 +68,15 @@ router.post(
 
 router.put(
   '/:id',
-  requirePermission('stock:write'),
+  requirePermission(
+    'stock_ops:create',
+    'stock_ops:edit',
+    'stock_ops:transfer',
+    'stock_ops:adjust',
+    'stock_ops:opening',
+    'stock_ops:post',
+    'stock:write'
+  ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await updateStockDocument(req.params.id, req.body);
     res.json({ success: true, data: row });
@@ -69,7 +85,15 @@ router.put(
 
 router.post(
   '/:id/post',
-  requirePermission('stock:write'),
+  requirePermission(
+    'stock_ops:create',
+    'stock_ops:edit',
+    'stock_ops:transfer',
+    'stock_ops:adjust',
+    'stock_ops:opening',
+    'stock_ops:post',
+    'stock:write'
+  ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await postStockDocument(req.params.id, req.user?.username || req.user?.id);
     await writeAuditLog({
@@ -88,7 +112,15 @@ router.post(
 
 router.delete(
   '/:id',
-  requirePermission('stock:write'),
+  requirePermission(
+    'stock_ops:create',
+    'stock_ops:edit',
+    'stock_ops:transfer',
+    'stock_ops:adjust',
+    'stock_ops:opening',
+    'stock_ops:post',
+    'stock:write'
+  ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await deleteStockDocument(req.params.id);
     res.json({ success: true });

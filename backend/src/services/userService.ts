@@ -3,8 +3,18 @@ import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { User, UserSession, JwtPayload } from '../types';
+import {
+  loadEffectiveAccess,
+  invalidateEffectiveAccess,
+  permissionNamesArray,
+} from './effectiveAccessService';
+import { setUserRoles } from './roleService';
 
-function mapUser(row: any, permissions: string[] = []): User {
+function mapUser(
+  row: any,
+  permissions: string[] = [],
+  extras?: { isAdmin?: boolean; roleCodes?: string[] }
+): User {
   return {
     id: row.id,
     username: row.username,
@@ -13,6 +23,8 @@ function mapUser(row: any, permissions: string[] = []): User {
     lastName: row.last_name,
     role: row.role || 'user',
     permissions,
+    isAdmin: extras?.isAdmin,
+    roleCodes: extras?.roleCodes,
     isActive: Boolean(row.is_active),
     department: row.department,
     phoneNumber: row.phone_number,
@@ -23,31 +35,36 @@ function mapUser(row: any, permissions: string[] = []): User {
   };
 }
 
+/** Effective permissions = roles ∪ direct (via loadEffectiveAccess). */
 export async function getUserPermissions(userId: string): Promise<string[]> {
-  const rows = await executeQuery<{ name: string }>(
-    `SELECT p.name FROM permissions p
-     INNER JOIN user_permissions up ON up.permission_id = p.id
-     WHERE up.user_id = ?`,
-    [userId]
-  );
-  return rows.map((r) => r.name);
+  const access = await loadEffectiveAccess(userId);
+  if (!access) return [];
+  return permissionNamesArray(access);
 }
 
 export async function getUserById(id: string): Promise<User | null> {
   const row = await executeQuerySingle<any>('SELECT * FROM users WHERE id = ?', [id]);
   if (!row) return null;
-  const permissions = await getUserPermissions(id);
-  return mapUser(row, permissions);
+  const access = await loadEffectiveAccess(id);
+  const permissions = access ? permissionNamesArray(access) : [];
+  return mapUser(row, permissions, {
+    isAdmin: access?.isAdmin,
+    roleCodes: access?.roleCodes,
+  });
 }
 
 export async function listUsers(): Promise<User[]> {
-  const rows = await executeQuery<any>(
-    `SELECT * FROM users ORDER BY username ASC`
-  );
+  const rows = await executeQuery<any>(`SELECT * FROM users ORDER BY username ASC`);
   const users: User[] = [];
   for (const row of rows) {
-    const permissions = await getUserPermissions(row.id);
-    users.push(mapUser(row, permissions));
+    const access = await loadEffectiveAccess(row.id);
+    const permissions = access ? permissionNamesArray(access) : [];
+    users.push(
+      mapUser(row, permissions, {
+        isAdmin: access?.isAdmin,
+        roleCodes: access?.roleCodes,
+      })
+    );
   }
   return users;
 }
@@ -67,14 +84,19 @@ export async function authenticateUser(
 
   await executeQuery(`UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = ?`, [row.id]);
 
-  const permissions = await getUserPermissions(row.id);
-  const user = mapUser(row, permissions);
+  // Fresh load after login (bypass cache).
+  invalidateEffectiveAccess(row.id);
+  const access = await loadEffectiveAccess(row.id, { bypassCache: true });
+  const permissions = access ? permissionNamesArray(access) : [];
+  const user = mapUser(row, permissions, {
+    isAdmin: access?.isAdmin,
+    roleCodes: access?.roleCodes,
+  });
 
+  // Identity-only JWT — do not embed permissions/role for authz.
   const payload: JwtPayload = {
     userId: user.id,
     username: user.username,
-    role: user.role,
-    permissions: user.permissions,
   };
 
   const secret = process.env.JWT_SECRET || 'ledgerline-dev-jwt-secret-change-in-prod';
@@ -94,6 +116,7 @@ export async function createUser(data: {
   department?: string;
   phoneNumber?: string;
   permissionNames?: string[];
+  roleIds?: string[];
 }): Promise<User> {
   const id = uuidv4();
   const passwordHash = await bcrypt.hash(data.password, 12);
@@ -128,6 +151,11 @@ export async function createUser(data: {
     }
   }
 
+  if (data.roleIds?.length) {
+    await setUserRoles(id, data.roleIds, id, { copyScopes: true });
+  }
+
+  invalidateEffectiveAccess(id);
   const user = await getUserById(id);
   if (!user) throw new Error('Failed to create user');
   return user;
@@ -145,6 +173,7 @@ export async function updateUser(
     isActive: boolean;
     password: string;
     permissionNames: string[];
+    roleIds: string[];
   }>
 ): Promise<User> {
   const fields: string[] = [];
@@ -204,6 +233,11 @@ export async function updateUser(
     }
   }
 
+  if (data.roleIds) {
+    await setUserRoles(id, data.roleIds, id, { copyScopes: true });
+  }
+
+  invalidateEffectiveAccess(id);
   const user = await getUserById(id);
   if (!user) throw new Error('User not found');
   return user;

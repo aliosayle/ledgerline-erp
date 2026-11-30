@@ -21,10 +21,12 @@ import {
   PlusCircle,
   MinusCircle,
   CircleDot,
+  UserCog,
 } from 'lucide-react';
 import { Dashboard } from '../components/dashboard/Dashboard';
 import { UsersPage } from '../components/users/UsersPage';
 import { PermissionsPage } from '../components/users/PermissionsPage';
+import { RolesPage } from '../components/users/RolesPage';
 import { AuditLogsPage } from '../components/admin/AuditLogsPage';
 import { CurrenciesPage } from '../components/currencies/CurrenciesPage';
 import { AccountsPage } from '../components/accounts/AccountsPage';
@@ -82,6 +84,36 @@ const OP_ICONS: Partial<Record<AccountOpId, React.ElementType>> = {
   multi_debit: NotebookPen,
 };
 
+/** Phase 3: per-op page gates (legacy read aliases still honored in hasPermission). */
+function opRequiredPermissions(opId: AccountOpId): Permission[] {
+  switch (opId) {
+    case 'sales_order':
+      return ['sales_orders:view_list', 'sales_orders:create', 'sales_orders:read'];
+    case 'sales_invoice':
+    case 'sales_return':
+      return ['sales_invoices:view_list', 'sales_invoices:create', 'sales_orders:read'];
+    case 'purchase_order':
+      return ['purchase_orders:view_list', 'purchase_orders:create', 'purchase_orders:read'];
+    case 'purchase_invoice':
+    case 'purchase_return':
+      return ['purchase_invoices:view_list', 'purchase_invoices:create', 'purchase_orders:read'];
+    case 'receipt':
+    case 'receipt_cheque':
+    case 'credit_note':
+    case 'payment':
+    case 'payment_cheque':
+    case 'debit_note':
+      return ['vouchers:view_list', 'vouchers:create', 'vouchers:read'];
+    case 'journal_entry':
+    case 'opening_entry':
+    case 'multi_credit':
+    case 'multi_debit':
+      return ['journals:view_list', 'journals:create', 'journals:read'];
+    default:
+      return ['accounts:view_list', 'accounts:read'];
+  }
+}
+
 function buildAccountsChildren(): NavChild[] {
   const children: NavChild[] = [
     {
@@ -90,7 +122,7 @@ function buildAccountsChildren(): NavChild[] {
       label: 'Chart of Accounts',
       icon: Landmark,
       component: <AccountsPage />,
-      requiredPermissions: ['accounts:read'],
+      requiredPermissions: ['accounts:view_list', 'accounts:read'],
     },
     { kind: 'section', id: 'transaction', label: 'Transaction' },
   ];
@@ -103,8 +135,7 @@ function buildAccountsChildren(): NavChild[] {
         label: item.label,
         icon: OP_ICONS[item.id] || FileText,
         component: accountOpComponent(item.id),
-        // Visible with CoA access; API still enforces family-specific perms.
-        requiredPermissions: ['accounts:read'],
+        requiredPermissions: opRequiredPermissions(item.id),
       });
     }
   }
@@ -122,42 +153,54 @@ export const mainNavItems: NavItem[] = [
     path: '/currencies',
     icon: Coins,
     label: 'Currencies',
-    requiredPermissions: ['currencies:read'],
+    requiredPermissions: ['currencies:view_list', 'currencies:read'],
     component: <CurrenciesPage />,
   },
   {
     path: '/jobs',
     icon: Briefcase,
     label: 'Jobs',
-    requiredPermissions: ['masters:read', 'accounts:read'],
+    requiredPermissions: ['masters_jobs:view_list', 'masters:read'],
     component: <JobsPage />,
   },
   {
     path: '/departments',
     icon: Building2,
     label: 'Departments',
-    requiredPermissions: ['masters:read', 'accounts:read'],
+    requiredPermissions: ['masters_departments:view_list', 'masters:read'],
     component: <DepartmentsPage />,
   },
   {
     path: '/contacts',
     icon: Contact,
     label: 'Contacts',
-    requiredPermissions: ['masters:read', 'accounts:read'],
+    requiredPermissions: ['masters_contacts:view_list', 'masters:read'],
     component: <ContactsPage />,
   },
   {
     path: '/transaction-scopes',
     icon: Tags,
     label: 'Transaction',
-    requiredPermissions: ['masters:read', 'accounts:read'],
+    requiredPermissions: ['masters_scopes:view_list', 'masters:read'],
     component: <TransactionScopesPage />,
   },
   {
     path: '/accounts',
     icon: Landmark,
     label: 'Accounts',
-    requiredPermissions: ['accounts:read'],
+    // Parent visible if CoA or any common form family is allowed
+    requiredPermissions: [
+      'accounts:view_list',
+      'accounts:read',
+      'vouchers:view_list',
+      'vouchers:read',
+      'journals:view_list',
+      'journals:read',
+      'sales_orders:view_list',
+      'sales_orders:read',
+      'purchase_orders:view_list',
+      'purchase_orders:read',
+    ],
     component: <AccountsPage />,
     children: buildAccountsChildren(),
   },
@@ -165,14 +208,20 @@ export const mainNavItems: NavItem[] = [
     path: '/journals',
     icon: BookOpen,
     label: 'Journals',
-    requiredPermissions: ['accounts:read', 'journals:read'],
+    // Orthogonal to CoA — accounts:view_* alone must not reveal ledger browser.
+    requiredPermissions: [
+      'journals:view_list',
+      'journals:read',
+      'account_movements:view_list',
+      'account_movements:view_history',
+    ],
     component: <JournalsListPage />,
   },
   {
     path: '/stock',
     icon: Package,
     label: 'Stock',
-    requiredPermissions: ['stock:read'],
+    requiredPermissions: ['stock:view_list', 'stock:read'],
     component: <StockItemsPage />,
     children: [
       {
@@ -181,7 +230,7 @@ export const mainNavItems: NavItem[] = [
         label: 'Items',
         icon: Package,
         component: <StockItemsPage />,
-        requiredPermissions: ['stock:read'],
+        requiredPermissions: ['stock:view_list', 'stock:read'],
       },
       { kind: 'section', id: 'stock-ops', label: 'Operations' },
       {
@@ -189,9 +238,8 @@ export const mainNavItems: NavItem[] = [
         path: '/stock/ops/transfer',
         label: 'Transfer',
         icon: ArrowLeftRight,
-        // Sidebar intercepts → Items tab + StockOpModal (not a separate page).
         component: <StockItemsPage />,
-        requiredPermissions: ['stock:write', 'stock:read'],
+        requiredPermissions: ['stock_ops:transfer', 'stock:write'],
       },
       {
         kind: 'link',
@@ -199,7 +247,7 @@ export const mainNavItems: NavItem[] = [
         label: 'Adjust In',
         icon: PlusCircle,
         component: <StockItemsPage />,
-        requiredPermissions: ['stock:write', 'stock:read'],
+        requiredPermissions: ['stock_ops:adjust', 'stock:write'],
       },
       {
         kind: 'link',
@@ -207,7 +255,7 @@ export const mainNavItems: NavItem[] = [
         label: 'Adjust Out',
         icon: MinusCircle,
         component: <StockItemsPage />,
-        requiredPermissions: ['stock:write', 'stock:read'],
+        requiredPermissions: ['stock_ops:adjust', 'stock:write'],
       },
       {
         kind: 'link',
@@ -215,7 +263,7 @@ export const mainNavItems: NavItem[] = [
         label: 'Opening Qty',
         icon: CircleDot,
         component: <StockItemsPage />,
-        requiredPermissions: ['stock:write', 'stock:read'],
+        requiredPermissions: ['stock_ops:opening', 'stock:write'],
       },
     ],
   },
@@ -226,21 +274,28 @@ export const settingsNavItems: NavItem[] = [
     path: '/users',
     icon: Users,
     label: 'Users',
-    requiredPermissions: ['users:read'],
+    requiredPermissions: ['users:view_list', 'users:read'],
     component: <UsersPage />,
+  },
+  {
+    path: '/roles',
+    icon: UserCog,
+    label: 'Roles',
+    requiredPermissions: ['roles:view_list', 'roles:manage', 'users:read'],
+    component: <RolesPage />,
   },
   {
     path: '/permissions',
     icon: Shield,
     label: 'Permissions',
-    requiredPermissions: ['permissions:read'],
+    requiredPermissions: ['permissions:view_list', 'permissions:read'],
     component: <PermissionsPage />,
   },
   {
     path: '/audit-logs',
     icon: ScrollText,
     label: 'Audit Logs',
-    requiredPermissions: ['audit:read'],
+    requiredPermissions: ['audit:view_list', 'audit:read'],
     component: <AuditLogsPage />,
   },
 ];

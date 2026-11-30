@@ -28,8 +28,10 @@ import journalRoutes from './routes/journals';
 import journalLedgerRoutes from './routes/journalLedger';
 import gridLayoutRoutes from './routes/gridLayouts';
 import userPreferenceRoutes from './routes/userPreferences';
+import roleRoutes from './routes/roles';
 import { ensureGridLayoutsTable } from './services/gridLayoutService';
 import { ensureUserPreferencesTable } from './services/userPreferenceService';
+import { ensureRbacSchema } from './services/rbacBootstrapService';
 import { ensureAccountMovementsTable } from './services/accountMovementService';
 import { ensureJournalLedgerIndexes } from './services/journalLedgerService';
 import { ensureSalesOrdersSchema } from './services/salesOrderService';
@@ -79,6 +81,7 @@ app.get('/health', (_req, res) => {
 
 app.use(`${API_PREFIX}/auth`, authRoutes);
 app.use(`${API_PREFIX}/users`, userRoutes);
+app.use(`${API_PREFIX}/roles`, roleRoutes);
 app.use(`${API_PREFIX}/audit-logs`, auditLogRoutes);
 app.use(`${API_PREFIX}/currencies`, currencyRoutes);
 app.use(`${API_PREFIX}/accounts`, accountRoutes);
@@ -99,6 +102,7 @@ app.use(errorHandler);
 
 async function start() {
   await testConnection();
+  await ensureRbacSchema();
   await ensureGridLayoutsTable();
   await ensureUserPreferencesTable();
   await ensureAccountMovementsTable();

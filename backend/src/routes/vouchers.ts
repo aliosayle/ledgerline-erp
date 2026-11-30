@@ -16,7 +16,13 @@ router.use(authenticateToken);
 
 router.get(
   '/',
-  requirePermission('vouchers:read', 'sales_orders:read', 'accounts:read'),
+  requirePermission(
+    'vouchers:view_list',
+    'vouchers:view_detail',
+    'vouchers:read',
+    'sales_orders:read',
+    'accounts:read'
+  ),
   asyncHandler(async (req, res: Response) => {
     res.json({
       success: true,
@@ -31,7 +37,13 @@ router.get(
 
 router.get(
   '/:id',
-  requirePermission('vouchers:read', 'sales_orders:read', 'accounts:read'),
+  requirePermission(
+    'vouchers:view_list',
+    'vouchers:view_detail',
+    'vouchers:read',
+    'sales_orders:read',
+    'accounts:read'
+  ),
   asyncHandler(async (req, res: Response) => {
     const row = await getVoucherById(req.params.id);
     if (!row) {
@@ -44,7 +56,14 @@ router.get(
 
 router.post(
   '/',
-  requirePermission('vouchers:write', 'sales_orders:write'),
+  requirePermission(
+    'vouchers:create',
+    'vouchers:edit',
+    'vouchers:delete',
+    'vouchers:post',
+    'vouchers:write',
+    'sales_orders:write'
+  ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await createVoucher(req.body, req.user?.id);
     await writeAuditLog({
@@ -63,7 +82,14 @@ router.post(
 
 router.put(
   '/:id',
-  requirePermission('vouchers:write', 'sales_orders:write'),
+  requirePermission(
+    'vouchers:create',
+    'vouchers:edit',
+    'vouchers:delete',
+    'vouchers:post',
+    'vouchers:write',
+    'sales_orders:write'
+  ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await updateVoucher(req.params.id, req.body);
     res.json({ success: true, data: row });
@@ -72,7 +98,14 @@ router.put(
 
 router.post(
   '/:id/post',
-  requirePermission('vouchers:write', 'sales_orders:write'),
+  requirePermission(
+    'vouchers:create',
+    'vouchers:edit',
+    'vouchers:delete',
+    'vouchers:post',
+    'vouchers:write',
+    'sales_orders:write'
+  ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await postVoucher(req.params.id, req.user?.username || req.user?.id);
     res.json({ success: true, data: row });
@@ -81,7 +114,14 @@ router.post(
 
 router.delete(
   '/:id',
-  requirePermission('vouchers:write', 'sales_orders:write'),
+  requirePermission(
+    'vouchers:create',
+    'vouchers:edit',
+    'vouchers:delete',
+    'vouchers:post',
+    'vouchers:write',
+    'sales_orders:write'
+  ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await deleteVoucher(req.params.id);
     res.json({ success: true });

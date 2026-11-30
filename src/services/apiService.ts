@@ -76,6 +76,54 @@ class ApiService {
     return this.request<{ success: boolean; data: any[] }>('/users/permissions/catalog');
   }
 
+  getRoles() {
+    return this.request<{ success: boolean; data: any[] }>('/roles');
+  }
+
+  getRole(id: string) {
+    return this.request<{ success: boolean; data: any }>(`/roles/${encodeURIComponent(id)}`);
+  }
+
+  createRole(body: any) {
+    return this.request<{ success: boolean; data: any }>('/roles', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  updateRole(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(`/roles/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  }
+
+  deleteRole(id: string) {
+    return this.request<{ success: boolean }>(`/roles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getUserAccess(userId: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/users/${encodeURIComponent(userId)}/access`
+    );
+  }
+
+  updateUserAccess(userId: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/users/${encodeURIComponent(userId)}/access`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+
+  cloneUserAccess(toUserId: string, fromUserId: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/users/${encodeURIComponent(toUserId)}/access/clone`,
+      { method: 'POST', body: JSON.stringify({ fromUserId }) }
+    );
+  }
+
   getAuditLogs() {
     return this.request<{ success: boolean; data: any[] }>('/audit-logs');
   }

@@ -1,4 +1,4 @@
-import { Router, Response } from 'express';
+import { Router, Response, NextFunction } from 'express';
 import {
   listMasters,
   createMaster,
@@ -13,9 +13,33 @@ import { asyncHandler } from '../middleware/errorHandler';
 const router = Router();
 router.use(authenticateToken);
 
+const KIND_RESOURCE: Record<string, string> = {
+  jobs: 'masters_jobs',
+  departments: 'masters_departments',
+  contacts: 'masters_contacts',
+  transaction_scopes: 'masters_scopes',
+};
+
+function requireMasterRead(req: AuthRequest, res: Response, next: NextFunction): void {
+  const kind = String(req.params.kind || '');
+  const resource = KIND_RESOURCE[kind] || 'masters';
+  return requirePermission(`${resource}:view_list`, 'masters:read')(req, res, next);
+}
+
+function requireMasterWrite(req: AuthRequest, res: Response, next: NextFunction): void {
+  const kind = String(req.params.kind || '');
+  const resource = KIND_RESOURCE[kind] || 'masters';
+  return requirePermission(
+    `${resource}:create`,
+    `${resource}:edit`,
+    `${resource}:delete`,
+    'masters:write'
+  )(req, res, next);
+}
+
 router.get(
   '/:kind',
-  requirePermission('masters:read', 'accounts:read'),
+  requireMasterRead,
   asyncHandler(async (req, res: Response) => {
     if (!isKind(req.params.kind)) {
       res.status(400).json({ success: false, error: 'Unknown master kind' });
@@ -27,7 +51,7 @@ router.get(
 
 router.post(
   '/:kind',
-  requirePermission('masters:write', 'accounts:write'),
+  requireMasterWrite,
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const kind = req.params.kind;
     if (!isKind(kind)) {
@@ -42,8 +66,8 @@ router.post(
       actionCategory: 'masters',
       entityType: kind,
       entityId: row.id,
-      entityReference: row.name,
-      page: kind,
+      entityReference: row.code || row.name,
+      page: 'masters',
       newValue: row,
     });
     res.status(201).json({ success: true, data: row });
@@ -52,7 +76,7 @@ router.post(
 
 router.put(
   '/:kind/:id',
-  requirePermission('masters:write', 'accounts:write'),
+  requireMasterWrite,
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const kind = req.params.kind;
     if (!isKind(kind)) {
@@ -67,8 +91,8 @@ router.put(
       actionCategory: 'masters',
       entityType: kind,
       entityId: row.id,
-      entityReference: row.name,
-      page: kind,
+      entityReference: row.code || row.name,
+      page: 'masters',
       newValue: req.body,
     });
     res.json({ success: true, data: row });
@@ -77,7 +101,7 @@ router.put(
 
 router.delete(
   '/:kind/:id',
-  requirePermission('masters:write', 'accounts:write'),
+  requireMasterWrite,
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const kind = req.params.kind;
     if (!isKind(kind)) {
@@ -92,7 +116,7 @@ router.delete(
       actionCategory: 'masters',
       entityType: kind,
       entityId: req.params.id,
-      page: kind,
+      page: 'masters',
     });
     res.json({ success: true });
   })

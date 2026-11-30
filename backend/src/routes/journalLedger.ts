@@ -60,7 +60,13 @@ function sendJournalLedgerPayload(
 
 router.get(
   '/',
-  requirePermission('accounts:read', 'journals:read'),
+  // Orthogonal to CoA: accounts:view_list alone must NOT open movement history.
+  requirePermission(
+    'account_movements:view_list',
+    'account_movements:view_history',
+    'journals:view_list',
+    'journals:read'
+  ),
   asyncHandler(async (req, res: Response) => {
     const sort = typeof req.query.sort === 'string' ? req.query.sort : '';
     const [sortField, sortDir] = sort.includes(':') ? sort.split(':') : [sort, 'desc'];
@@ -89,7 +95,12 @@ router.get(
 
 router.get(
   '/types',
-  requirePermission('accounts:read', 'journals:read'),
+  requirePermission(
+    'account_movements:view_list',
+    'account_movements:view_history',
+    'journals:view_list',
+    'journals:read'
+  ),
   asyncHandler(async (_req, res: Response) => {
     res.json({ success: true, data: await listJournalLedgerTypes() });
   })
@@ -97,7 +108,12 @@ router.get(
 
 router.get(
   '/:journalId/document',
-  requirePermission('accounts:read', 'journals:read'),
+  requirePermission(
+    'account_movements:view_detail',
+    'account_movements:view_history',
+    'journals:view_detail',
+    'journals:read'
+  ),
   asyncHandler(async (req, res: Response) => {
     const doc = await resolveJournalDocument({
       journalId: req.params.journalId,
@@ -113,7 +129,12 @@ router.get(
 
 router.get(
   '/:journalId',
-  requirePermission('accounts:read', 'journals:read'),
+  requirePermission(
+    'account_movements:view_detail',
+    'account_movements:view_history',
+    'journals:view_detail',
+    'journals:read'
+  ),
   asyncHandler(async (req, res: Response) => {
     const data = await getJournalLedgerByJournalId(req.params.journalId);
     res.json({ success: true, ...data });

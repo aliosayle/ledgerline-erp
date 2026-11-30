@@ -82,7 +82,7 @@ export function Sidebar() {
   const adminItems = settingsNavItems.filter(
     (item) => visible(item.requiredPermissions, item.adminOnly) && matchesQuery(item.label, item.path)
   );
-  const showAdminSection = searching ? adminItems.length > 0 : true;
+  const showAdminSection = adminItems.length > 0;
 
   const renderChild = (child: NavChild, depth = 0) => {
     if (child.kind === 'section') {

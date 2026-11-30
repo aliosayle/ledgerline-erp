@@ -8,7 +8,7 @@ const router = Router();
 router.get(
   '/',
   authenticateToken,
-  requirePermission('audit:read'),
+  requirePermission('audit:view_list', 'audit:read'),
   asyncHandler(async (req, res: Response) => {
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
     const logs = await listAuditLogs(limit);

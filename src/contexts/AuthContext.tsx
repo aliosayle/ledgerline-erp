@@ -1,14 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { Permission, User } from '../types';
 import apiService from '../services/apiService';
+import { userHasAnyPermission, userHasPermission } from '../lib/permissionAliases';
 
 interface AuthContextType {
   user: User | null;
   isLoading: boolean;
   login: (username: string, password: string) => Promise<boolean>;
   logout: () => void;
+  refreshProfile: () => Promise<void>;
   hasPermission: (permission: Permission) => boolean;
   hasAnyPermission: (permissions: Permission[]) => boolean;
+  /** UX hint from server profile — never elevates API access. */
   isAdmin: () => boolean;
 }
 
@@ -18,6 +21,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  const refreshProfile = useCallback(async () => {
+    const token = apiService.getToken();
+    if (!token) {
+      setUser(null);
+      return;
+    }
+    const res = await apiService.profile();
+    setUser(res.data.user);
+  }, []);
+
   useEffect(() => {
     const boot = async () => {
       const token = apiService.getToken();
@@ -26,8 +39,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       try {
-        const res = await apiService.profile();
-        setUser(res.data.user);
+        await refreshProfile();
       } catch {
         apiService.setToken(null);
         setUser(null);
@@ -36,7 +48,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     };
     void boot();
-  }, []);
+  }, [refreshProfile]);
 
   const login = useCallback(async (username: string, password: string) => {
     setIsLoading(true);
@@ -57,28 +69,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   }, []);
 
-  const isAdmin = useCallback(
-    () => user?.role === 'admin' || !!user?.permissions?.includes('admin:all'),
-    [user]
-  );
+  /** Prefer server-computed isAdmin; fall back to effective perms from profile (DB-backed). */
+  const isAdmin = useCallback(() => {
+    if (!user) return false;
+    if (user.isAdmin === true) return true;
+    return user.role === 'admin' || !!user.permissions?.includes('admin:all');
+  }, [user]);
 
   const hasPermission = useCallback(
-    (permission: Permission) => {
-      if (!user) return false;
-      if (isAdmin()) return true;
-      return user.permissions?.includes(permission) ?? false;
-    },
+    (permission: Permission) => userHasPermission(user?.permissions, permission, isAdmin()),
     [user, isAdmin]
   );
 
   const hasAnyPermission = useCallback(
-    (permissions: Permission[]) => permissions.some((p) => hasPermission(p)),
-    [hasPermission]
+    (permissions: Permission[]) =>
+      userHasAnyPermission(user?.permissions, permissions, isAdmin()),
+    [user, isAdmin]
   );
 
   return (
     <AuthContext.Provider
-      value={{ user, isLoading, login, logout, hasPermission, hasAnyPermission, isAdmin }}
+      value={{
+        user,
+        isLoading,
+        login,
+        logout,
+        refreshProfile,
+        hasPermission,
+        hasAnyPermission,
+        isAdmin,
+      }}
     >
       {children}
     </AuthContext.Provider>

@@ -20,7 +20,7 @@ router.use(authenticateToken);
 
 router.get(
   '/',
-  requirePermission('accounts:read'),
+  requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
   asyncHandler(async (_req, res: Response) => {
     res.json({ success: true, data: await listAccounts() });
   })
@@ -28,7 +28,7 @@ router.get(
 
 router.get(
   '/search',
-  requirePermission('accounts:read'),
+  requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
   asyncHandler(async (req, res: Response) => {
     const data = await searchAccounts({
       q: typeof req.query.q === 'string' ? req.query.q : '',
@@ -46,7 +46,7 @@ router.get(
 
 router.get(
   '/movements/stats',
-  requirePermission('accounts:read'),
+  requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
   asyncHandler(async (_req, res: Response) => {
     res.json({ success: true, data: await getMovementStats() });
   })
@@ -54,7 +54,7 @@ router.get(
 
 router.get(
   '/:id/movements',
-  requirePermission('accounts:read'),
+  requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
   asyncHandler(async (req, res: Response) => {
     const sort = typeof req.query.sort === 'string' ? req.query.sort : '';
     const [sortField, sortDir] = sort.includes(':') ? sort.split(':') : [sort, 'asc'];
@@ -81,7 +81,7 @@ router.get(
 
 router.get(
   '/:id',
-  requirePermission('accounts:read'),
+  requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
   asyncHandler(async (req, res: Response) => {
     const row = await getAccountById(req.params.id);
     if (!row) {
@@ -94,7 +94,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission('accounts:write'),
+  requirePermission('accounts:create', 'accounts:edit', 'accounts:delete', 'accounts:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await createAccount(req.body);
     await writeAuditLog({
@@ -114,7 +114,7 @@ router.post(
 
 router.put(
   '/:id',
-  requirePermission('accounts:write'),
+  requirePermission('accounts:create', 'accounts:edit', 'accounts:delete', 'accounts:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await updateAccount(req.params.id, req.body);
     await writeAuditLog({
@@ -134,7 +134,7 @@ router.put(
 
 router.delete(
   '/:id',
-  requirePermission('accounts:write'),
+  requirePermission('accounts:create', 'accounts:edit', 'accounts:delete', 'accounts:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await deleteAccount(req.params.id);
     await writeAuditLog({

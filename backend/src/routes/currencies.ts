@@ -14,7 +14,7 @@ router.use(authenticateToken);
 
 router.get(
   '/',
-  requirePermission('currencies:read'),
+  requirePermission('currencies:view_list', 'currencies:read'),
   asyncHandler(async (_req, res: Response) => {
     res.json({ success: true, data: await listCurrencies() });
   })
@@ -22,7 +22,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission('currencies:write'),
+  requirePermission('currencies:create', 'currencies:edit', 'currencies:delete', 'currencies:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await createCurrency(req.body);
     await writeAuditLog({
@@ -42,7 +42,7 @@ router.post(
 
 router.put(
   '/:id',
-  requirePermission('currencies:write'),
+  requirePermission('currencies:create', 'currencies:edit', 'currencies:delete', 'currencies:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await updateCurrency(req.params.id, req.body);
     await writeAuditLog({
@@ -62,7 +62,7 @@ router.put(
 
 router.delete(
   '/:id',
-  requirePermission('currencies:write'),
+  requirePermission('currencies:create', 'currencies:edit', 'currencies:delete', 'currencies:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await deleteCurrency(req.params.id);
     await writeAuditLog({

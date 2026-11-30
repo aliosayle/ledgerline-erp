@@ -23,6 +23,9 @@ export interface User {
   lastName?: string | null;
   role: string;
   permissions: Permission[];
+  /** Server-computed from DB on profile — UX only; API re-checks. */
+  isAdmin?: boolean;
+  roleCodes?: string[];
   isActive: boolean;
   department?: string | null;
   phoneNumber?: string | null;
