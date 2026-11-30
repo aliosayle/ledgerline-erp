@@ -235,6 +235,7 @@ export function StockDocumentsPage({ docType }: Props) {
           <Column
             dataField="itemCode"
             caption="ITEM"
+            minWidth={220}
             calculateDisplayValue={stockLineDisplayValue}
             setCellValue={(rowData: Line, value) => {
               const code = normalizeStockCode(value);
@@ -243,9 +244,15 @@ export function StockDocumentsPage({ docType }: Props) {
               if (cached) rowData.description = cached.description;
             }}
           >
-            <Lookup dataSource={stockStore} valueExpr="itemCode" displayExpr={stockDisplay} />
+            <Lookup
+              dataSource={stockStore}
+              valueExpr="itemCode"
+              displayExpr={stockDisplay}
+              searchEnabled
+              searchExpr={['itemCode', 'description', 'description2']}
+            />
           </Column>
-          <Column dataField="description" caption="Description" />
+          <Column dataField="description" caption="Description" visible={false} allowEditing={false} />
           <Column dataField="qty" caption="Qty" dataType="number" width={120} />
         </DataGrid>
       </div>

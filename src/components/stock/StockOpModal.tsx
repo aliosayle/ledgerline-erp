@@ -327,7 +327,12 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
     <div className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
       <div
         className="atlas-stock-op-modal pointer-events-auto absolute flex w-[min(1400px,calc(100%-8px))] flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-2xl"
-        style={{ left: pos.x, top: pos.y, maxHeight: 'calc(100% - 8px)' }}
+        style={{
+          left: pos.x,
+          top: pos.y,
+          height: 'min(820px, calc(100% - 16px))',
+          maxHeight: 'calc(100% - 8px)',
+        }}
         role="dialog"
         aria-label={label}
       >
@@ -518,7 +523,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
           <div className="text-sm font-bold tracking-wide text-brand-steel">{label}</div>
         </div>
 
-        <div className="atlas-stock-op-lines min-h-[240px] flex-1 px-3 py-1.5">
+        <div className="atlas-stock-op-lines min-h-0 flex-1 overflow-hidden px-3 py-1.5">
           <DataGrid
             dataSource={lines}
             keyExpr="id"
@@ -579,13 +584,19 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <Column
               dataField="itemCode"
               caption="Item"
-              width={160}
+              minWidth={220}
               calculateDisplayValue={stockLineDisplayValue}
               setCellValue={(rowData: Line, value) => applyItem(rowData, value)}
             >
-              <Lookup dataSource={stockStore} valueExpr="itemCode" displayExpr={stockDisplay} />
+              <Lookup
+                dataSource={stockStore}
+                valueExpr="itemCode"
+                displayExpr={stockDisplay}
+                searchEnabled
+                searchExpr={['itemCode', 'description', 'description2']}
+              />
             </Column>
-            <Column dataField="description" caption="Description" minWidth={140} />
+            <Column dataField="description" caption="Description" visible={false} allowEditing={false} />
             <Column dataField="qty" caption="Qty" dataType="number" width={70} />
             <Column dataField="frac" caption="Frac" dataType="number" width={60} />
             <Column dataField="pack" caption="Pack" dataType="number" width={60} />

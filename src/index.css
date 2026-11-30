@@ -938,21 +938,26 @@ body {
   font-size: 10px;
 }
 
-/* Stock Transaction modal — dense header, full-width fields, no clipped text */
-.atlas-stock-op-modal .dx-texteditor.dx-editor-outlined {
+/* Stock Transaction modal — dense header, full-width fields, no clipped text.
+   Scope to header/footer only so line-grid cell editors stay flush (no nested borders). */
+.atlas-stock-op-modal > .grid .dx-texteditor.dx-editor-outlined,
+.atlas-stock-op-modal > .border-t .dx-texteditor.dx-editor-outlined {
   width: 100% !important;
   max-width: 100%;
   min-height: 24px !important;
   height: 24px !important;
   box-sizing: border-box;
 }
-.atlas-stock-op-modal .dx-texteditor-container,
-.atlas-stock-op-modal .dx-texteditor-input-container {
+.atlas-stock-op-modal > .grid .dx-texteditor-container,
+.atlas-stock-op-modal > .grid .dx-texteditor-input-container,
+.atlas-stock-op-modal > .border-t .dx-texteditor-container,
+.atlas-stock-op-modal > .border-t .dx-texteditor-input-container {
   min-height: 22px !important;
   height: 100% !important;
   overflow: hidden !important;
 }
-.atlas-stock-op-modal .dx-texteditor-input {
+.atlas-stock-op-modal > .grid .dx-texteditor-input,
+.atlas-stock-op-modal > .border-t .dx-texteditor-input {
   min-height: 22px !important;
   height: 22px !important;
   padding-top: 2px !important;
@@ -963,20 +968,115 @@ body {
   text-overflow: clip !important;
   box-sizing: border-box;
 }
-.atlas-stock-op-modal .dx-placeholder {
+.atlas-stock-op-modal > .grid .dx-placeholder,
+.atlas-stock-op-modal > .border-t .dx-placeholder {
   overflow: hidden !important;
 }
-.atlas-stock-op-modal .dx-placeholder::before {
+.atlas-stock-op-modal > .grid .dx-placeholder::before,
+.atlas-stock-op-modal > .border-t .dx-placeholder::before {
   line-height: 18px !important;
   padding-top: 2px !important;
   padding-bottom: 2px !important;
   font-size: 12px !important;
 }
-.atlas-stock-op-modal .dx-datebox.dx-texteditor {
+.atlas-stock-op-modal > .grid .dx-datebox.dx-texteditor {
   width: 100% !important;
 }
-.atlas-stock-op-modal .dx-datebox .dx-dropdowneditor-icon {
+.atlas-stock-op-modal > .grid .dx-datebox .dx-dropdowneditor-icon {
   height: 22px !important;
+}
+
+/* Line grid: fixed scroll body + single-border cell edit (match SO/accounting) */
+.atlas-stock-op-lines,
+.atlas-stock-doc-lines {
+  min-height: 0;
+}
+.atlas-stock-op-lines .dx-datagrid,
+.atlas-stock-op-lines .dx-datagrid-rowsview,
+.atlas-stock-op-lines .dx-scrollable-wrapper,
+.atlas-stock-op-lines .dx-scrollable-container,
+.atlas-stock-doc-lines .dx-datagrid,
+.atlas-stock-doc-lines .dx-datagrid-rowsview,
+.atlas-stock-doc-lines .dx-scrollable-wrapper,
+.atlas-stock-doc-lines .dx-scrollable-container {
+  height: 100%;
+}
+/* Drop DX focus overlay — it stacks a 2px blue ring on top of the cell border (nested look). */
+.atlas-stock-op-lines .dx-datagrid-focus-overlay,
+.atlas-stock-doc-lines .dx-datagrid-focus-overlay {
+  display: none !important;
+}
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-data-row > td,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-data-row > td {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  vertical-align: middle;
+}
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell.dx-focused,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell.dx-focused {
+  position: relative;
+  /* One focus ring only — colored border, no inset shadow (avoids nested double blue). */
+  border-color: #5c95c5 !important;
+  box-shadow: none !important;
+  background: #fff !important;
+}
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-state-focused,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-state-hover,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-state-active,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-editor-outlined,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-editor-filled,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-editor-underlined,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-state-focused,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-state-hover,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-state-active,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-editor-outlined,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-editor-filled,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor.dx-editor-underlined {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  width: 100% !important;
+  margin: 0 !important;
+}
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor::before,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor::after,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-container::before,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-container::after,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor::before,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor::after,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-container::before,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-container::after {
+  display: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  content: none !important;
+}
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-container,
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-input-container,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-container,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-input-container {
+  min-height: 0 !important;
+  height: 100% !important;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+.atlas-stock-op-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-input,
+.atlas-stock-doc-lines .dx-datagrid-rowsview .dx-editor-cell .dx-texteditor-input {
+  min-height: 0 !important;
+  height: 100% !important;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding-top: 6px !important;
+  padding-bottom: 6px !important;
+  line-height: 18px !important;
+  font-size: 12px !important;
 }
 
 /* In-app confirm (replaces window.confirm for line delete) */
