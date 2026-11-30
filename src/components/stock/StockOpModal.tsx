@@ -10,6 +10,7 @@ import CustomStore from 'devextreme/data/custom_store';
 import { X } from 'lucide-react';
 import apiService from '../../services/apiService';
 import type { StockItem } from '../../types';
+import { showAtlasConfirm } from '../../lib/atlasConfirm';
 import {
   attachLinesArrowOnEditorPreparing,
   handleLinesArrowKey,
@@ -19,6 +20,7 @@ import {
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
+import { setStockOpCloseGuard } from '../../lib/stockOpBus';
 import { cn } from '../../lib/utils';
 import type { StockDocType } from './StockDocumentsPage';
 
@@ -115,6 +117,52 @@ const emptyHeader = (): Header => ({
   note: '',
 });
 
+function serializeHeader(h: Header, siteToVal: string): string {
+  return JSON.stringify({
+    refNo: h.refNo,
+    docDate: h.docDate instanceof Date ? h.docDate.toISOString() : String(h.docDate || ''),
+    job: h.job,
+    department: h.department,
+    currency: h.currency,
+    contact: h.contact,
+    siteFrom: h.siteFrom,
+    priceCat: h.priceCat,
+    pendingIn: h.pendingIn,
+    accName: h.accName,
+    invAcc: h.invAcc,
+    transaction: h.transaction,
+    carNo: h.carNo,
+    type: h.type,
+    note: h.note,
+    siteTo: siteToVal,
+  });
+}
+
+function serializeLines(rows: Line[]): string {
+  return JSON.stringify(
+    rows.map((l) => ({
+      itemCode: String(l.itemCode || '').trim(),
+      description: String(l.description || '').trim(),
+      qty: Number(l.qty) || 0,
+      frac: Number(l.frac) || 0,
+      pack: Number(l.pack) || 0,
+      price: Number(l.price) || 0,
+      type: String(l.type || '').trim(),
+      warehouse: String(l.warehouse || '').trim(),
+      toSite: String(l.toSite || '').trim(),
+    }))
+  );
+}
+
+function lineHasUserContent(l: Line): boolean {
+  if (!isStockLineEmpty(l)) return true;
+  return Boolean(
+    String(l.type || '').trim() ||
+      String(l.warehouse || '').trim() ||
+      String(l.toSite || '').trim()
+  );
+}
+
 type Props = {
   docType: StockDocType;
   open: boolean;
@@ -148,18 +196,70 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
   const [saving, setSaving] = useState(false);
   const stockCacheRef = useRef(new Map<string, StockItem>());
   const dragRef = useRef<{ ox: number; oy: number; x: number; y: number } | null>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const pristineRef = useRef<{ header: string; lines: string } | null>(null);
+  const closingRef = useRef(false);
+  const headerRef = useRef(header);
+  const siteToRef = useRef(siteTo);
+  headerRef.current = header;
+  siteToRef.current = siteTo;
   const [pos, setPos] = useState({ x: 80, y: 48 });
 
   const label = LABELS[docType];
   const isTransfer = docType === 'stock_transfer';
 
+  const markPristine = useCallback((h: Header, siteToVal: string, nextLines: Line[]) => {
+    pristineRef.current = {
+      header: serializeHeader(h, siteToVal),
+      lines: serializeLines(nextLines),
+    };
+  }, []);
+
   const reset = useCallback(() => {
-    setHeader(emptyHeader());
-    setSiteTo('');
+    const h = emptyHeader();
     const next = [blankLine(1)];
+    setHeader(h);
+    setSiteTo('');
     linesRef.current = next;
     setLines(next);
+    markPristine(h, '', next);
+  }, [markPristine]);
+
+  const isFormDirty = useCallback(() => {
+    const snap = pristineRef.current;
+    if (!snap) return false;
+    if (serializeHeader(headerRef.current, siteToRef.current) !== snap.header) return true;
+    const rows = linesRef.current;
+    if (serializeLines(rows) !== snap.lines) return true;
+    if (rows.length !== 1) return true;
+    return lineHasUserContent(rows[0]);
   }, []);
+
+  const confirmDiscardIfDirty = useCallback(async () => {
+    if (!isFormDirty()) return true;
+    return showAtlasConfirm({
+      title: 'Unsaved data',
+      message: 'This stock transaction has unsaved data. Discard and continue?',
+      confirmText: 'Discard',
+      cancelText: 'Keep editing',
+      danger: true,
+    });
+  }, [isFormDirty]);
+
+  const requestClose = useCallback(async () => {
+    if (closingRef.current) return false;
+    closingRef.current = true;
+    try {
+      const ok = await confirmDiscardIfDirty();
+      if (!ok) return false;
+      onClose();
+      reset();
+      return true;
+    } finally {
+      closingRef.current = false;
+    }
+  }, [confirmDiscardIfDirty, onClose, reset]);
 
   const appendLine = useCallback(() => {
     const cur = linesRef.current;
@@ -179,12 +279,56 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
     [appendLine]
   );
 
+  const centerInHost = useCallback(() => {
+    const host = hostRef.current;
+    const dlg = dialogRef.current;
+    if (!host || !dlg) return;
+    const pad = 8;
+    const maxW = Math.max(0, host.clientWidth - pad * 2);
+    const maxH = Math.max(0, host.clientHeight - pad * 2);
+    const dw = Math.min(dlg.offsetWidth || maxW, maxW);
+    const dh = Math.min(dlg.offsetHeight || maxH, maxH);
+    setPos({
+      x: Math.max(pad, Math.round((host.clientWidth - dw) / 2)),
+      y: Math.max(pad, Math.round((host.clientHeight - dh) / 2)),
+    });
+  }, []);
+
   useEffect(() => {
-    if (open) {
-      reset();
-      setPos({ x: 48, y: 36 });
+    if (!open) return;
+    reset();
+    const t = window.requestAnimationFrame(() => centerInHost());
+    const t2 = window.setTimeout(() => centerInHost(), 50);
+    return () => {
+      window.cancelAnimationFrame(t);
+      window.clearTimeout(t2);
+    };
+  }, [open, docType, reset, centerInHost]);
+
+  useEffect(() => {
+    if (!open) {
+      setStockOpCloseGuard(null);
+      return;
     }
-  }, [open, docType, reset]);
+    setStockOpCloseGuard({
+      confirmDiscard: confirmDiscardIfDirty,
+      close: requestClose,
+    });
+    return () => setStockOpCloseGuard(null);
+  }, [open, confirmDiscardIfDirty, requestClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      if (document.querySelector('[data-atlas-confirm]')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      void requestClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, requestClose]);
 
   const stockDisplay = useCallback(
     (s: StockItem | string | null | undefined) => stockLookupDisplayExpr(s, stockCacheRef.current),
@@ -231,10 +375,21 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
     const onMove = (ev: MouseEvent) => {
       const d = dragRef.current;
       if (!d) return;
-      setPos({
-        x: Math.max(8, d.x + (ev.clientX - d.ox)),
-        y: Math.max(8, d.y + (ev.clientY - d.oy)),
-      });
+      const host = hostRef.current;
+      const dlg = dialogRef.current;
+      const pad = 8;
+      let nx = d.x + (ev.clientX - d.ox);
+      let ny = d.y + (ev.clientY - d.oy);
+      if (host && dlg) {
+        const maxX = Math.max(pad, host.clientWidth - dlg.offsetWidth - pad);
+        const maxY = Math.max(pad, host.clientHeight - dlg.offsetHeight - pad);
+        nx = Math.min(Math.max(pad, nx), maxX);
+        ny = Math.min(Math.max(pad, ny), maxY);
+      } else {
+        nx = Math.max(pad, nx);
+        ny = Math.max(pad, ny);
+      }
+      setPos({ x: nx, y: ny });
     };
     const onUp = () => {
       dragRef.current = null;
@@ -324,17 +479,24 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
   const editorWidth = '100%';
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
+    <div ref={hostRef} className="absolute inset-0 z-40 overflow-hidden">
       <div
-        className="atlas-stock-op-modal pointer-events-auto absolute flex w-[min(1400px,calc(100%-8px))] flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-2xl"
+        className="absolute inset-0 bg-slate-900/25"
+        role="presentation"
+        onClick={() => void requestClose()}
+      />
+      <div
+        ref={dialogRef}
+        className="atlas-stock-op-modal pointer-events-auto absolute flex w-[min(1400px,calc(100%-16px))] flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-2xl"
         style={{
           left: pos.x,
           top: pos.y,
-          height: 'min(820px, calc(100% - 16px))',
-          maxHeight: 'calc(100% - 8px)',
+          height: 'min(720px, calc(100% - 24px))',
+          maxHeight: 'calc(100% - 16px)',
         }}
         role="dialog"
         aria-label={label}
+        aria-modal="true"
       >
         <div
           className="flex cursor-move items-center justify-between border-b border-slate-200 bg-gradient-to-r from-brand-ink to-slate-700 px-3 py-1.5 text-white select-none"
@@ -344,7 +506,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
           <button
             type="button"
             className="rounded p-0.5 text-white/80 hover:bg-white/10 hover:text-white"
-            onClick={onClose}
+            onClick={() => void requestClose()}
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -625,7 +787,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
           </div>
           <Button text="+" hint="Add row" stylingMode="outlined" onClick={() => void appendLine()} />
           <Button text="Save" type="default" disabled={saving} onClick={() => void post()} />
-          <Button text="Cancel" stylingMode="outlined" onClick={onClose} />
+          <Button text="Cancel" stylingMode="outlined" onClick={() => void requestClose()} />
           <div className="ml-auto flex items-center gap-2 text-xs text-slate-600">
             <span className="font-semibold uppercase tracking-wide text-slate-500">Net</span>
             <NumberBox value={net} height={26} readOnly stylingMode="outlined" format="#,##0.###" width={110} />

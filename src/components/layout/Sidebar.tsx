@@ -4,7 +4,12 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useTabs } from '../../contexts/TabContext';
 import { useSidebar } from '../../contexts/SidebarContext';
 import { mainNavItems, settingsNavItems, type NavChild, type NavItem } from '../../lib/navRegistry';
-import { requestStockOp, stockOpFromPath } from '../../lib/stockOpBus';
+import {
+  getStockOpCloseGuard,
+  requestStockOp,
+  requestStockOpClose,
+  stockOpFromPath,
+} from '../../lib/stockOpBus';
 import { cn } from '../../lib/utils';
 import { AtlasMark, AtlasWordmark } from '../brand/AtlasMark';
 import { StockItemsPage } from '../stock/StockItemsPage';
@@ -34,26 +39,35 @@ export function Sidebar() {
     !searching || label.toLowerCase().includes(q) || path.toLowerCase().includes(q);
 
   const openLink = (item: { path: string; label: string; component: ReactNode }) => {
-    // Stock ops: keep Items grid tab and open a draggable modal over it.
-    const stockOp = stockOpFromPath(item.path);
-    if (stockOp) {
+    void (async () => {
+      // Stock ops: keep Items grid tab and open a draggable modal over it.
+      const stockOp = stockOpFromPath(item.path);
+      if (stockOp) {
+        // Switching Adjust In ↔ Out / Transfer replaces the open form — confirm if dirty.
+        const guard = getStockOpCloseGuard();
+        if (guard && !(await guard.confirmDiscard())) return;
+        addTab({
+          title: 'Items',
+          path: '/stock',
+          component: <StockItemsPage />,
+          closable: true,
+        });
+        window.setTimeout(() => requestStockOp(stockOp), 60);
+        return;
+      }
+      // Leaving for another form/page auto-closes the stock modal — confirm if dirty.
+      const guard = getStockOpCloseGuard();
+      if (guard && !(await guard.close())) return;
+      requestStockOpClose();
       addTab({
-        title: 'Items',
-        path: '/stock',
-        component: <StockItemsPage />,
-        closable: true,
+        title: item.label,
+        path: item.path,
+        component: item.component,
+        closable: item.path !== '/dashboard',
+        // Sidebar document ops remount so startNewForm shows again.
+        remount: item.path.startsWith('/accounts/ops/'),
       });
-      window.setTimeout(() => requestStockOp(stockOp), 60);
-      return;
-    }
-    addTab({
-      title: item.label,
-      path: item.path,
-      component: item.component,
-      closable: item.path !== '/dashboard',
-      // Sidebar document ops remount so startNew form shows again.
-      remount: item.path.startsWith('/accounts/ops/'),
-    });
+    })();
   };
 
   const isActive = (path: string) => activeTab?.path === path;

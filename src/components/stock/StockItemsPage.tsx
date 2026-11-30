@@ -30,7 +30,7 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
-import { subscribeStockOp } from '../../lib/stockOpBus';
+import { subscribeStockOp, subscribeStockOpClose } from '../../lib/stockOpBus';
 import { StockOpModal } from './StockOpModal';
 import type { StockDocType } from './StockDocumentsPage';
 
@@ -122,6 +122,8 @@ export function StockItemsPage() {
       }),
     []
   );
+
+  useEffect(() => subscribeStockOpClose(() => setOpModal(null)), []);
 
   useEffect(() => {
     listLayout.applyPinToGrid(listRef.current?.instance());

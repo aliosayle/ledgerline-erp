@@ -6,6 +6,7 @@ import {
   visibleTabIds,
 } from '../../contexts/TabContext';
 import { useTabWeightRegistry } from '../../contexts/TabPanelContext';
+import { getStockOpCloseGuard } from '../../lib/stockOpBus';
 import { cn } from '../../lib/utils';
 import { KeepAlivePanel } from './KeepAlivePanel';
 
@@ -181,13 +182,25 @@ export function TabContainer() {
                 onClick={(e) => {
                   if (tab.closable === false) return;
                   e.stopPropagation();
-                  closeTab(tab.id);
+                  void (async () => {
+                    if (tab.path === '/stock') {
+                      const guard = getStockOpCloseGuard();
+                      if (guard && !(await guard.close())) return;
+                    }
+                    closeTab(tab.id);
+                  })();
                 }}
                 onKeyDown={(e) => {
                   if (tab.closable === false) return;
                   if (e.key === 'Enter') {
                     e.stopPropagation();
-                    closeTab(tab.id);
+                    void (async () => {
+                      if (tab.path === '/stock') {
+                        const guard = getStockOpCloseGuard();
+                        if (guard && !(await guard.close())) return;
+                      }
+                      closeTab(tab.id);
+                    })();
                   }
                 }}
                 className={cn(
@@ -367,8 +380,15 @@ export function TabContainer() {
               <MenuItem
                 label="Close tab"
                 onClick={() => {
-                  closeTab(menu.tabId);
-                  setMenu(null);
+                  void (async () => {
+                    const t = tabs.find((x) => x.id === menu.tabId);
+                    if (t?.path === '/stock') {
+                      const guard = getStockOpCloseGuard();
+                      if (guard && !(await guard.close())) return;
+                    }
+                    closeTab(menu.tabId);
+                    setMenu(null);
+                  })();
                 }}
               />
             </>
