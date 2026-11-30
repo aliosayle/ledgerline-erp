@@ -23,7 +23,7 @@ import {
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
-  confirmLineDeleteIfNeeded,
+  lineDeleteCancelFlag,
   handleLinesArrowKey,
   prepareLinesFilterEditors,
 } from '../../lib/atlasSoForm';
@@ -1048,9 +1048,7 @@ export function VouchersPage({
               }}
               onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
               onRowRemoving={(e) => {
-                if (!confirmLineDeleteIfNeeded(isAllocEmpty(e.data as AllocLine), 'this allocation')) {
-                  e.cancel = true;
-                }
+                e.cancel = lineDeleteCancelFlag(isAllocEmpty(e.data as AllocLine), 'this allocation');
               }}
               onRowRemoved={(e) => {
                 const id = (e.data as AllocLine).lineNo;

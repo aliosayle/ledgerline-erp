@@ -5,6 +5,7 @@ import type dxDataGrid from 'devextreme/ui/data_grid';
 import NumberBox from 'devextreme/ui/number_box';
 import SelectBox from 'devextreme/ui/select_box';
 import TextBox from 'devextreme/ui/text_box';
+import { showAtlasConfirm } from './atlasConfirm';
 import { cn } from './utils';
 
 /** Always-on column filter row for atlas-so line item grids (no toolbar search). */
@@ -135,16 +136,23 @@ export function isStockLineEmpty(row: {
   description?: string | null;
   qty?: number | null;
   frac?: number | null;
+  pack?: number | null;
   price?: number | null;
   lineTotal?: number | null;
 }): boolean {
   const code = String(row.itemCode || '').trim();
   const desc = String(row.description || '').trim();
+  if (code || desc) return false;
   const qty = Number(row.qty) || 0;
   const frac = Number(row.frac) || 0;
+  const pack = Number(row.pack) || 0;
   const price = Number(row.price) || 0;
   const total = Number(row.lineTotal) || 0;
-  return !code && !desc && qty === 0 && frac === 0 && price === 0 && total === 0;
+  // Blank lines often default qty=1 / pack=1 with no item — still empty.
+  const qtyDefault = qty === 0 || qty === 1;
+  const packDefault = pack === 0 || pack === 1;
+  if (frac === 0 && price === 0 && total === 0 && qtyDefault && packDefault) return true;
+  return qty === 0 && frac === 0 && pack === 0 && price === 0 && total === 0;
 }
 
 export function isGlLineEmpty(row: {
@@ -162,10 +170,40 @@ export function isGlLineEmpty(row: {
   return !code && !id && !note && debit === 0 && credit === 0;
 }
 
-/** Confirm delete only when the line has content. */
-export function confirmLineDeleteIfNeeded(isEmpty: boolean, label = 'this line'): boolean {
+/**
+ * In-app confirm when the line has content; empty lines skip the prompt.
+ * @returns true if delete should proceed (sync or Promise).
+ */
+export function confirmLineDeleteIfNeeded(
+  isEmpty: boolean,
+  label = 'this line'
+): boolean | Promise<boolean> {
   if (isEmpty) return true;
-  return window.confirm(`Delete ${label}?`);
+  return showAtlasConfirm({
+    title: 'Delete line',
+    message: `Delete ${label}?`,
+    confirmText: 'Delete',
+    cancelText: 'Cancel',
+    danger: true,
+  });
+}
+
+/**
+ * Value for DataGrid `e.cancel` on row removing.
+ * `true` / Promise→true cancels; empty lines return false (delete immediately).
+ */
+export function lineDeleteCancelFlag(
+  isEmpty: boolean,
+  label = 'this line'
+): boolean | Promise<boolean> {
+  if (isEmpty) return false;
+  return showAtlasConfirm({
+    title: 'Delete line',
+    message: `Delete ${label}?`,
+    confirmText: 'Delete',
+    cancelText: 'Cancel',
+    danger: true,
+  }).then((ok) => !ok);
 }
 
 export type LinesArrowOpts = {

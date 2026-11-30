@@ -21,7 +21,7 @@ import {
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
-  confirmLineDeleteIfNeeded,
+  lineDeleteCancelFlag,
   handleLinesArrowKey,
   isGlLineEmpty,
   prepareLinesFilterEditors,
@@ -399,9 +399,7 @@ export function JournalsPage({
               setLines((prev) => [...prev, { ...blankLine(next), ...e.data, lineNo: next }]);
             }}
             onRowRemoving={(e) => {
-              if (!confirmLineDeleteIfNeeded(isGlLineEmpty(e.data))) {
-                e.cancel = true;
-              }
+              e.cancel = lineDeleteCancelFlag(isGlLineEmpty(e.data));
             }}
             onRowRemoved={(e) =>
               setLines((prev) => {

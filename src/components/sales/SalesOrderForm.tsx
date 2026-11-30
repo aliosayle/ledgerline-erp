@@ -17,7 +17,7 @@ import {
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
-  confirmLineDeleteIfNeeded,
+  lineDeleteCancelFlag,
   handleLinesArrowKey,
   isStockLineEmpty,
   normalizeStockCode,
@@ -763,9 +763,7 @@ export function SalesOrderForm({
             });
           }}
           onRowRemoving={(e) => {
-            if (!confirmLineDeleteIfNeeded(isStockLineEmpty(e.data as SalesOrderLine))) {
-              e.cancel = true;
-            }
+            e.cancel = lineDeleteCancelFlag(isStockLineEmpty(e.data as SalesOrderLine));
           }}
           onRowRemoved={(e) => {
             const id = (e.data as SalesOrderLine).lineNo;

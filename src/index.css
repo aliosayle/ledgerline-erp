@@ -978,3 +978,69 @@ body {
 .atlas-stock-op-modal .dx-datebox .dx-dropdowneditor-icon {
   height: 22px !important;
 }
+
+/* In-app confirm (replaces window.confirm for line delete) */
+.atlas-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.45);
+  padding: 16px;
+}
+.atlas-confirm-dialog {
+  width: min(360px, 100%);
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22);
+  padding: 16px 16px 14px;
+  font-family: inherit;
+  color: #0f172a;
+}
+.atlas-confirm-title {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  margin-bottom: 6px;
+}
+.atlas-confirm-message {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #334155;
+  margin-bottom: 16px;
+}
+.atlas-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.atlas-confirm-btn {
+  appearance: none;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  cursor: pointer;
+  min-width: 72px;
+}
+.atlas-confirm-btn:hover {
+  background: #f8fafc;
+}
+.atlas-confirm-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+.atlas-confirm-ok.atlas-confirm-danger {
+  border-color: #fecaca;
+  background: #dc2626;
+  color: #fff;
+}
+.atlas-confirm-ok.atlas-confirm-danger:hover {
+  background: #b91c1c;
+}

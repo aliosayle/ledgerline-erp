@@ -24,7 +24,7 @@ import {
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
-  confirmLineDeleteIfNeeded,
+  lineDeleteCancelFlag,
   handleLinesArrowKey,
   isStockLineEmpty,
   normalizeStockCode,
@@ -757,9 +757,7 @@ export function PurchasesPage({
               });
             }}
             onRowRemoving={(e) => {
-              if (!confirmLineDeleteIfNeeded(isStockLineEmpty(e.data))) {
-                e.cancel = true;
-              }
+              e.cancel = lineDeleteCancelFlag(isStockLineEmpty(e.data));
             }}
             onRowRemoved={(e) =>
               setLines((prev) => {
