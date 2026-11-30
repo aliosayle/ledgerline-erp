@@ -26,7 +26,9 @@ import {
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
 import { syncLineDiscount } from '../../lib/lineDiscount';
+import { salesVerbPerms } from '../../lib/formPermissions';
 import { cn } from '../../lib/utils';
+import { useAuth } from '../../contexts/AuthContext';
 
 function todayIso() {
   const d = new Date();
@@ -107,6 +109,7 @@ export function SalesOrderForm({
   onSaved,
   onCancel,
 }: SalesOrderFormProps) {
+  const { hasAnyPermission } = useAuth();
   const docLabel = SALES_DOC_LABELS[docType];
   const [loading, setLoading] = useState(Boolean(orderId));
   const [saving, setSaving] = useState(false);
@@ -487,6 +490,13 @@ export function SalesOrderForm({
   if (loading) {
     return <div className="p-4 text-sm text-slate-500">Loading sales order…</div>;
   }
+
+  const isNew = !(currentId || orderId);
+  const canMutate = hasAnyPermission(
+    salesVerbPerms(docType, isNew ? 'create' : 'edit') as any
+  );
+  const canPost = hasAnyPermission(salesVerbPerms(docType, 'post') as any);
+  const canSave = canMutate && canPost && !isPosted;
 
   const field = atlasSoField;
 
@@ -914,15 +924,17 @@ export function SalesOrderForm({
                 Cancel
               </button>
             ) : null}
-            <button
-              type="button"
-              disabled={saving || posting || isPosted}
-              onClick={() => void save()}
-              className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
-              title="Save and post to account statement"
-            >
-              {saving || posting ? 'Saving…' : isPosted ? 'Posted' : 'Save'}
-            </button>
+            {canSave || isPosted ? (
+              <button
+                type="button"
+                disabled={saving || posting || isPosted || !canSave}
+                onClick={() => void save()}
+                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                title="Save and post to account statement"
+              >
+                {saving || posting ? 'Saving…' : isPosted ? 'Posted' : 'Save'}
+              </button>
+            ) : null}
           </div>
           <div className="atlas-so-totals atlas-so-totals-table">
             <span className="k">Sub</span>

@@ -19,7 +19,9 @@ import {
 } from '../../lib/erpDataGrid';
 import { SalesOrderForm } from './SalesOrderForm';
 import { SALES_DOC_LABELS } from '../../lib/accountOperations';
+import { salesVerbPerms } from '../../lib/formPermissions';
 import { cn } from '../../lib/utils';
+import { useAuth } from '../../contexts/AuthContext';
 
 export type SalesOrdersPageProps = {
   docType?: SalesDocType;
@@ -39,6 +41,9 @@ export function SalesOrdersPage({
   startNew = false,
   documentId = null,
 }: SalesOrdersPageProps) {
+  const { hasAnyPermission } = useAuth();
+  const canCreate = hasAnyPermission(salesVerbPerms(docType, 'create') as any);
+  const canDelete = hasAnyPermission(salesVerbPerms(docType, 'delete') as any);
   const storageKey = `ledgerline-sales-docs-${docType}-grid-v1`;
   const [rows, setRows] = useState<SalesOrder[]>([]);
   const [mode, setMode] = useState<'list' | 'form'>(
@@ -147,11 +152,13 @@ export function SalesOrdersPage({
             <Selection mode="single" />
             <Toolbar>
               <GridItem name="searchPanel" />
-              <GridItem
-                widget="dxButton"
-                location="after"
-                options={{ icon: 'plus', text: 'New', onClick: openNew }}
-              />
+              {canCreate ? (
+                <GridItem
+                  widget="dxButton"
+                  location="after"
+                  options={{ icon: 'plus', text: 'New', onClick: openNew }}
+                />
+              ) : null}
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={pinToolbarOptions} />
@@ -172,21 +179,23 @@ export function SalesOrdersPage({
             <Column dataField="job" caption="Job" width={100} />
             <Column type="buttons" width={88} fixed={pinned} fixedPosition="right" caption="Actions">
               <GridButton icon="edit" hint="Edit" onClick={(e) => openEdit(e.row?.data as SalesOrder)} />
-              <GridButton
-                icon="trash"
-                hint="Delete"
-                onClick={async (e) => {
-                  const row = e.row?.data as SalesOrder;
-                  if (!row?.id) return;
-                  try {
-                    await apiService.deleteSalesOrder(row.id);
-                    toast.success('Deleted');
-                    await load();
-                  } catch (err: any) {
-                    toast.error(err.message || 'Delete failed');
-                  }
-                }}
-              />
+              {canDelete ? (
+                <GridButton
+                  icon="trash"
+                  hint="Delete"
+                  onClick={async (e) => {
+                    const row = e.row?.data as SalesOrder;
+                    if (!row?.id) return;
+                    try {
+                      await apiService.deleteSalesOrder(row.id);
+                      toast.success('Deleted');
+                      await load();
+                    } catch (err: any) {
+                      toast.error(err.message || 'Delete failed');
+                    }
+                  }}
+                />
+              ) : null}
             </Column>
           </DataGrid>
         ) : (

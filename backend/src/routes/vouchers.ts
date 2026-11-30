@@ -22,13 +22,7 @@ router.use(authenticateToken);
 
 router.get(
   '/',
-  requirePermission(
-    'vouchers:view_list',
-    'vouchers:view_detail',
-    'vouchers:read',
-    'sales_orders:read',
-    'accounts:read'
-  ),
+  requirePermission('vouchers:view_list', 'vouchers:view_detail', 'vouchers:read'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     // Global scopes + optional page_resource='vouchers' rows.
     const allowedPartyIds = req.access
@@ -49,13 +43,7 @@ router.get(
 
 router.get(
   '/:id',
-  requirePermission(
-    'vouchers:view_list',
-    'vouchers:view_detail',
-    'vouchers:read',
-    'sales_orders:read',
-    'accounts:read'
-  ),
+  requirePermission('vouchers:view_list', 'vouchers:view_detail', 'vouchers:read'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await getVoucherById(req.params.id);
     if (!row) {
@@ -72,14 +60,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission(
-    'vouchers:create',
-    'vouchers:edit',
-    'vouchers:delete',
-    'vouchers:post',
-    'vouchers:write',
-    'sales_orders:write'
-  ),
+  requirePermission('vouchers:create'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertAccountsInScope(req.access, voucherAccountIds(req.body));
     const row = await createVoucher(req.body, req.user?.id);
@@ -99,14 +80,7 @@ router.post(
 
 router.put(
   '/:id',
-  requirePermission(
-    'vouchers:create',
-    'vouchers:edit',
-    'vouchers:delete',
-    'vouchers:post',
-    'vouchers:write',
-    'sales_orders:write'
-  ),
+  requirePermission('vouchers:edit'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertAccountsInScope(req.access, voucherAccountIds(req.body));
     const row = await updateVoucher(req.params.id, req.body);
@@ -116,14 +90,7 @@ router.put(
 
 router.post(
   '/:id/post',
-  requirePermission(
-    'vouchers:create',
-    'vouchers:edit',
-    'vouchers:delete',
-    'vouchers:post',
-    'vouchers:write',
-    'sales_orders:write'
-  ),
+  requirePermission('vouchers:post'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const existing = await getVoucherById(req.params.id);
     if (existing && req.access) {
@@ -140,14 +107,7 @@ router.post(
 
 router.delete(
   '/:id',
-  requirePermission(
-    'vouchers:create',
-    'vouchers:edit',
-    'vouchers:delete',
-    'vouchers:post',
-    'vouchers:write',
-    'sales_orders:write'
-  ),
+  requirePermission('vouchers:delete'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await deleteVoucher(req.params.id);
     res.json({ success: true });

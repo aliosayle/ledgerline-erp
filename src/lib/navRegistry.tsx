@@ -84,7 +84,7 @@ const OP_ICONS: Partial<Record<AccountOpId, React.ElementType>> = {
   multi_debit: NotebookPen,
 };
 
-/** Phase 3: per-op page gates (legacy read aliases still honored in hasPermission). */
+/** Phase 3/5: per-op page gates (view_list opens nav; create/edit/delete/post gate buttons). */
 function opRequiredPermissions(opId: AccountOpId): Permission[] {
   switch (opId) {
     case 'sales_order':

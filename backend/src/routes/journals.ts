@@ -17,12 +17,7 @@ router.use(authenticateToken);
 
 router.get(
   '/',
-  requirePermission(
-    'journals:view_list',
-    'journals:view_detail',
-    'journals:read',
-    'accounts:read'
-  ),
+  requirePermission('journals:view_list', 'journals:view_detail', 'journals:read'),
   asyncHandler(async (req, res: Response) => {
     res.json({
       success: true,
@@ -36,12 +31,7 @@ router.get(
 
 router.get(
   '/:id',
-  requirePermission(
-    'journals:view_list',
-    'journals:view_detail',
-    'journals:read',
-    'accounts:read'
-  ),
+  requirePermission('journals:view_list', 'journals:view_detail', 'journals:read'),
   asyncHandler(async (req, res: Response) => {
     const row = await getJournalById(req.params.id);
     if (!row) {
@@ -54,14 +44,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission(
-    'journals:create',
-    'journals:edit',
-    'journals:delete',
-    'journals:post',
-    'journals:write',
-    'sales_orders:write'
-  ),
+  requirePermission('journals:create'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertAccountsInScope(req.access, journalAccountIds(req.body));
     const row = await createJournal(req.body, req.user?.id);
@@ -81,14 +64,7 @@ router.post(
 
 router.put(
   '/:id',
-  requirePermission(
-    'journals:create',
-    'journals:edit',
-    'journals:delete',
-    'journals:post',
-    'journals:write',
-    'sales_orders:write'
-  ),
+  requirePermission('journals:edit'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertAccountsInScope(req.access, journalAccountIds(req.body));
     res.json({ success: true, data: await updateJournal(req.params.id, req.body) });
@@ -97,14 +73,7 @@ router.put(
 
 router.post(
   '/:id/post',
-  requirePermission(
-    'journals:create',
-    'journals:edit',
-    'journals:delete',
-    'journals:post',
-    'journals:write',
-    'sales_orders:write'
-  ),
+  requirePermission('journals:post'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     res.json({
       success: true,
@@ -115,14 +84,7 @@ router.post(
 
 router.delete(
   '/:id',
-  requirePermission(
-    'journals:create',
-    'journals:edit',
-    'journals:delete',
-    'journals:post',
-    'journals:write',
-    'sales_orders:write'
-  ),
+  requirePermission('journals:delete'),
   asyncHandler(async (req, res: Response) => {
     await deleteJournal(req.params.id);
     res.json({ success: true });

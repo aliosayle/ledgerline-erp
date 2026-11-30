@@ -34,6 +34,7 @@ import {
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
 import { cn } from '../../lib/utils';
+import { useAuth } from '../../contexts/AuthContext';
 
 type JournalDocType = 'journal_entry' | 'opening_entry' | 'multi_credit' | 'multi_debit';
 
@@ -76,6 +77,11 @@ export function JournalsPage({
   /** Open this document in form mode (Journals list → Details). */
   documentId?: string | null;
 }) {
+  const { hasAnyPermission } = useAuth();
+  const canCreate = hasAnyPermission(['journals:create'] as any);
+  const canEdit = hasAnyPermission(['journals:edit'] as any);
+  const canDelete = hasAnyPermission(['journals:delete'] as any);
+  const canPost = hasAnyPermission(['journals:post'] as any);
   const label = LABELS[docType];
   const isMulti = docType === 'multi_credit' || docType === 'multi_debit';
   const storageKey = `ledgerline-journals-${docType}-grid-v1`;
@@ -523,15 +529,23 @@ export function JournalsPage({
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                disabled={saving || posting || posted}
-                onClick={() => void save()}
-                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
-                title="Save and post to account statement"
-              >
-                {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
-              </button>
+              {(() => {
+                const isNew = !editingId;
+                const canSave =
+                  !posted && (isNew ? canCreate : canEdit) && canPost;
+                if (!canSave && !posted) return null;
+                return (
+                  <button
+                    type="button"
+                    disabled={saving || posting || posted || !canSave}
+                    onClick={() => void save()}
+                    className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                    title="Save and post to account statement"
+                  >
+                    {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
+                  </button>
+                );
+              })()}
             </div>
             <div className="atlas-so-totals atlas-so-totals-table">
               <span className="k">Debit</span>
@@ -580,11 +594,13 @@ export function JournalsPage({
             <Selection mode="single" />
             <Toolbar>
               <GridItem name="searchPanel" />
-              <GridItem
-                widget="dxButton"
-                location="after"
-                options={{ icon: 'plus', text: 'New', onClick: openNew }}
-              />
+              {canCreate ? (
+                <GridItem
+                  widget="dxButton"
+                  location="after"
+                  options={{ icon: 'plus', text: 'New', onClick: openNew }}
+                />
+              ) : null}
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={pinToolbarOptions} />
@@ -601,19 +617,21 @@ export function JournalsPage({
             <Column dataField="note" caption="Note" />
             <Column type="buttons" width={88} fixed={pinned} fixedPosition="right" caption="Actions">
               <GridButton icon="edit" hint="Edit" onClick={(e) => void openEdit(e.row?.data)} />
-              <GridButton
-                icon="trash"
-                hint="Delete"
-                onClick={async (e) => {
-                  try {
-                    await apiService.deleteJournal(e.row?.data?.id);
-                    toast.success('Deleted');
-                    await load();
-                  } catch (err: any) {
-                    toast.error(err.message || 'Delete failed');
-                  }
-                }}
-              />
+              {canDelete ? (
+                <GridButton
+                  icon="trash"
+                  hint="Delete"
+                  onClick={async (e) => {
+                    try {
+                      await apiService.deleteJournal(e.row?.data?.id);
+                      toast.success('Deleted');
+                      await load();
+                    } catch (err: any) {
+                      toast.error(err.message || 'Delete failed');
+                    }
+                  }}
+                />
+              ) : null}
             </Column>
           </DataGrid>
         ) : (

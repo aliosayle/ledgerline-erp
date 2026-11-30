@@ -9,15 +9,16 @@ import {
   updatePurchaseOrder,
 } from '../services/purchaseOrderService';
 import { writeAuditLog } from '../services/auditService';
-import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
+import { authenticateToken, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
+import { requirePurchaseDocVerb } from '../utils/formPermissions';
 
 const router = Router();
 router.use(authenticateToken);
 
 router.get(
   '/',
-  requirePermission('purchase_orders:read', 'sales_orders:read', 'accounts:read'),
+  requirePurchaseDocVerb('view_list', 'query'),
   asyncHandler(async (req, res: Response) => {
     res.json({
       success: true,
@@ -33,9 +34,9 @@ router.get(
 
 router.get(
   '/:id',
-  requirePermission('purchase_orders:read', 'sales_orders:read', 'accounts:read'),
+  requirePurchaseDocVerb('view_detail', 'existing'),
   asyncHandler(async (req, res: Response) => {
-    const row = await getPurchaseOrderById(req.params.id);
+    const row = (req as any).purchaseDoc || (await getPurchaseOrderById(req.params.id));
     if (!row) {
       res.status(404).json({ success: false, error: 'Not found' });
       return;
@@ -46,7 +47,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission('purchase_orders:write', 'sales_orders:write'),
+  requirePurchaseDocVerb('create', 'body'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await createPurchaseOrder(req.body, req.user?.id);
     await writeAuditLog({
@@ -65,7 +66,7 @@ router.post(
 
 router.put(
   '/:id',
-  requirePermission('purchase_orders:write', 'sales_orders:write'),
+  requirePurchaseDocVerb('edit', 'existing'),
   asyncHandler(async (req, res: Response) => {
     res.json({ success: true, data: await updatePurchaseOrder(req.params.id, req.body) });
   })
@@ -73,7 +74,7 @@ router.put(
 
 router.post(
   '/:id/post',
-  requirePermission('purchase_orders:write', 'sales_orders:write'),
+  requirePurchaseDocVerb('post', 'existing'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     res.json({
       success: true,
@@ -84,7 +85,7 @@ router.post(
 
 router.post(
   '/:id/cancel',
-  requirePermission('purchase_orders:write', 'sales_orders:write'),
+  requirePurchaseDocVerb('edit', 'existing'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     res.json({
       success: true,
@@ -95,8 +96,8 @@ router.post(
 
 router.delete(
   '/:id',
-  requirePermission('purchase_orders:write', 'sales_orders:write'),
-  asyncHandler(async (req, res: Response) => {
+  requirePurchaseDocVerb('delete', 'existing'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     await deletePurchaseOrder(req.params.id);
     res.json({ success: true });
   })
