@@ -1068,6 +1068,7 @@ export function VouchersPage({
                 allowDeleting={!posted}
                 useIcons
                 confirmDelete={false}
+                selectTextOnEditStart={false}
               />
               <Column
                 dataField="lineType"

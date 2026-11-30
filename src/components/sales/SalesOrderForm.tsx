@@ -782,6 +782,7 @@ export function SalesOrderForm({
             useIcons
             confirmDelete={false}
             newRowPosition="last"
+            selectTextOnEditStart={false}
           />
           <Column
             dataField="itemCode"

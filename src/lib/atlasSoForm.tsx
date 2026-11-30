@@ -195,21 +195,65 @@ function focusedCellPos(grid: dxDataGrid): { rowIndex: number; columnIndex: numb
   return { rowIndex: pos.rowIndex, columnIndex: pos.columnIndex };
 }
 
+/**
+ * Row index for the cell currently being edited.
+ * Prefer DOM / editing controller — keyboard nav position stays stale after ↓ append.
+ */
+function activeEditRowIndex(grid: dxDataGrid, hint?: number | null): number {
+  try {
+    const editing = (grid as any).getController?.('editing');
+    const fromCtrl =
+      editing?._editRowIndex ??
+      editing?._getVisibleEditRowIndex?.() ??
+      editing?.option?.('editRowKey');
+    if (typeof fromCtrl === 'number' && fromCtrl >= 0) return fromCtrl;
+  } catch {
+    /* ignore */
+  }
+  try {
+    const editorTd = document.querySelector(
+      '.dx-datagrid-rowsview .dx-data-row td.dx-editor-cell'
+    ) as HTMLElement | null;
+    const rowEl = editorTd?.closest?.('.dx-data-row') as HTMLElement | null;
+    if (rowEl) {
+      const visible = grid.getVisibleRows() || [];
+      for (let i = 0; i < visible.length; i++) {
+        if (visible[i].rowType !== 'data') continue;
+        const re = grid.getRowElement(i) as any;
+        const node: HTMLElement | undefined = Array.isArray(re) ? re[0] : re?.[0] ?? re;
+        if (node === rowEl || node?.contains?.(editorTd)) return i;
+      }
+      const parent = rowEl.parentElement;
+      if (parent) {
+        const dataRows = [...parent.querySelectorAll(':scope > .dx-data-row')];
+        const domIdx = dataRows.indexOf(rowEl);
+        if (domIdx >= 0) return domIdx;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  if (hint != null && hint >= 0) return hint;
+  return focusedCellPos(grid)?.rowIndex ?? 0;
+}
+
 function dataRowCount(grid: dxDataGrid): number {
   return grid.getVisibleRows().filter((r) => r.rowType === 'data').length;
 }
 
-function cellHasRowsEditor(
+/** Focus the rowsview editor input so the first ←/→ is not lost on document.body. */
+function focusRowsEditorInput(
   grid: dxDataGrid,
   rowIndex: number,
   dataFieldOrCol: string | number
 ): boolean {
   try {
-    const el = grid.getCellElement(rowIndex, dataFieldOrCol as any) as HTMLElement | undefined;
-    if (!el || !el.closest?.('.dx-datagrid-rowsview')) return false;
-    return (
-      el.classList.contains('dx-editor-cell') || !!el.querySelector?.('input.dx-texteditor-input')
-    );
+    const cell = grid.getCellElement(rowIndex, dataFieldOrCol as any) as HTMLElement | undefined;
+    if (!cell?.closest?.('.dx-datagrid-rowsview')) return false;
+    const input = cell.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null;
+    if (!input) return false;
+    input.focus();
+    return document.activeElement === input;
   } catch {
     return false;
   }
@@ -223,36 +267,29 @@ function focusEditCell(
 ) {
   const run = () => {
     const rows = dataRowCount(grid);
-    if (rowIndex >= rows && retries < 12) {
+    if (rowIndex >= rows && retries < 10) {
       window.setTimeout(() => focusEditCell(grid, rowIndex, dataFieldOrCol, retries + 1), 40);
       return;
     }
     try {
-      const el = grid.getCellElement(rowIndex, dataFieldOrCol as any);
-      if (el) grid.focus(el as any);
       grid.editCell(rowIndex, dataFieldOrCol as any);
     } catch {
-      if (retries < 12) {
+      if (retries < 10) {
         window.setTimeout(() => focusEditCell(grid, rowIndex, dataFieldOrCol, retries + 1), 40);
-        return;
-      }
-      try {
-        grid.editCell(rowIndex, 0);
-      } catch {
-        /* ignore */
       }
       return;
     }
-    // closeEditCell → editCell can race; retry until the rowsview editor is actually open.
-    if (retries < 12 && !cellHasRowsEditor(grid, rowIndex, dataFieldOrCol)) {
-      window.setTimeout(() => {
-        if (!cellHasRowsEditor(grid, rowIndex, dataFieldOrCol)) {
-          focusEditCell(grid, rowIndex, dataFieldOrCol, retries + 1);
-        }
-      }, 40);
-    }
+    const grab = () => {
+      if (focusRowsEditorInput(grid, rowIndex, dataFieldOrCol)) return;
+      if (retries < 10) {
+        window.setTimeout(() => focusEditCell(grid, rowIndex, dataFieldOrCol, retries + 1), 40);
+      }
+    };
+    requestAnimationFrame(grab);
+    window.setTimeout(grab, 40);
+    window.setTimeout(grab, 120);
   };
-  requestAnimationFrame(() => requestAnimationFrame(run));
+  requestAnimationFrame(run);
 }
 
 function columnField(grid: dxDataGrid, columnIndex: number): string {
@@ -472,31 +509,6 @@ function flushEditorValueToGrid(
   }
 }
 
-function dismissGridEditOverlays(grid?: dxDataGrid | null) {
-  try {
-    const root =
-      (typeof (grid as any)?.element === 'function'
-        ? (grid as any).element()
-        : (grid as any)?.element) || document;
-    const host = (root as HTMLElement)?.closest?.('.atlas-so-form') || document;
-    host
-      .querySelectorAll?.(
-        '.dx-datagrid-revert-tooltip, .dx-datagrid-invalid-message, .dx-overlay-wrapper.dx-datagrid-revert-tooltip'
-      )
-      ?.forEach((el: Element) => {
-        try {
-          (el as HTMLElement).style.display = 'none';
-          (el as HTMLElement).style.pointerEvents = 'none';
-          el.remove?.();
-        } catch {
-          /* ignore */
-        }
-      });
-  } catch {
-    /* ignore */
-  }
-}
-
 function closeEditCellSaving(
   grid: dxDataGrid,
   editor?: any | null,
@@ -511,16 +523,6 @@ function closeEditCellSaving(
   } catch {
     /* ignore */
   }
-  // Cell-mode SelectBox edits can leave a revert tooltip that blocks the next editCell.
-  try {
-    const save = (grid as any).saveEditData?.();
-    if (save && typeof save.then === 'function') {
-      void save.catch?.(() => undefined);
-    }
-  } catch {
-    /* ignore */
-  }
-  dismissGridEditOverlays(grid);
 }
 
 /**
@@ -540,8 +542,8 @@ export function navigateLinesArrow(
   if (key !== 'ArrowDown' && key !== 'ArrowUp') return false;
 
   const pos = focusedCellPos(grid);
-  const rowIndex = rowIndexHint != null && rowIndexHint >= 0 ? rowIndexHint : pos?.rowIndex;
-  if (rowIndex == null || rowIndex < 0) return false;
+  const rowIndex = activeEditRowIndex(grid, rowIndexHint ?? pos?.rowIndex);
+  if (rowIndex < 0) return false;
 
   const rows = dataRowCount(grid);
   if (rows <= 0) return false;
@@ -568,6 +570,28 @@ export function navigateLinesArrow(
   return true;
 }
 
+function editableLineFields(grid: dxDataGrid): { fields: (string | number)[]; indexes: number[] } {
+  const cols = (grid.getVisibleColumns() || []) as any[];
+  const fields: (string | number)[] = [];
+  const indexes: number[] = [];
+  cols.forEach((col, index) => {
+    if (col?.type === 'buttons' || col?.command) return;
+    if (col?.allowEditing === false) return;
+    if (col?.visible === false) return;
+    indexes.push(index);
+    fields.push(col?.dataField || index);
+  });
+  return { fields, indexes };
+}
+
+function rowsViewInput(): HTMLInputElement | null {
+  const active = document.activeElement as HTMLInputElement | null;
+  if (active?.closest?.('.dx-datagrid-rowsview') && active.selectionStart != null) return active;
+  return document.querySelector(
+    '.dx-datagrid-rowsview .dx-data-row .dx-editor-cell input.dx-texteditor-input'
+  ) as HTMLInputElement | null;
+}
+
 /** Move to previous/next editable column on the same row. */
 export function navigateLinesHorizontal(
   grid: dxDataGrid,
@@ -579,96 +603,66 @@ export function navigateLinesHorizontal(
 ): boolean {
   if (opts.isPosted) return false;
   const pos = focusedCellPos(grid);
-  const rowIndex = rowIndexHint != null && rowIndexHint >= 0 ? rowIndexHint : pos?.rowIndex;
-  if (rowIndex == null || rowIndex < 0) return false;
+  const rowIndex = activeEditRowIndex(grid, rowIndexHint ?? pos?.rowIndex);
+  if (rowIndex < 0) return false;
 
-  const cols = (grid.getVisibleColumns() || []) as any[];
-  const editableIdx: number[] = [];
-  const editableFields: (string | number)[] = [];
-  cols.forEach((col, index) => {
-    if (col?.type === 'buttons' || col?.command) return;
-    if (col?.allowEditing === false) return;
-    if (col?.visible === false) return;
-    editableIdx.push(index);
-    editableFields.push(col?.dataField || index);
-  });
-  if (!editableFields.length) return false;
+  const { fields, indexes } = editableLineFields(grid);
+  if (!fields.length) return false;
 
-  let from = -1;
-  if (activeDataField) {
-    from = editableFields.findIndex((f) => f === activeDataField);
-  }
-  if (from < 0 && pos?.columnIndex != null) {
-    from = editableIdx.indexOf(pos.columnIndex);
-  }
+  let from = activeDataField ? fields.findIndex((f) => f === activeDataField) : -1;
+  if (from < 0 && pos?.columnIndex != null) from = indexes.indexOf(pos.columnIndex);
   if (from < 0) from = 0;
 
   const next = from + direction;
-  if (next < 0 || next >= editableFields.length) return false;
+  if (next < 0 || next >= fields.length) return false;
 
-  const nextField = editableFields[next];
+  const nextField = fields[next];
   const nextIsLookup = lookupFields(opts).includes(String(nextField));
-  // Item/Account: always select-all. Other cells: Right → caret start, Left → caret end.
+  // Item/Account → select-all. Else Right → start, Left → end.
   const caretMode: CaretMode = nextIsLookup ? 'select' : direction === -1 ? 'end' : 'start';
   pendingCaretMode = caretMode;
-  const fromField = activeDataField || String(editableFields[from] || '');
-  // Flush current editor, then open the neighbor. Prefer editCell without a hard close first —
-  // closeEditCell + SelectBox often leaves dx-datagrid-revert-tooltip blocking the next cell.
-  if (editor && fromField) {
-    flushEditorValueToGrid(grid, editor, fromField, rowIndex);
+
+  const fromField = activeDataField || String(fields[from] || '');
+  if (editor && fromField) flushEditorValueToGrid(grid, editor, fromField, rowIndex);
+
+  // Cell mode: editCell on the neighbor commits/closes the current editor.
+  try {
+    grid.editCell(rowIndex, nextField as any);
+  } catch {
+    /* focusEditCell below */
   }
-  dismissGridEditOverlays(grid);
-  const openNext = () => {
-    dismissGridEditOverlays(grid);
-    try {
-      const el = grid.getCellElement(rowIndex, nextField as any);
-      if (el) grid.focus(el as any);
-      grid.editCell(rowIndex, nextField as any);
-    } catch {
-      /* focusEditCell retries */
-    }
-  };
-  openNext();
-  // If DX still holds the previous editor, force-close then reopen.
-  window.setTimeout(() => {
-    if (!cellHasRowsEditor(grid, rowIndex, nextField)) {
-      closeEditCellSaving(grid, editor, fromField, rowIndex);
-      openNext();
-    }
-  }, 0);
   focusEditCell(grid, rowIndex, nextField);
 
-  const inRowsView = (el: Element | null | undefined) =>
-    !!el?.closest?.('.dx-datagrid-rowsview');
-
-  const tryPlace = () => {
-    if (pendingCaretMode !== caretMode && pendingCaretMode != null) return false;
-    // Never touch filter-row editors — they also use .dx-editor-cell and come first in DOM.
-    const active = document.activeElement as HTMLInputElement | null;
-    if (active && active.selectionStart != null && inRowsView(active)) {
-      const ok = placeCaretInInput(active, caretMode);
-      if (ok) pendingCaretMode = null;
-      return ok;
+  // NumberBox often select-alls after focus — force caret until it stays put, then stop.
+  let stable = 0;
+  const applyCaret = () => {
+    if (pendingCaretMode !== caretMode) return;
+    focusRowsEditorInput(grid, rowIndex, nextField);
+    const input = rowsViewInput();
+    if (!input) return;
+    placeCaretInInput(input, caretMode);
+    const start = input.selectionStart ?? -1;
+    const end = input.selectionEnd ?? -1;
+    const len = String(input.value ?? '').length;
+    const ok =
+      caretMode === 'select'
+        ? len === 0 || (start === 0 && end === len)
+        : caretMode === 'end'
+          ? start === end && start === len
+          : start === end && start === 0;
+    if (ok) {
+      stable += 1;
+      if (stable >= 3) pendingCaretMode = null;
+    } else {
+      stable = 0;
     }
-    const editing = document.querySelector(
-      '.dx-datagrid-rowsview .dx-editor-cell input.dx-texteditor-input, .dx-datagrid-rowsview .dx-focused input.dx-texteditor-input'
-    ) as HTMLInputElement | null;
-    if (editing && editing.selectionStart != null && inRowsView(editing)) {
-      try {
-        editing.focus();
-      } catch {
-        /* ignore */
-      }
-      const ok = placeCaretInInput(editing, caretMode);
-      if (ok) pendingCaretMode = null;
-      return ok;
-    }
-    return false;
   };
-  // focusEditCell uses double rAF — wait past that before placing caret.
-  for (const ms of [50, 100, 160, 240, 360, 520]) {
-    window.setTimeout(() => tryPlace(), ms);
+  for (const ms of [0, 20, 50, 100, 180, 300, 450, 650]) {
+    window.setTimeout(applyCaret, ms);
   }
+  window.setTimeout(() => {
+    if (pendingCaretMode === caretMode) pendingCaretMode = null;
+  }, 700);
   return true;
 }
 
@@ -698,24 +692,54 @@ function caretEdgeState(input: HTMLInputElement | null | undefined): {
 /** DataGrid onKeyDown — when cell focused (may not be editing yet). */
 export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesArrowOpts): void {
   const key = eventKey(e);
+  const grid = e.component as dxDataGrid;
   if (key === 'Enter') {
     // If list already open, let DX pick the highlighted item.
     if (isLookupListVisible()) return;
-    const pos = focusedCellPos(e.component as dxDataGrid);
+    const pos = focusedCellPos(grid);
     if (!pos) return;
-    const field = columnField(e.component as dxDataGrid, pos.columnIndex);
+    const field = columnField(grid, pos.columnIndex);
     if (field && lookupFields(opts).includes(field)) {
-      openLookupInCell(e.component as dxDataGrid, pos.rowIndex, field);
+      openLookupInCell(grid, pos.rowIndex, field);
       e.event?.preventDefault?.();
       e.event?.stopPropagation?.();
       e.event?.stopImmediatePropagation?.();
     }
     return;
   }
-  if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
-  // List open → browse items; do not append/move rows.
+
   if (isLookupListVisible()) return;
-  const handled = navigateLinesArrow(e.component as dxDataGrid, key, opts);
+
+  // ←/→ while focused but not inside an editor (or editor didn't catch it).
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const pos = focusedCellPos(grid);
+    if (!pos) return;
+    const field = columnField(grid, pos.columnIndex);
+    const isLookup = field !== '' && lookupFields(opts).includes(field);
+    const input = rowsViewInput();
+    // If an editor is active, prefer its handler — except lookup always leaves.
+    if (input && !isLookup) {
+      const { atStart, atEnd, allSelected } = caretEdgeState(input);
+      const empty = !String(input.value ?? '').length;
+      const leave =
+        empty ||
+        allSelected ||
+        (key === 'ArrowLeft' && atStart) ||
+        (key === 'ArrowRight' && atEnd);
+      if (!leave) return; // let caret walk inside the input
+    }
+    if (
+      navigateLinesHorizontal(grid, key === 'ArrowLeft' ? -1 : 1, opts, field || null, pos.rowIndex, null)
+    ) {
+      e.event?.preventDefault?.();
+      e.event?.stopPropagation?.();
+      e.event?.stopImmediatePropagation?.();
+    }
+    return;
+  }
+
+  if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+  const handled = navigateLinesArrow(grid, key, opts);
   if (!handled) return;
   e.event?.preventDefault?.();
   e.event?.stopPropagation?.();
@@ -724,10 +748,10 @@ export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesAr
 
 /**
  * Hook into cell editors:
- * - Arrow Down/Up → move rows / append (ITEM Down never opens list)
- * - Enter on lookup columns → open stock/account list
- * - Item/Account: select-all; ←/→ leave immediately (no caret walk)
- * - Other cells: ←/→ walk caret; leave only at start/end → neighbor end/start
+ * - ↑/↓ → move rows / append (never opens lookup)
+ * - Enter on lookup → open list
+ * - Item/Account: select-all; ←/→ always leave
+ * - Other: caret walk; leave at edge / empty / full-selection → neighbor start|end
  */
 export function attachLinesArrowOnEditorPreparing(
   e: DataGridTypes.EditorPreparingEvent,
@@ -743,24 +767,24 @@ export function attachLinesArrowOnEditorPreparing(
     (e as any).row?.rowIndex ?? (e as any).rowIndex ?? focusedCellPos(e.component as dxDataGrid)?.rowIndex ?? 0;
   const prevKeyDown = e.editorOptions.onKeyDown;
   const prevFocusIn = e.editorOptions.onFocusIn;
+  const prevInit = e.editorOptions.onInitialized;
 
   const applyFocusCaret = (component: any, element?: HTMLElement | null) => {
     closeEditorDropdown(component);
-    // Lookup (Item/Account): always select-all for quick overwrite/delete.
     if (isLookupCol) {
+      // Don't clear start/end — that means we're leaving this cell horizontally.
+      if (pendingCaretMode === 'start' || pendingCaretMode === 'end') return;
       pendingCaretMode = null;
       selectEditorContents(component, element);
       return;
     }
     const pending = pendingCaretMode;
     if (pending === 'start' || pending === 'end' || pending === 'select') {
-      pendingCaretMode = null;
       placeEditorCaret(component, pending, element);
     }
   };
 
   if (isLookupCol) {
-    // Enter opens the list — not focus / field click.
     e.editorOptions.openOnFieldClick = false;
     e.editorOptions.searchEnabled = true;
     e.editorOptions.searchTimeout = 200;
@@ -779,47 +803,36 @@ export function attachLinesArrowOnEditorPreparing(
       maxHeight: 360,
       width: Math.max(320, Number((e.editorOptions.dropDownOptions as any)?.width) || 0) || '100%',
     };
-    e.editorOptions.onFocusIn = (args: any) => {
-      try {
-        prevFocusIn?.(args);
-      } catch {
-        /* ignore */
-      }
-      applyFocusCaret(args?.component, args?.element);
-    };
-    const prevInit = e.editorOptions.onInitialized;
-    e.editorOptions.onInitialized = (args: any) => {
-      try {
-        prevInit?.(args);
-      } catch {
-        /* ignore */
-      }
-      try {
-        args?.component?.on?.('focusIn', () => {
-          applyFocusCaret(args.component);
-        });
-      } catch {
-        /* ignore */
-      }
-    };
-  } else {
-    // Non-lookup: honor pending ←/→ caret when the cell opens.
-    e.editorOptions.onFocusIn = (args: any) => {
-      try {
-        prevFocusIn?.(args);
-      } catch {
-        /* ignore */
-      }
-      applyFocusCaret(args?.component, args?.element);
-    };
   }
+
+  e.editorOptions.onFocusIn = (args: any) => {
+    try {
+      prevFocusIn?.(args);
+    } catch {
+      /* ignore */
+    }
+    applyFocusCaret(args?.component, args?.element);
+  };
+
+  const liveRowIndex = () => activeEditRowIndex(e.component as dxDataGrid, editorRowIndex);
+
+  const leaveHorizontal = (editor: any, key: string) => {
+    if (isLookupCol && isLookupListVisible()) closeEditorDropdown(editor);
+    navigateLinesHorizontal(
+      e.component as dxDataGrid,
+      key === 'ArrowLeft' ? -1 : 1,
+      opts,
+      dataField,
+      liveRowIndex(),
+      editor
+    );
+  };
 
   const onEditorKeyDown = (args: any) => {
     const key = eventKey(args);
     const editor = args?.component;
     const listOpen = isLookupCol && isLookupListVisible();
 
-    // List open: ↑/↓ browse items, Enter picks — do NOT append rows.
     if (listOpen && (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter')) {
       try {
         prevKeyDown?.(args);
@@ -834,60 +847,39 @@ export function attachLinesArrowOnEditorPreparing(
       if (ev?.__atlasArrowHandled) return;
       if (ev) ev.__atlasArrowHandled = true;
 
-      // Item/Account: no in-cell caret walk — ←/→ always change column.
+      // User is moving — stop arrival-caret retries for this cell.
+      if (!isLookupCol && (pendingCaretMode === 'start' || pendingCaretMode === 'end')) {
+        pendingCaretMode = null;
+      }
+
+      // Item/Account: always change column (select-all on arrival).
       if (isLookupCol) {
-        if (listOpen) closeEditorDropdown(editor);
-        navigateLinesHorizontal(
-          e.component as dxDataGrid,
-          key === 'ArrowLeft' ? -1 : 1,
-          opts,
-          dataField,
-          editorRowIndex,
-          editor
-        );
+        leaveHorizontal(editor, key);
         stopKey(args);
         return;
       }
 
-      // Read caret BEFORE DX default (which collapses a full selection).
       const input =
         (args?.event?.target as HTMLInputElement | undefined) ||
         resolveEditorInput(editor) ||
-        (document.activeElement as HTMLInputElement | null);
+        rowsViewInput();
       const { atStart, atEnd, allSelected } = caretEdgeState(input);
       const empty = !String(input?.value ?? '').length;
+      // Full selection counts as leave-ready so the first ←/→ actually moves.
+      const leave =
+        empty ||
+        allSelected ||
+        (key === 'ArrowLeft' && atStart) ||
+        (key === 'ArrowRight' && atEnd);
 
-      // Full selection on qty/price/etc: collapse inside first, then walk.
-      if (allSelected && !empty && input) {
-        const len = String(input.value ?? '').length;
-        const pos = key === 'ArrowLeft' ? 0 : len;
-        try {
-          input.setSelectionRange(pos, pos);
-        } catch {
-          /* ignore */
-        }
+      if (leave) {
+        leaveHorizontal(editor, key);
         stopKey(args);
         return;
       }
 
-      const leaveLeft = key === 'ArrowLeft' && (atStart || empty);
-      const leaveRight = key === 'ArrowRight' && (atEnd || empty);
-      if (leaveLeft || leaveRight) {
-        navigateLinesHorizontal(
-          e.component as dxDataGrid,
-          key === 'ArrowLeft' ? -1 : 1,
-          opts,
-          dataField,
-          editorRowIndex,
-          editor
-        );
-        stopKey(args);
-        return;
-      }
-
-      // Mid-value: keep caret move in the input; don't let the grid steal ←/→.
+      // Mid-value: do NOT stopImmediatePropagation — NumberBox needs its own keydown to move caret.
       args?.event?.stopPropagation?.();
-      args?.event?.stopImmediatePropagation?.();
       return;
     }
 
@@ -898,7 +890,6 @@ export function attachLinesArrowOnEditorPreparing(
       }
     }
 
-    // List closed: ↑/↓ move rows / append on last row.
     if (key === 'ArrowDown' || key === 'ArrowUp') {
       const handled = navigateLinesArrow(
         e.component as dxDataGrid,
@@ -906,7 +897,7 @@ export function attachLinesArrowOnEditorPreparing(
         opts,
         dataField,
         editor,
-        editorRowIndex
+        liveRowIndex()
       );
       if (handled) {
         stopKey(args);
@@ -923,11 +914,9 @@ export function attachLinesArrowOnEditorPreparing(
 
   e.editorOptions.onKeyDown = onEditorKeyDown;
 
-  // NumberBox often ignores editorOptions.onKeyDown for ←/→ — bind instance + DOM.
-  const prevInitAll = e.editorOptions.onInitialized;
   e.editorOptions.onInitialized = (args: any) => {
     try {
-      prevInitAll?.(args);
+      prevInit?.(args);
     } catch {
       /* ignore */
     }
@@ -936,12 +925,10 @@ export function attachLinesArrowOnEditorPreparing(
     } catch {
       /* ignore */
     }
-    if (isLookupCol) {
-      try {
-        args?.component?.on?.('focusIn', () => applyFocusCaret(args.component));
-      } catch {
-        /* ignore */
-      }
+    try {
+      args?.component?.on?.('focusIn', () => applyFocusCaret(args.component));
+    } catch {
+      /* ignore */
     }
     try {
       const root =
@@ -959,6 +946,18 @@ export function attachLinesArrowOnEditorPreparing(
           },
           true
         );
+        if (!isLookupCol) {
+          input.addEventListener('focus', () => {
+            const mode = pendingCaretMode;
+            if (mode !== 'start' && mode !== 'end' && mode !== 'select') return;
+            const paint = () => placeCaretInInput(input, mode);
+            paint();
+            requestAnimationFrame(paint);
+            window.setTimeout(paint, 0);
+            window.setTimeout(paint, 50);
+            window.setTimeout(paint, 120);
+          });
+        }
       }
     } catch {
       /* ignore */

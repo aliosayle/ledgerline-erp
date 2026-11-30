@@ -779,6 +779,7 @@ export function PurchasesPage({
               useIcons
               confirmDelete={false}
               newRowPosition="last"
+              selectTextOnEditStart={false}
             />
             <Column
               dataField="itemCode"

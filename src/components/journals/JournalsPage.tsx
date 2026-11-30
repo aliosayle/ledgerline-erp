@@ -419,6 +419,7 @@ export function JournalsPage({
               useIcons
               confirmDelete={false}
               newRowPosition="last"
+              selectTextOnEditStart={false}
             />
             <Column dataField="accountCode" caption="Code" width={100} allowEditing={false} />
             <Column
