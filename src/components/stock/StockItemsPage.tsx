@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type RefObject,
+} from 'react';
 import DataGrid, {
   Column,
   Editing,
@@ -13,6 +21,7 @@ import { Item as FormItem, Label, RequiredRule } from 'devextreme-react/form';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { StockItem } from '../../types';
+import { cn } from '../../lib/utils';
 import {
   ErpActionsColumn,
   ErpGridChrome,
@@ -25,7 +34,18 @@ import { subscribeStockOp } from '../../lib/stockOpBus';
 import { StockOpModal } from './StockOpModal';
 import type { StockDocType } from './StockDocumentsPage';
 
-const STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
+function remountGridDims(ref: RefObject<DataGridRef | null>) {
+  try {
+    ref.current?.instance()?.updateDimensions?.();
+  } catch {
+    /* ignore */
+  }
+}
+
+const LIST_STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
+const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v1';
+const SITES_STORAGE_KEY = 'ledgerline-stock-items-sites-grid-v1';
+const PENDING_STORAGE_KEY = 'ledgerline-stock-items-pending-grid-v1';
 const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
 
 type StockTab = 'list' | 'statement' | 'sites' | 'pending';
@@ -38,17 +58,18 @@ export function StockItemsPage() {
   const [sites, setSites] = useState<any[]>([]);
   const [pending, setPending] = useState<any[]>([]);
   const [opModal, setOpModal] = useState<StockDocType | null>(null);
-  const gridRef = useRef<DataGridRef>(null);
 
-  const {
-    layoutReady,
-    pinned,
-    togglePinned,
-    applyPinToGrid,
-    stateStoringProps,
-    saveToolbarOptions,
-    resetToolbarOptions,
-  } = useErpGridLayout(STORAGE_KEY, gridRef, true, { forceVisibleFields: FORCE_VISIBLE });
+  const listRef = useRef<DataGridRef>(null);
+  const statementRef = useRef<DataGridRef>(null);
+  const sitesRef = useRef<DataGridRef>(null);
+  const pendingRef = useRef<DataGridRef>(null);
+
+  const listLayout = useErpGridLayout(LIST_STORAGE_KEY, listRef, true, {
+    forceVisibleFields: FORCE_VISIBLE,
+  });
+  const statementLayout = useErpGridLayout(STATEMENT_STORAGE_KEY, statementRef, false);
+  const sitesLayout = useErpGridLayout(SITES_STORAGE_KEY, sitesRef, false);
+  const pendingLayout = useErpGridLayout(PENDING_STORAGE_KEY, pendingRef, false);
 
   const load = useCallback(async () => {
     try {
@@ -93,14 +114,18 @@ export function StockItemsPage() {
     void load();
   }, [load]);
 
-  useEffect(() => subscribeStockOp((docType) => {
-    setTab('list');
-    setOpModal(docType);
-  }), []);
+  useEffect(
+    () =>
+      subscribeStockOp((docType) => {
+        setTab('list');
+        setOpModal(docType);
+      }),
+    []
+  );
 
   useEffect(() => {
-    applyPinToGrid(gridRef.current?.instance());
-  }, [pinned, applyPinToGrid, rows]);
+    listLayout.applyPinToGrid(listRef.current?.instance());
+  }, [listLayout.pinned, listLayout.applyPinToGrid, rows]);
 
   useEffect(() => {
     if (!selected?.itemCode) return;
@@ -108,6 +133,23 @@ export function StockItemsPage() {
     if (tab === 'sites') void loadSites(selected.itemCode);
     if (tab === 'pending') void loadPending(selected.itemCode);
   }, [tab, selected, loadMovements, loadSites, loadPending]);
+
+  // Grids stay mounted under display:none — remeasure when the active pane shows.
+  useEffect(() => {
+    const ref =
+      tab === 'list'
+        ? listRef
+        : tab === 'statement'
+          ? statementRef
+          : tab === 'sites'
+            ? sitesRef
+            : pendingRef;
+    const t = window.requestAnimationFrame(() => {
+      remountGridDims(ref);
+      window.setTimeout(() => remountGridDims(ref), 50);
+    });
+    return () => window.cancelAnimationFrame(t);
+  }, [tab, movements, sites, pending, rows]);
 
   const requireSelect = (next: StockTab) => {
     if (!selected) {
@@ -118,14 +160,46 @@ export function StockItemsPage() {
   };
 
   const pinToolbarOptions = useMemo(
-    () => pinActionsToolbarOptions(pinned, togglePinned),
-    [pinned, togglePinned]
+    () => pinActionsToolbarOptions(listLayout.pinned, listLayout.togglePinned),
+    [listLayout.pinned, listLayout.togglePinned]
   );
 
-  const refreshToolbarOptions = useMemo(
+  const refreshListToolbar = useMemo(
     () => ({ icon: 'refresh', hint: 'Refresh', onClick: () => void load() }),
     [load]
   );
+
+  const refreshStatementToolbar = useMemo(
+    () => ({
+      icon: 'refresh',
+      hint: 'Refresh',
+      onClick: () => selected?.itemCode && void loadMovements(selected.itemCode),
+    }),
+    [loadMovements, selected]
+  );
+
+  const refreshSitesToolbar = useMemo(
+    () => ({
+      icon: 'refresh',
+      hint: 'Refresh',
+      onClick: () => selected?.itemCode && void loadSites(selected.itemCode),
+    }),
+    [loadSites, selected]
+  );
+
+  const refreshPendingToolbar = useMemo(
+    () => ({
+      icon: 'refresh',
+      hint: 'Refresh',
+      onClick: () => selected?.itemCode && void loadPending(selected.itemCode),
+    }),
+    [loadPending, selected]
+  );
+
+  const showList = tab === 'list';
+  const showStatement = tab === 'statement';
+  const showSites = tab === 'sites';
+  const showPending = tab === 'pending';
 
   return (
     <div className="relative flex h-full min-h-0 flex-col erp-grid-host">
@@ -135,7 +209,8 @@ export function StockItemsPage() {
         onClose={() => setOpModal(null)}
         onPosted={() => void load()}
       />
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-1.5 text-sm">
+
+      <div className="accounts-view-tabs flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200/80 bg-white px-2 py-1.5 text-sm">
         {(
           [
             ['list', 'List'],
@@ -147,7 +222,10 @@ export function StockItemsPage() {
           <button
             key={key}
             type="button"
-            className={`rounded px-2 py-1 ${tab === key ? 'bg-slate-800 text-white' : 'text-slate-600'}`}
+            className={cn(
+              'rounded px-2 py-1',
+              tab === key ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+            )}
             onClick={() => (key === 'list' ? setTab('list') : requireSelect(key))}
           >
             {label}
@@ -155,204 +233,305 @@ export function StockItemsPage() {
         ))}
       </div>
 
-      {tab === 'statement' ? (
-        <div className="min-h-0 flex-1 p-2">
-          <DataGrid dataSource={movements} keyExpr="id" height="100%" showBorders columnAutoWidth>
-            <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} />
-            <Column dataField="docType" caption="Type" width={140} />
-            <Column dataField="docNo" caption="Doc" width={100} />
+      {/* List — stay mounted so search/filters survive Statement/Qty/Pending switches */}
+      <div
+        className={cn('min-h-0 flex-1 flex flex-col', !showList && 'hidden')}
+        hidden={!showList}
+        {...(!showList ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+        aria-hidden={!showList}
+      >
+        {!listLayout.layoutReady ? (
+          <div className="min-h-0 flex-1" />
+        ) : (
+          <DataGrid
+            ref={listRef}
+            {...erpGridProps}
+            dataSource={rows}
+            keyExpr="id"
+            height="100%"
+            onExporting={(e) => void onErpGridExporting(e, 'stock-items')}
+            onSelectionChanged={(e) => {
+              const row = (e.selectedRowsData?.[0] as StockItem) || null;
+              setSelected(row);
+            }}
+            onContentReady={(e) => {
+              listLayout.applyPinToGrid(e.component);
+              try {
+                e.component.columnOption('id', { visible: false, showInColumnChooser: false });
+              } catch {
+                /* ignore */
+              }
+            }}
+            onInitNewRow={(e) => {
+              e.data.isActive = true;
+              e.data.qty = 0;
+              e.data.freeQty = 0;
+              e.data.reserveQty = 0;
+              e.data.orderQty = 0;
+              e.data.bQty = 0;
+              e.data.pack = 1;
+            }}
+            onRowInserting={async (e) => {
+              try {
+                const { id: _id, ...payload } = e.data as any;
+                await apiService.createStockItem(payload);
+                toast.success('Item created');
+                await load();
+              } catch (err: any) {
+                e.cancel = true;
+                toast.error(err.message || 'Create failed');
+              }
+            }}
+            onRowUpdating={async (e) => {
+              try {
+                const { id: _id, ...payload } = e.newData as any;
+                await apiService.updateStockItem(e.key, payload);
+                toast.success('Item updated');
+                await load();
+              } catch (err: any) {
+                e.cancel = true;
+                toast.error(err.message || 'Update failed');
+              }
+            }}
+            onRowRemoving={async (e) => {
+              try {
+                await apiService.deleteStockItem(e.key);
+                toast.success('Item deleted');
+                await load();
+              } catch (err: any) {
+                e.cancel = true;
+                toast.error(err.message || 'Delete failed');
+              }
+            }}
+          >
+            <ErpGridChrome
+              storageKey={LIST_STORAGE_KEY}
+              defaultPageSize={50}
+              pageSizes={[25, 50, 100, 200, 500]}
+              searchPlaceholder="Search item or description…"
+              stateStoringProps={listLayout.stateStoringProps}
+            />
+            <Selection mode="single" />
+            <Editing mode="popup" allowAdding allowUpdating allowDeleting useIcons>
+              <Popup
+                title="Stock Item"
+                showTitle
+                width={720}
+                height="auto"
+                maxHeight="90vh"
+                dragEnabled
+                showCloseButton
+              />
+              <Form colCount={2} labelLocation="left" labelMode="outside" showColonAfterLabel={false}>
+                <FormItem dataField="itemCode" isRequired editorOptions={{ maxLength: 64 }}>
+                  <Label text="ITEM" />
+                  <RequiredRule message="Required" />
+                </FormItem>
+                <FormItem dataField="description" isRequired colSpan={2} editorOptions={{ maxLength: 500 }}>
+                  <Label text="Description" />
+                  <RequiredRule message="Required" />
+                </FormItem>
+                <FormItem dataField="price" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                  <Label text="Prix" />
+                </FormItem>
+                <FormItem dataField="profitPct" editorType="dxNumberBox" editorOptions={{ format: '#0.##' }}>
+                  <Label text="Profit %" />
+                </FormItem>
+                <FormItem dataField="reserveQty" editorType="dxNumberBox">
+                  <Label text="Reserve" />
+                </FormItem>
+                <FormItem dataField="qty" editorType="dxNumberBox">
+                  <Label text="QTY" />
+                </FormItem>
+                <FormItem dataField="vatPct" editorType="dxNumberBox">
+                  <Label text="VAT" />
+                </FormItem>
+                <FormItem dataField="orderQty" editorType="dxNumberBox">
+                  <Label text="ORDERQTY" />
+                </FormItem>
+                <FormItem dataField="bQty" editorType="dxNumberBox">
+                  <Label text="BQTY" />
+                </FormItem>
+                <FormItem dataField="categoryName" editorOptions={{ maxLength: 255 }}>
+                  <Label text="CATEGORY" />
+                </FormItem>
+                <FormItem dataField="subcat1Name" editorOptions={{ maxLength: 255 }}>
+                  <Label text="SUBCAT1" />
+                </FormItem>
+                <FormItem dataField="stockType" editorOptions={{ maxLength: 32 }}>
+                  <Label text="STYPE" />
+                </FormItem>
+                <FormItem dataField="isActive" editorType="dxCheckBox">
+                  <Label text="Active" />
+                </FormItem>
+              </Form>
+            </Editing>
+            <Toolbar>
+              <GridItem name="searchPanel" />
+              <GridItem name="addRowButton" />
+              <GridItem name="exportButton" />
+              <GridItem name="columnChooserButton" />
+              <GridItem widget="dxButton" location="after" options={listLayout.saveToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={listLayout.resetToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={pinToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={refreshListToolbar} />
+            </Toolbar>
+            <Column dataField="itemCode" caption="ITEM" width={100} fixed fixedPosition="left" allowSearch />
+            <Column dataField="description" caption="Description" allowSearch minWidth={200} />
+            <Column dataField="price" caption="Prix" dataType="number" width={90} format="#,##0.####" />
+            <Column dataField="profitPct" caption="profit" dataType="number" width={80} format="#0.##'%'" />
+            <Column dataField="freeQty" caption="Free" dataType="number" width={100} format="#,##0.###" />
+            <Column dataField="reserveQty" caption="Reserve" dataType="number" width={90} format="#,##0.###" />
+            <Column dataField="qty" caption="QTY" dataType="number" width={100} format="#,##0.###" />
+            <Column dataField="vatPct" caption="VAT" dataType="number" width={70} />
+            <Column dataField="orderQty" caption="ORDERQTY" dataType="number" width={90} format="#,##0.###" />
+            <Column dataField="bQty" caption="BQTY" dataType="number" width={100} format="#,##0.###" />
+            <Column dataField="salesUnit" caption="SUNIT" width={70} />
+            <Column dataField="categoryName" caption="CATEGORY" width={110} />
+            <Column dataField="subcat1Name" caption="SUBCAT1" width={100} />
+            <Column dataField="minStock" caption="MINSTOCK" dataType="number" width={90} />
+            <Column dataField="stockType" caption="STYPE" width={70} />
+            <Column dataField="masdar" caption="MASDAR" width={80} />
+            <Column dataField="isActive" caption="Active" dataType="boolean" width={70} />
+            <Column dataField="id" visible={false} showInColumnChooser={false} />
+            <ErpActionsColumn pinned={listLayout.pinned} />
+          </DataGrid>
+        )}
+      </div>
+
+      <div
+        className={cn('min-h-0 flex-1 flex flex-col', !showStatement && 'hidden')}
+        hidden={!showStatement}
+        {...(!showStatement ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+        aria-hidden={!showStatement}
+      >
+        {!statementLayout.layoutReady ? (
+          <div className="min-h-0 flex-1" />
+        ) : (
+          <DataGrid
+            ref={statementRef}
+            {...erpGridProps}
+            dataSource={movements}
+            keyExpr="id"
+            height="100%"
+            onExporting={(e) => void onErpGridExporting(e, 'stock-item-statement')}
+          >
+            <ErpGridChrome
+              storageKey={STATEMENT_STORAGE_KEY}
+              defaultPageSize={50}
+              pageSizes={[25, 50, 100, 200, 500]}
+              searchPlaceholder="Search statement…"
+              stateStoringProps={statementLayout.stateStoringProps}
+            />
+            <Toolbar>
+              <GridItem name="searchPanel" />
+              <GridItem name="exportButton" />
+              <GridItem name="columnChooserButton" />
+              <GridItem widget="dxButton" location="after" options={statementLayout.saveToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={statementLayout.resetToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={refreshStatementToolbar} />
+            </Toolbar>
+            <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} allowSearch />
+            <Column dataField="docType" caption="Type" width={140} allowSearch />
+            <Column dataField="docNo" caption="Doc" width={100} allowSearch />
             <Column dataField="qtyIn" caption="In" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="qtyOut" caption="Out" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="qtyDelta" caption="Δ Qty" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="reserveDelta" caption="Δ Reserve" dataType="number" format="#,##0.###" width={100} />
             <Column dataField="orderDelta" caption="Δ Order" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="siteFrom" caption="From" width={80} />
-            <Column dataField="siteTo" caption="To" width={80} />
-            <Column dataField="note" caption="Note" />
-            <Column dataField="postedBy" caption="By" width={100} />
+            <Column dataField="siteFrom" caption="From" width={80} allowSearch />
+            <Column dataField="siteTo" caption="To" width={80} allowSearch />
+            <Column dataField="note" caption="Note" allowSearch />
+            <Column dataField="postedBy" caption="By" width={100} allowSearch />
           </DataGrid>
-        </div>
-      ) : tab === 'sites' ? (
-        <div className="min-h-0 flex-1 p-2">
-          <DataGrid dataSource={sites} keyExpr="id" height="100%" showBorders columnAutoWidth>
-            <Column dataField="siteCode" caption="SITE" width={100} />
+        )}
+      </div>
+
+      <div
+        className={cn('min-h-0 flex-1 flex flex-col', !showSites && 'hidden')}
+        hidden={!showSites}
+        {...(!showSites ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+        aria-hidden={!showSites}
+      >
+        {!sitesLayout.layoutReady ? (
+          <div className="min-h-0 flex-1" />
+        ) : (
+          <DataGrid
+            ref={sitesRef}
+            {...erpGridProps}
+            dataSource={sites}
+            keyExpr="id"
+            height="100%"
+            onExporting={(e) => void onErpGridExporting(e, 'stock-item-qty-detailed')}
+          >
+            <ErpGridChrome
+              storageKey={SITES_STORAGE_KEY}
+              defaultPageSize={50}
+              pageSizes={[25, 50, 100, 200, 500]}
+              searchPlaceholder="Search sites…"
+              stateStoringProps={sitesLayout.stateStoringProps}
+            />
+            <Toolbar>
+              <GridItem name="searchPanel" />
+              <GridItem name="exportButton" />
+              <GridItem name="columnChooserButton" />
+              <GridItem widget="dxButton" location="after" options={sitesLayout.saveToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={sitesLayout.resetToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={refreshSitesToolbar} />
+            </Toolbar>
+            <Column dataField="siteCode" caption="SITE" width={100} allowSearch />
             <Column dataField="qty" caption="QTY" dataType="number" format="#,##0.###" width={120} />
             <Column dataField="minQty" caption="MIN" dataType="number" format="#,##0.###" width={100} />
             <Column dataField="maxQty" caption="MAX" dataType="number" format="#,##0.###" width={100} />
-            <Column dataField="note" caption="Note" />
+            <Column dataField="note" caption="Note" allowSearch />
             <Column dataField="updatedAt" caption="Updated" dataType="datetime" width={160} />
           </DataGrid>
-        </div>
-      ) : tab === 'pending' ? (
-        <div className="min-h-0 flex-1 p-2">
-          <DataGrid dataSource={pending} keyExpr="id" height="100%" showBorders columnAutoWidth>
-            <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} />
-            <Column dataField="docType" caption="Type" width={140} />
-            <Column dataField="docNo" caption="Doc" width={100} />
+        )}
+      </div>
+
+      <div
+        className={cn('min-h-0 flex-1 flex flex-col', !showPending && 'hidden')}
+        hidden={!showPending}
+        {...(!showPending ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+        aria-hidden={!showPending}
+      >
+        {!pendingLayout.layoutReady ? (
+          <div className="min-h-0 flex-1" />
+        ) : (
+          <DataGrid
+            ref={pendingRef}
+            {...erpGridProps}
+            dataSource={pending}
+            keyExpr="id"
+            height="100%"
+            onExporting={(e) => void onErpGridExporting(e, 'stock-item-pending-transfer')}
+          >
+            <ErpGridChrome
+              storageKey={PENDING_STORAGE_KEY}
+              defaultPageSize={50}
+              pageSizes={[25, 50, 100, 200, 500]}
+              searchPlaceholder="Search transfers…"
+              stateStoringProps={pendingLayout.stateStoringProps}
+            />
+            <Toolbar>
+              <GridItem name="searchPanel" />
+              <GridItem name="exportButton" />
+              <GridItem name="columnChooserButton" />
+              <GridItem widget="dxButton" location="after" options={pendingLayout.saveToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={pendingLayout.resetToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={refreshPendingToolbar} />
+            </Toolbar>
+            <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} allowSearch />
+            <Column dataField="docType" caption="Type" width={140} allowSearch />
+            <Column dataField="docNo" caption="Doc" width={100} allowSearch />
             <Column dataField="qtyOut" caption="Out" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="qtyIn" caption="In" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="siteFrom" caption="From" width={80} />
-            <Column dataField="siteTo" caption="To" width={80} />
-            <Column dataField="note" caption="Note" />
+            <Column dataField="siteFrom" caption="From" width={80} allowSearch />
+            <Column dataField="siteTo" caption="To" width={80} allowSearch />
+            <Column dataField="note" caption="Note" allowSearch />
           </DataGrid>
-        </div>
-      ) : !layoutReady ? (
-        <div className="min-h-0 flex-1" />
-      ) : (
-        <DataGrid
-          ref={gridRef}
-          {...erpGridProps}
-          dataSource={rows}
-          keyExpr="id"
-          height="100%"
-          onExporting={(e) => void onErpGridExporting(e, 'stock-items')}
-          onSelectionChanged={(e) => {
-            const row = (e.selectedRowsData?.[0] as StockItem) || null;
-            setSelected(row);
-          }}
-          onContentReady={(e) => {
-            applyPinToGrid(e.component);
-            try {
-              e.component.columnOption('id', { visible: false, showInColumnChooser: false });
-            } catch {
-              /* ignore */
-            }
-          }}
-          onInitNewRow={(e) => {
-            e.data.isActive = true;
-            e.data.qty = 0;
-            e.data.freeQty = 0;
-            e.data.reserveQty = 0;
-            e.data.orderQty = 0;
-            e.data.bQty = 0;
-            e.data.pack = 1;
-          }}
-          onRowInserting={async (e) => {
-            try {
-              const { id: _id, ...payload } = e.data as any;
-              await apiService.createStockItem(payload);
-              toast.success('Item created');
-              await load();
-            } catch (err: any) {
-              e.cancel = true;
-              toast.error(err.message || 'Create failed');
-            }
-          }}
-          onRowUpdating={async (e) => {
-            try {
-              const { id: _id, ...payload } = e.newData as any;
-              await apiService.updateStockItem(e.key, payload);
-              toast.success('Item updated');
-              await load();
-            } catch (err: any) {
-              e.cancel = true;
-              toast.error(err.message || 'Update failed');
-            }
-          }}
-          onRowRemoving={async (e) => {
-            try {
-              await apiService.deleteStockItem(e.key);
-              toast.success('Item deleted');
-              await load();
-            } catch (err: any) {
-              e.cancel = true;
-              toast.error(err.message || 'Delete failed');
-            }
-          }}
-        >
-          <ErpGridChrome
-            storageKey={STORAGE_KEY}
-            defaultPageSize={50}
-            pageSizes={[25, 50, 100, 200, 500]}
-            searchPlaceholder="Search item or description…"
-            stateStoringProps={stateStoringProps}
-          />
-          <Selection mode="single" />
-          <Editing mode="popup" allowAdding allowUpdating allowDeleting useIcons>
-            <Popup
-              title="Stock Item"
-              showTitle
-              width={720}
-              height="auto"
-              maxHeight="90vh"
-              dragEnabled
-              showCloseButton
-            />
-            <Form colCount={2} labelLocation="left" labelMode="outside" showColonAfterLabel={false}>
-              <FormItem dataField="itemCode" isRequired editorOptions={{ maxLength: 64 }}>
-                <Label text="ITEM" />
-                <RequiredRule message="Required" />
-              </FormItem>
-              <FormItem dataField="description" isRequired colSpan={2} editorOptions={{ maxLength: 500 }}>
-                <Label text="Description" />
-                <RequiredRule message="Required" />
-              </FormItem>
-              <FormItem dataField="price" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
-                <Label text="Prix" />
-              </FormItem>
-              <FormItem dataField="profitPct" editorType="dxNumberBox" editorOptions={{ format: '#0.##' }}>
-                <Label text="Profit %" />
-              </FormItem>
-              <FormItem dataField="reserveQty" editorType="dxNumberBox">
-                <Label text="Reserve" />
-              </FormItem>
-              <FormItem dataField="qty" editorType="dxNumberBox">
-                <Label text="QTY" />
-              </FormItem>
-              <FormItem dataField="vatPct" editorType="dxNumberBox">
-                <Label text="VAT" />
-              </FormItem>
-              <FormItem dataField="orderQty" editorType="dxNumberBox">
-                <Label text="ORDERQTY" />
-              </FormItem>
-              <FormItem dataField="bQty" editorType="dxNumberBox">
-                <Label text="BQTY" />
-              </FormItem>
-              <FormItem dataField="categoryName" editorOptions={{ maxLength: 255 }}>
-                <Label text="CATEGORY" />
-              </FormItem>
-              <FormItem dataField="subcat1Name" editorOptions={{ maxLength: 255 }}>
-                <Label text="SUBCAT1" />
-              </FormItem>
-              <FormItem dataField="stockType" editorOptions={{ maxLength: 32 }}>
-                <Label text="STYPE" />
-              </FormItem>
-              <FormItem dataField="isActive" editorType="dxCheckBox">
-                <Label text="Active" />
-              </FormItem>
-            </Form>
-          </Editing>
-          <Toolbar>
-            <GridItem name="searchPanel" />
-            <GridItem name="addRowButton" />
-            <GridItem name="exportButton" />
-            <GridItem name="columnChooserButton" />
-            <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
-            <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
-            <GridItem widget="dxButton" location="after" options={pinToolbarOptions} />
-            <GridItem widget="dxButton" location="after" options={refreshToolbarOptions} />
-          </Toolbar>
-          <Column dataField="itemCode" caption="ITEM" width={100} fixed fixedPosition="left" allowSearch />
-          <Column dataField="description" caption="Description" allowSearch minWidth={200} />
-          <Column dataField="price" caption="Prix" dataType="number" width={90} format="#,##0.####" />
-          <Column dataField="profitPct" caption="profit" dataType="number" width={80} format="#0.##'%'" />
-          <Column dataField="freeQty" caption="Free" dataType="number" width={100} format="#,##0.###" />
-          <Column dataField="reserveQty" caption="Reserve" dataType="number" width={90} format="#,##0.###" />
-          <Column dataField="qty" caption="QTY" dataType="number" width={100} format="#,##0.###" />
-          <Column dataField="vatPct" caption="VAT" dataType="number" width={70} />
-          <Column dataField="orderQty" caption="ORDERQTY" dataType="number" width={90} format="#,##0.###" />
-          <Column dataField="bQty" caption="BQTY" dataType="number" width={100} format="#,##0.###" />
-          <Column dataField="salesUnit" caption="SUNIT" width={70} />
-          <Column dataField="categoryName" caption="CATEGORY" width={110} />
-          <Column dataField="subcat1Name" caption="SUBCAT1" width={100} />
-          <Column dataField="minStock" caption="MINSTOCK" dataType="number" width={90} />
-          <Column dataField="stockType" caption="STYPE" width={70} />
-          <Column dataField="masdar" caption="MASDAR" width={80} />
-          <Column dataField="isActive" caption="Active" dataType="boolean" width={70} />
-          <Column dataField="id" visible={false} showInColumnChooser={false} />
-          <ErpActionsColumn pinned={pinned} />
-        </DataGrid>
-      )}
+        )}
+      </div>
     </div>
   );
 }
