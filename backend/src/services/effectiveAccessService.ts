@@ -196,6 +196,7 @@ export function getEntityScope(
  * Returns null when mode is 'all' (no filter). Empty set = fail closed.
  */
 export async function resolveAccountScopeIds(access: EffectiveAccess, pageResource?: string | null): Promise<Set<string> | null> {
+  if (access.isAdmin || access.permissions.has('admin:all')) return null;
   const scope = getEntityScope(access, 'account', pageResource);
   if (scope.mode === 'all') return null;
   if (scope.mode === 'none') return new Set();
@@ -222,6 +223,41 @@ export async function resolveAccountScopeIds(access: EffectiveAccess, pageResour
     }
   }
   return allowed;
+}
+
+/**
+ * SQL fragment for account id allowlist.
+ * - returns null → no filter (all / admin)
+ * - returns { sql: ' AND 1=0 ', params: [] } → fail closed
+ * - otherwise ` AND <alias> IN (?,?,…) `
+ */
+export function sqlAccountIdsIn(
+  aliasIdColumn: string,
+  allowedIds: Set<string> | null
+): { sql: string; params: string[] } | null {
+  if (allowedIds === null) return null;
+  if (!allowedIds.size) return { sql: ` AND 1=0 `, params: [] };
+  const ids = [...allowedIds];
+  // Chunk-safe: MariaDB handles multi-thousand IN lists; keep one clause for MVP.
+  const placeholders = ids.map(() => '?').join(',');
+  return { sql: ` AND ${aliasIdColumn} IN (${placeholders}) `, params: ids };
+}
+
+/** Convenience: resolve + build clause in one call. */
+export async function accountScopeSql(
+  access: EffectiveAccess,
+  aliasIdColumn: string,
+  pageResource?: string | null
+): Promise<{ sql: string; params: string[] } | null> {
+  const ids = await resolveAccountScopeIds(access, pageResource);
+  return sqlAccountIdsIn(aliasIdColumn, ids);
+}
+
+export function scopeDeniedError(message = 'Entity out of scope') {
+  const err: any = new Error(message);
+  err.status = 403;
+  err.code = 'SCOPE_DENIED';
+  return err;
 }
 
 export async function assertEntityInScope(

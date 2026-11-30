@@ -7,8 +7,9 @@ import {
   listJournalLedgerTypes,
   resolveJournalDocument,
 } from '../services/journalLedgerService';
-import { authenticateToken, requirePermission } from '../middleware/auth';
+import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
+import { resolveAccountScopeIds } from '../services/effectiveAccessService';
 
 const router = Router();
 router.use(authenticateToken);
@@ -67,7 +68,7 @@ router.get(
     'journals:view_list',
     'journals:read'
   ),
-  asyncHandler(async (req, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const sort = typeof req.query.sort === 'string' ? req.query.sort : '';
     const [sortField, sortDir] = sort.includes(':') ? sort.split(':') : [sort, 'desc'];
     const docTypeRaw = typeof req.query.docType === 'string' ? req.query.docType : '';
@@ -79,6 +80,9 @@ router.get(
       takeRaw === undefined || takeRaw === ''
         ? 100
         : Number(takeRaw);
+    const allowedAccountIds = req.access
+      ? await resolveAccountScopeIds(req.access)
+      : new Set<string>();
     const data = await listJournalLedger({
       from: typeof req.query.from === 'string' ? req.query.from : null,
       to: typeof req.query.to === 'string' ? req.query.to : null,
@@ -88,6 +92,7 @@ router.get(
       take,
       sortField: sortField || 'entryDate',
       sortOrder: sortDir === 'asc' ? 'asc' : 'desc',
+      allowedAccountIds,
     });
     sendJournalLedgerPayload(req, res, data);
   })

@@ -14,6 +14,7 @@ export function errorHandler(err: any, _req: Request, res: Response, _next: Next
   res.status(status).json({
     success: false,
     error: err.message || 'Internal server error',
+    ...(err.code ? { code: err.code } : {}),
   });
 }
 

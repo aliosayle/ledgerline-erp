@@ -14,6 +14,11 @@ import {
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
+import {
+  assertEntityInScope,
+  resolveAccountScopeIds,
+  scopeDeniedError,
+} from '../services/effectiveAccessService';
 
 const router = Router();
 router.use(authenticateToken);
@@ -21,15 +26,17 @@ router.use(authenticateToken);
 router.get(
   '/',
   requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
-  asyncHandler(async (_req, res: Response) => {
-    res.json({ success: true, data: await listAccounts() });
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const allowed = req.access ? await resolveAccountScopeIds(req.access) : new Set<string>();
+    res.json({ success: true, data: await listAccounts({ allowedAccountIds: allowed }) });
   })
 );
 
 router.get(
   '/search',
   requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
-  asyncHandler(async (req, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const allowed = req.access ? await resolveAccountScopeIds(req.access) : new Set<string>();
     const data = await searchAccounts({
       q: typeof req.query.q === 'string' ? req.query.q : '',
       limit: req.query.limit ? Number(req.query.limit) : 40,
@@ -39,6 +46,7 @@ router.get(
         req.query.postableOnly === 'true' ||
         req.query.postable === '1' ||
         req.query.postable === 'true',
+      allowedAccountIds: allowed,
     });
     res.json({ success: true, data });
   })
@@ -46,7 +54,12 @@ router.get(
 
 router.get(
   '/movements/stats',
-  requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
+  // Orthogonal: movement stats need history verb, not mere CoA view.
+  requirePermission(
+    'account_movements:view_list',
+    'account_movements:view_history',
+    'accounts:view_balance'
+  ),
   asyncHandler(async (_req, res: Response) => {
     res.json({ success: true, data: await getMovementStats() });
   })
@@ -54,8 +67,26 @@ router.get(
 
 router.get(
   '/:id/movements',
-  requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
-  asyncHandler(async (req, res: Response) => {
+  requirePermission(
+    'account_movements:view_list',
+    'account_movements:view_detail',
+    'account_movements:view_history'
+  ),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (!req.access) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+    const inScope = await assertEntityInScope(req.access, 'account', req.params.id);
+    if (!inScope) {
+      res.status(403).json({
+        success: false,
+        error: 'Account out of scope',
+        code: 'SCOPE_DENIED',
+      });
+      return;
+    }
+
     const sort = typeof req.query.sort === 'string' ? req.query.sort : '';
     const [sortField, sortDir] = sort.includes(':') ? sort.split(':') : [sort, 'asc'];
     const data = await listAccountMovements({
@@ -69,12 +100,13 @@ router.get(
       take: req.query.take ? Number(req.query.take) : 100,
       sortField: sortField || 'entryDate',
       sortOrder: sortDir === 'desc' ? 'desc' : 'asc',
+      // Intersect includeChildren expansion with user allowlist inside service when provided
+      allowedAccountIds: await resolveAccountScopeIds(req.access),
     });
     if (!data.account) {
       res.status(404).json({ success: false, error: 'Account not found' });
       return;
     }
-    // Lean account (code/name/isHeader only) — no UUID payload beyond row keys.
     res.json({ success: true, ...data });
   })
 );
@@ -82,7 +114,18 @@ router.get(
 router.get(
   '/:id',
   requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
-  asyncHandler(async (req, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (req.access) {
+      const ok = await assertEntityInScope(req.access, 'account', req.params.id);
+      if (!ok) {
+        res.status(403).json({
+          success: false,
+          error: 'Account out of scope',
+          code: 'SCOPE_DENIED',
+        });
+        return;
+      }
+    }
     const row = await getAccountById(req.params.id);
     if (!row) {
       res.status(404).json({ success: false, error: 'Account not found' });
@@ -116,6 +159,10 @@ router.put(
   '/:id',
   requirePermission('accounts:create', 'accounts:edit', 'accounts:delete', 'accounts:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (req.access) {
+      const ok = await assertEntityInScope(req.access, 'account', req.params.id);
+      if (!ok) throw scopeDeniedError('Account out of scope');
+    }
     const row = await updateAccount(req.params.id, req.body);
     await writeAuditLog({
       userId: req.user?.id,
@@ -136,6 +183,10 @@ router.delete(
   '/:id',
   requirePermission('accounts:create', 'accounts:edit', 'accounts:delete', 'accounts:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (req.access) {
+      const ok = await assertEntityInScope(req.access, 'account', req.params.id);
+      if (!ok) throw scopeDeniedError('Account out of scope');
+    }
     await deleteAccount(req.params.id);
     await writeAuditLog({
       userId: req.user?.id,

@@ -2,15 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import { PermissionMatrix } from './PermissionMatrix';
+import { EntityScopePicker, type ScopeRow } from './EntityScopePicker';
 
 type RoleOption = { id: string; code: string; name: string; description?: string | null };
-
-type ScopeRow = {
-  entityType: string;
-  scopeMode: 'all' | 'include' | 'include_subtree';
-  entityId?: string | null;
-  pageResource?: string | null;
-};
 
 type Props = {
   userId: string;
@@ -19,12 +13,6 @@ type Props = {
   onClose: () => void;
   onSaved?: () => void;
 };
-
-const ENTITY_TYPES = [
-  { id: 'account', label: 'Accounts' },
-  { id: 'stock_item', label: 'Stock items' },
-  { id: 'department', label: 'Departments' },
-] as const;
 
 export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: Props) {
   const [tab, setTab] = useState<'roles' | 'matrix' | 'scopes' | 'preview'>('roles');
@@ -102,30 +90,6 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
     }
     setRolePerms(roleGranted);
   }, [selectedRoleIds, allRoles]);
-
-  const scopeModeFor = (entityType: string): 'all' | 'include' | 'none' => {
-    const rows = scopes.filter((s) => s.entityType === entityType && !s.pageResource);
-    if (!rows.length) return 'none';
-    if (rows.some((r) => r.scopeMode === 'all')) return 'all';
-    return 'include';
-  };
-
-  const setScopeMode = (entityType: string, mode: 'all' | 'include' | 'none') => {
-    const others = scopes.filter((s) => s.entityType !== entityType || s.pageResource);
-    if (mode === 'none') {
-      setScopes(others);
-      return;
-    }
-    if (mode === 'all') {
-      setScopes([...others, { entityType, scopeMode: 'all', entityId: null }]);
-      return;
-    }
-    // include — keep existing include rows or start empty allowlist
-    const includes = scopes.filter(
-      (s) => s.entityType === entityType && s.scopeMode !== 'all' && !s.pageResource
-    );
-    setScopes([...others, ...(includes.length ? includes : [])]);
-  };
 
   const save = async () => {
     setSaving(true);
@@ -286,36 +250,27 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
           ) : tab === 'scopes' ? (
             <div className="space-y-3">
               <div className="text-xs text-slate-500">
-                Global entity scopes (v1). Empty = fail closed for scoped resources. Use All or Selected
-                (include list / subtree in later tighten).
+                Global entity scopes. Empty (None) = fail closed. Selected supports search, bulk add,
+                and account +children (include_subtree).
               </div>
-              {ENTITY_TYPES.map((et) => {
-                const mode = scopeModeFor(et.id);
-                return (
-                  <div key={et.id} className="border border-slate-200 rounded-md p-3 bg-white">
-                    <div className="text-sm font-medium text-slate-800 mb-2">{et.label}</div>
-                    <div className="flex gap-3 text-xs">
-                      {(['all', 'include', 'none'] as const).map((m) => (
-                        <label key={m} className="inline-flex items-center gap-1 cursor-pointer">
-                          <input
-                            type="radio"
-                            name={`scope-${et.id}`}
-                            checked={mode === m}
-                            onChange={() => setScopeMode(et.id, m)}
-                          />
-                          {m === 'all' ? 'All' : m === 'include' ? 'Selected' : 'None'}
-                        </label>
-                      ))}
-                    </div>
-                    {mode === 'include' && (
-                      <div className="mt-2 text-[11px] text-amber-700">
-                        Selected mode is ready in the API. Bulk CoA/item pickers land with Phase 3 scope
-                        enforcement UI; until then assign via role defaults (All) or leave None.
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              <EntityScopePicker
+                entityType="account"
+                label="Accounts"
+                scopes={scopes}
+                onChange={setScopes}
+              />
+              <EntityScopePicker
+                entityType="stock_item"
+                label="Stock items"
+                scopes={scopes}
+                onChange={setScopes}
+              />
+              <EntityScopePicker
+                entityType="department"
+                label="Departments"
+                scopes={scopes}
+                onChange={setScopes}
+              />
             </div>
           ) : (
             <div className="space-y-2">

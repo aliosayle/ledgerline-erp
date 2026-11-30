@@ -194,10 +194,21 @@ async function loadMovementTotalsByAccount(): Promise<
   return mapTotals;
 }
 
-export async function listAccounts() {
+export async function listAccounts(opts?: { allowedAccountIds?: Set<string> | null }) {
+  const allowed = opts?.allowedAccountIds;
+  if (allowed && allowed.size === 0) return [];
+
+  const scopeParams: string[] = [];
+  let scopeSql = '';
+  if (allowed) {
+    const ids = [...allowed];
+    scopeSql = ` WHERE a.id IN (${ids.map(() => '?').join(',')}) `;
+    scopeParams.push(...ids);
+  }
+
   // Parallel: CoA rows + one aggregate pass over movements (no N+1).
   const [rows, totals] = await Promise.all([
-    executeQuery(`${SELECT_ACCOUNT} ORDER BY a.code ASC`),
+    executeQuery(`${SELECT_ACCOUNT}${scopeSql} ORDER BY a.code ASC`, scopeParams),
     loadMovementTotalsByAccount(),
   ]);
   return rows.map((row: any) => {
@@ -223,7 +234,12 @@ export async function searchAccounts(opts: {
   excludeId?: string | null;
   /** Party/line pickers: exclude Header flag and parents with children. */
   postableOnly?: boolean;
+  /** null = all; empty Set = nothing; Set = allowlist. */
+  allowedAccountIds?: Set<string> | null;
 }) {
+  const allowed = opts.allowedAccountIds;
+  if (allowed && allowed.size === 0) return [];
+
   const limit = Math.min(Math.max(Number(opts.limit) || 40, 1), 100);
   const q = (opts.q || '').trim();
   const excludeId = opts.excludeId || null;
@@ -235,6 +251,12 @@ export async function searchAccounts(opts: {
   if (excludeId) {
     where.push('a.id <> ?');
     params.push(excludeId);
+  }
+
+  if (allowed) {
+    const ids = [...allowed];
+    where.push(`a.id IN (${ids.map(() => '?').join(',')})`);
+    params.push(...ids);
   }
 
   if (postableOnly) {

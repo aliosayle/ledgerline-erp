@@ -255,6 +255,8 @@ export type MovementQuery = {
   take?: number;
   sortField?: string | null;
   sortOrder?: 'asc' | 'desc' | null;
+  /** null = no extra filter; empty = deny; Set = intersect with includeChildren expansion. */
+  allowedAccountIds?: Set<string> | null;
 };
 
 const SORTABLE: Record<string, string> = {
@@ -289,16 +291,24 @@ export async function listAccountMovements(opts: MovementQuery) {
     return { rows: [], totalCount: 0, summary: emptySummary(), account: null };
   }
 
+  let accountIds = scope.accountIds;
+  if (opts.allowedAccountIds) {
+    accountIds = accountIds.filter((id) => opts.allowedAccountIds!.has(id));
+    if (!accountIds.length) {
+      return { rows: [], totalCount: 0, summary: emptySummary(), account: scope.account };
+    }
+  }
+
   const where: string[] = [];
   const params: any[] = [];
 
-  if (scope.accountIds.length === 1) {
+  if (accountIds.length === 1) {
     where.push('m.account_id = ?');
-    params.push(scope.accountIds[0]);
+    params.push(accountIds[0]);
   } else {
-    const ph = scope.accountIds.map(() => '?').join(',');
+    const ph = accountIds.map(() => '?').join(',');
     where.push(`m.account_id IN (${ph})`);
-    params.push(...scope.accountIds);
+    params.push(...accountIds);
   }
 
   if (opts.from) {

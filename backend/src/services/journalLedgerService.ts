@@ -168,6 +168,8 @@ export type JournalLedgerQuery = {
   take?: number;
   sortField?: string | null;
   sortOrder?: 'asc' | 'desc' | null;
+  /** null = all; empty Set = none; Set = allowlist on m.account_id */
+  allowedAccountIds?: Set<string> | null;
 };
 
 const SORTABLE: Record<string, string> = {
@@ -211,6 +213,16 @@ const SELECT_COLS = `
 function buildWhere(opts: JournalLedgerQuery) {
   const where: string[] = [];
   const params: any[] = [];
+
+  if (opts.allowedAccountIds) {
+    if (!opts.allowedAccountIds.size) {
+      where.push('1=0');
+    } else {
+      const ids = [...opts.allowedAccountIds];
+      where.push(`m.account_id IN (${ids.map(() => '?').join(',')})`);
+      params.push(...ids);
+    }
+  }
 
   if (opts.from) {
     where.push('m.entry_date >= ?');

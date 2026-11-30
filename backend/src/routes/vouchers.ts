@@ -10,6 +10,12 @@ import {
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
+import {
+  assertEntityInScope,
+  resolveAccountScopeIds,
+  scopeDeniedError,
+} from '../services/effectiveAccessService';
+import { assertAccountsInScope, voucherAccountIds } from '../utils/scopeAssert';
 
 const router = Router();
 router.use(authenticateToken);
@@ -23,13 +29,19 @@ router.get(
     'sales_orders:read',
     'accounts:read'
   ),
-  asyncHandler(async (req, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    // Global scopes + optional page_resource='vouchers' rows.
+    const allowedPartyIds = req.access
+      ? await resolveAccountScopeIds(req.access, 'vouchers')
+      : new Set<string>();
+
     res.json({
       success: true,
       data: await listVouchers({
         partyAccountId: typeof req.query.partyAccountId === 'string' ? req.query.partyAccountId : null,
         docType: typeof req.query.docType === 'string' ? req.query.docType : null,
         limit: req.query.limit ? Number(req.query.limit) : 200,
+        allowedPartyIds,
       }),
     });
   })
@@ -44,11 +56,15 @@ router.get(
     'sales_orders:read',
     'accounts:read'
   ),
-  asyncHandler(async (req, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await getVoucherById(req.params.id);
     if (!row) {
       res.status(404).json({ success: false, error: 'Not found' });
       return;
+    }
+    if (req.access && row.partyAccountId) {
+      const ok = await assertEntityInScope(req.access, 'account', row.partyAccountId);
+      if (!ok) throw scopeDeniedError('Party account out of scope');
     }
     res.json({ success: true, data: row });
   })
@@ -65,6 +81,7 @@ router.post(
     'sales_orders:write'
   ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    await assertAccountsInScope(req.access, voucherAccountIds(req.body));
     const row = await createVoucher(req.body, req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,
@@ -91,6 +108,7 @@ router.put(
     'sales_orders:write'
   ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    await assertAccountsInScope(req.access, voucherAccountIds(req.body));
     const row = await updateVoucher(req.params.id, req.body);
     res.json({ success: true, data: row });
   })
@@ -107,6 +125,14 @@ router.post(
     'sales_orders:write'
   ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    const existing = await getVoucherById(req.params.id);
+    if (existing && req.access) {
+      await assertAccountsInScope(req.access, [
+        existing.partyAccountId,
+        existing.cashAccountId,
+        existing.cashAccount2Id,
+      ].filter(Boolean) as string[]);
+    }
     const row = await postVoucher(req.params.id, req.user?.username || req.user?.id);
     res.json({ success: true, data: row });
   })

@@ -364,10 +364,20 @@ export async function listVouchers(opts: {
   partyAccountId?: string | null;
   docType?: string | null;
   limit?: number;
+  /** null = all; empty = none; Set = party allowlist */
+  allowedPartyIds?: Set<string> | null;
 }) {
   await ensureVouchersSchema();
   const where: string[] = [];
   const params: any[] = [];
+  if (opts.allowedPartyIds) {
+    if (!opts.allowedPartyIds.size) {
+      return [];
+    }
+    const ids = [...opts.allowedPartyIds];
+    where.push(`v.party_account_id IN (${ids.map(() => '?').join(',')})`);
+    params.push(...ids);
+  }
   if (opts.partyAccountId) {
     where.push('v.party_account_id = ?');
     params.push(opts.partyAccountId);
