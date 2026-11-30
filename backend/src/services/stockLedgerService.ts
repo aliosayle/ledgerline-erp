@@ -171,10 +171,18 @@ export async function listStockMovements(opts: {
   itemCode?: string | null;
   docId?: string | null;
   limit?: number;
+  /** null = all; empty = none; Set = item_code allowlist */
+  allowedItemCodes?: Set<string> | null;
 }) {
   await ensureStockLedgerSchema();
   const where: string[] = [];
   const params: any[] = [];
+  if (opts.allowedItemCodes) {
+    if (!opts.allowedItemCodes.size) return [];
+    const codes = [...opts.allowedItemCodes];
+    where.push(`item_code IN (${codes.map(() => '?').join(',')})`);
+    params.push(...codes);
+  }
   if (opts.itemCode) {
     where.push('item_code = ?');
     params.push(String(opts.itemCode).trim());

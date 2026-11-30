@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { StockItem } from '../../types';
 import { cn } from '../../lib/utils';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   ErpActionsColumn,
   ErpGridChrome,
@@ -51,6 +52,17 @@ const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
 type StockTab = 'list' | 'statement' | 'sites' | 'pending';
 
 export function StockItemsPage() {
+  const { hasAnyPermission } = useAuth();
+  const canViewStatement = hasAnyPermission([
+    'stock_movements:view_list',
+    'stock_movements:view_history',
+  ] as any);
+  const canViewPending = hasAnyPermission([
+    'stock_ops:view_list',
+    'stock_ops:transfer',
+    'stock:write',
+  ] as any);
+
   const [rows, setRows] = useState<StockItem[]>([]);
   const [tab, setTab] = useState<StockTab>('list');
   const [selected, setSelected] = useState<StockItem | null>(null);
@@ -215,12 +227,22 @@ export function StockItemsPage() {
       <div className="accounts-view-tabs flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200/80 bg-white px-2 py-1.5 text-sm">
         {(
           [
-            ['list', 'List'],
-            ['statement', `Statement${selected ? ` · ${selected.itemCode}` : ''}`],
-            ['sites', `Qty Detailed${selected ? ` · ${selected.itemCode}` : ''}`],
-            ['pending', `Pending Transfer${selected ? ` · ${selected.itemCode}` : ''}`],
+            ['list', 'List', true],
+            [
+              'statement',
+              `Statement${selected ? ` · ${selected.itemCode}` : ''}`,
+              canViewStatement,
+            ],
+            ['sites', `Qty Detailed${selected ? ` · ${selected.itemCode}` : ''}`, true],
+            [
+              'pending',
+              `Pending Transfer${selected ? ` · ${selected.itemCode}` : ''}`,
+              canViewPending,
+            ],
           ] as const
-        ).map(([key, label]) => (
+        )
+          .filter(([, , visible]) => visible)
+          .map(([key, label]) => (
           <button
             key={key}
             type="button"

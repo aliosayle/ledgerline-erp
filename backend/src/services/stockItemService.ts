@@ -263,23 +263,48 @@ function valuesFromWrite(data: StockItemWrite) {
   ];
 }
 
-export async function listStockItems() {
+export async function listStockItems(opts?: { allowedItemIds?: Set<string> | null }) {
   await ensureStockItemsSchema();
+  const allowed = opts?.allowedItemIds;
+  if (allowed && allowed.size === 0) return [];
+  const params: any[] = [];
+  let where = '';
+  if (allowed) {
+    const ids = [...allowed];
+    where = ` WHERE id IN (${ids.map(() => '?').join(',')}) `;
+    params.push(...ids);
+  }
   const rows = await executeQuery(
-    `SELECT * FROM stock_items ORDER BY item_code ASC`
+    `SELECT * FROM stock_items${where} ORDER BY item_code ASC`,
+    params
   );
   return rows.map(map);
 }
 
-export async function searchStockItems(q: string, limit = 40) {
+export async function searchStockItems(
+  q: string,
+  limit = 40,
+  opts?: { allowedItemIds?: Set<string> | null }
+) {
   await ensureStockItemsSchema();
+  const allowed = opts?.allowedItemIds;
+  if (allowed && allowed.size === 0) return [];
+
   const term = String(q || '').trim();
   // Allow larger pages for ITEM lookup against big catalogues (still capped).
   const lim = Math.min(500, Math.max(1, Number(limit) || 40));
+  const scopeParams: any[] = [];
+  let scopeSql = '';
+  if (allowed) {
+    const ids = [...allowed];
+    scopeSql = ` AND id IN (${ids.map(() => '?').join(',')}) `;
+    scopeParams.push(...ids);
+  }
+
   if (!term) {
     const rows = await executeQuery(
-      `SELECT * FROM stock_items WHERE is_active = 1 ORDER BY item_code ASC LIMIT ?`,
-      [lim]
+      `SELECT * FROM stock_items WHERE is_active = 1${scopeSql} ORDER BY item_code ASC LIMIT ?`,
+      [...scopeParams, lim]
     );
     return rows.map(map);
   }
@@ -289,6 +314,7 @@ export async function searchStockItems(q: string, limit = 40) {
   const rows = await executeQuery(
     `SELECT * FROM stock_items
      WHERE is_active = 1
+       ${scopeSql}
        AND (item_code LIKE ?
          OR description LIKE ?
          OR IFNULL(description2, '') LIKE ?
@@ -301,7 +327,7 @@ export async function searchStockItems(q: string, limit = 40) {
        END,
        item_code ASC
      LIMIT ?`,
-    [like, like, like, like, term, prefix, lim]
+    [...scopeParams, like, like, like, like, term, prefix, lim]
   );
   return rows.map(map);
 }

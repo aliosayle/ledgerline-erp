@@ -192,6 +192,38 @@ export function getEntityScope(
 }
 
 /**
+ * Stock item allowlist (ids). Flat catalog — include_subtree treated as include.
+ * Returns null when mode is 'all' (no filter). Empty set = fail closed.
+ */
+export async function resolveStockItemScopeIds(
+  access: EffectiveAccess,
+  pageResource?: string | null
+): Promise<Set<string> | null> {
+  if (access.isAdmin || access.permissions.has('admin:all')) return null;
+  const scope = getEntityScope(access, 'stock_item', pageResource);
+  if (scope.mode === 'all') return null;
+  if (scope.mode === 'none') return new Set();
+  const allowed = new Set<string>([...scope.ids, ...scope.subtrees]);
+  return allowed;
+}
+
+/** Map allowed stock item ids → item_code set (for movements / docs keyed by code). */
+export async function resolveStockItemScopeCodes(
+  access: EffectiveAccess,
+  pageResource?: string | null
+): Promise<Set<string> | null> {
+  const ids = await resolveStockItemScopeIds(access, pageResource);
+  if (ids === null) return null;
+  if (!ids.size) return new Set();
+  const idList = [...ids];
+  const rows = await executeQuery<{ item_code: string }>(
+    `SELECT item_code FROM stock_items WHERE id IN (${idList.map(() => '?').join(',')})`,
+    idList
+  );
+  return new Set(rows.map((r) => String(r.item_code || '').trim()).filter(Boolean));
+}
+
+/**
  * Expand include_subtree account ids to concrete account id set (evaluation-time).
  * Returns null when mode is 'all' (no filter). Empty set = fail closed.
  */

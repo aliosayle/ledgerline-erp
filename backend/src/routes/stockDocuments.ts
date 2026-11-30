@@ -10,13 +10,38 @@ import {
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
+import { assertStockItemCodesInScope, stockDocumentItemCodes } from '../utils/scopeAssert';
 
 const router = Router();
 router.use(authenticateToken);
 
+const STOCK_OPS_VIEW = [
+  'stock_ops:view_list',
+  'stock:view_list',
+  'stock:read',
+] as const;
+
+const STOCK_OPS_WRITE = [
+  'stock_ops:create',
+  'stock_ops:edit',
+  'stock_ops:transfer',
+  'stock_ops:adjust',
+  'stock_ops:opening',
+  'stock_ops:post',
+  'stock:write',
+] as const;
+
+async function assertDocLinesInScope(req: AuthRequest, body: any, existing?: any) {
+  const codes = [
+    ...stockDocumentItemCodes(body),
+    ...((existing?.lines || []).map((l: any) => String(l.itemCode || '').trim()).filter(Boolean) as string[]),
+  ];
+  await assertStockItemCodesInScope(req.access, [...new Set(codes)]);
+}
+
 router.get(
   '/',
-  requirePermission('stock_ops:view_list', 'stock:view_list', 'stock:read'),
+  requirePermission(...STOCK_OPS_VIEW),
   asyncHandler(async (req, res: Response) => {
     const data = await listStockDocuments({
       docType: typeof req.query.docType === 'string' ? req.query.docType : null,
@@ -28,29 +53,23 @@ router.get(
 
 router.get(
   '/:id',
-  requirePermission('stock_ops:view_list', 'stock:view_list', 'stock:read'),
-  asyncHandler(async (req, res: Response) => {
+  requirePermission(...STOCK_OPS_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await getStockDocumentById(req.params.id);
     if (!row) {
       res.status(404).json({ success: false, error: 'Not found' });
       return;
     }
+    await assertDocLinesInScope(req, {}, row);
     res.json({ success: true, data: row });
   })
 );
 
 router.post(
   '/',
-  requirePermission(
-    'stock_ops:create',
-    'stock_ops:edit',
-    'stock_ops:transfer',
-    'stock_ops:adjust',
-    'stock_ops:opening',
-    'stock_ops:post',
-    'stock:write'
-  ),
+  requirePermission(...STOCK_OPS_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    await assertDocLinesInScope(req, req.body);
     const row = await createStockDocument(req.body, req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,
@@ -68,16 +87,9 @@ router.post(
 
 router.put(
   '/:id',
-  requirePermission(
-    'stock_ops:create',
-    'stock_ops:edit',
-    'stock_ops:transfer',
-    'stock_ops:adjust',
-    'stock_ops:opening',
-    'stock_ops:post',
-    'stock:write'
-  ),
+  requirePermission(...STOCK_OPS_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    await assertDocLinesInScope(req, req.body);
     const row = await updateStockDocument(req.params.id, req.body);
     res.json({ success: true, data: row });
   })
@@ -85,16 +97,10 @@ router.put(
 
 router.post(
   '/:id/post',
-  requirePermission(
-    'stock_ops:create',
-    'stock_ops:edit',
-    'stock_ops:transfer',
-    'stock_ops:adjust',
-    'stock_ops:opening',
-    'stock_ops:post',
-    'stock:write'
-  ),
+  requirePermission(...STOCK_OPS_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    const existing = await getStockDocumentById(req.params.id);
+    if (existing) await assertDocLinesInScope(req, {}, existing);
     const row = await postStockDocument(req.params.id, req.user?.username || req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,
@@ -112,16 +118,10 @@ router.post(
 
 router.delete(
   '/:id',
-  requirePermission(
-    'stock_ops:create',
-    'stock_ops:edit',
-    'stock_ops:transfer',
-    'stock_ops:adjust',
-    'stock_ops:opening',
-    'stock_ops:post',
-    'stock:write'
-  ),
+  requirePermission(...STOCK_OPS_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    const existing = await getStockDocumentById(req.params.id);
+    if (existing) await assertDocLinesInScope(req, {}, existing);
     await deleteStockDocument(req.params.id);
     res.json({ success: true });
   })

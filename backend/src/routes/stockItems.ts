@@ -13,18 +13,50 @@ import { listItemSites, listPendingTransfers } from '../services/stockSiteServic
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
+import {
+  resolveStockItemScopeCodes,
+  resolveStockItemScopeIds,
+} from '../services/effectiveAccessService';
+import {
+  assertStockItemCodeInScope,
+  assertStockItemIdInScope,
+} from '../utils/scopeAssert';
 
 const router = Router();
 router.use(authenticateToken);
 
+const STOCK_VIEW = [
+  'stock:view_list',
+  'stock:view_detail',
+  'stock:read',
+  'sales_orders:read',
+] as const;
+
+const STOCK_WRITE = [
+  'stock:create',
+  'stock:edit',
+  'stock:delete',
+  'stock:write',
+] as const;
+
+const STOCK_HISTORY = [
+  'stock_movements:view_list',
+  'stock_movements:view_history',
+] as const;
+
 router.get(
   '/movements',
-  requirePermission('stock:read', 'sales_orders:read'),
-  asyncHandler(async (req, res: Response) => {
+  // Orthogonal: stock master view alone must not open movement history.
+  requirePermission(...STOCK_HISTORY),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const allowedItemCodes = req.access
+      ? await resolveStockItemScopeCodes(req.access)
+      : new Set<string>();
     const data = await listStockMovements({
       itemCode: typeof req.query.itemCode === 'string' ? req.query.itemCode : null,
       docId: typeof req.query.docId === 'string' ? req.query.docId : null,
       limit: req.query.limit ? Number(req.query.limit) : 200,
+      allowedItemCodes,
     });
     res.json({ success: true, data });
   })
@@ -32,12 +64,17 @@ router.get(
 
 router.get(
   '/by-code/:code/movements',
-  requirePermission('stock:read', 'sales_orders:read'),
-  asyncHandler(async (req, res: Response) => {
+  requirePermission(...STOCK_HISTORY),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const code = decodeURIComponent(req.params.code);
+    await assertStockItemCodeInScope(req.access, code);
+    const allowedItemCodes = req.access
+      ? await resolveStockItemScopeCodes(req.access)
+      : new Set<string>();
     const data = await listStockMovements({
       itemCode: code,
       limit: req.query.limit ? Number(req.query.limit) : 200,
+      allowedItemCodes,
     });
     res.json({ success: true, data });
   })
@@ -45,18 +82,20 @@ router.get(
 
 router.get(
   '/by-code/:code/sites',
-  requirePermission('stock:read', 'sales_orders:read'),
-  asyncHandler(async (req, res: Response) => {
+  requirePermission(...STOCK_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const code = decodeURIComponent(req.params.code);
+    await assertStockItemCodeInScope(req.access, code);
     res.json({ success: true, data: await listItemSites(code) });
   })
 );
 
 router.get(
   '/by-code/:code/pending-transfers',
-  requirePermission('stock:read', 'sales_orders:read'),
-  asyncHandler(async (req, res: Response) => {
+  requirePermission(...STOCK_VIEW, 'stock_ops:view_list', 'stock_ops:transfer'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const code = decodeURIComponent(req.params.code);
+    await assertStockItemCodeInScope(req.access, code);
     const data = await listPendingTransfers(code, req.query.limit ? Number(req.query.limit) : 200);
     res.json({ success: true, data });
   })
@@ -64,27 +103,38 @@ router.get(
 
 router.get(
   '/',
-  requirePermission('stock:read', 'sales_orders:read'),
-  asyncHandler(async (_req, res: Response) => {
-    res.json({ success: true, data: await listStockItems() });
+  requirePermission(...STOCK_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const allowedItemIds = req.access
+      ? await resolveStockItemScopeIds(req.access)
+      : new Set<string>();
+    res.json({ success: true, data: await listStockItems({ allowedItemIds }) });
   })
 );
 
 router.get(
   '/search',
-  requirePermission('stock:read', 'sales_orders:read'),
-  asyncHandler(async (req, res: Response) => {
+  requirePermission(...STOCK_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const q = String(req.query.q ?? '');
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 40));
-    res.json({ success: true, data: await searchStockItems(q, limit) });
+    const allowedItemIds = req.access
+      ? await resolveStockItemScopeIds(req.access)
+      : new Set<string>();
+    res.json({
+      success: true,
+      data: await searchStockItems(q, limit, { allowedItemIds }),
+    });
   })
 );
 
 router.get(
   '/by-code/:code',
-  requirePermission('stock:read', 'sales_orders:read'),
-  asyncHandler(async (req, res: Response) => {
-    const row = await getStockItemByCode(decodeURIComponent(req.params.code));
+  requirePermission(...STOCK_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const code = decodeURIComponent(req.params.code);
+    await assertStockItemCodeInScope(req.access, code);
+    const row = await getStockItemByCode(code);
     if (!row) {
       res.status(404).json({ success: false, error: 'Stock item not found' });
       return;
@@ -95,8 +145,9 @@ router.get(
 
 router.get(
   '/:id',
-  requirePermission('stock:read', 'sales_orders:read'),
-  asyncHandler(async (req, res: Response) => {
+  requirePermission(...STOCK_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    await assertStockItemIdInScope(req.access, req.params.id);
     const row = await getStockItemById(req.params.id);
     if (!row) {
       res.status(404).json({ success: false, error: 'Stock item not found' });
@@ -108,7 +159,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission('stock:write'),
+  requirePermission(...STOCK_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const row = await createStockItem(req.body);
     await writeAuditLog({
@@ -128,8 +179,9 @@ router.post(
 
 router.put(
   '/:id',
-  requirePermission('stock:write'),
+  requirePermission(...STOCK_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    await assertStockItemIdInScope(req.access, req.params.id);
     const row = await updateStockItem(req.params.id, req.body);
     await writeAuditLog({
       userId: req.user?.id,
@@ -148,8 +200,9 @@ router.put(
 
 router.delete(
   '/:id',
-  requirePermission('stock:write'),
+  requirePermission(...STOCK_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    await assertStockItemIdInScope(req.access, req.params.id);
     await deleteStockItem(req.params.id);
     await writeAuditLog({
       userId: req.user?.id,
