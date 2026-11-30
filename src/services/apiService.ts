@@ -209,6 +209,23 @@ class ApiService {
     );
   }
 
+  getUserPreference(prefKey: string) {
+    return this.request<{
+      success: boolean;
+      data: { key: string; value: unknown; isDefault: boolean };
+    }>(`/user-preferences/${encodeURIComponent(prefKey)}`);
+  }
+
+  setUserPreference(prefKey: string, value: unknown) {
+    return this.request<{
+      success: boolean;
+      data: { key: string; value: unknown; isDefault: boolean };
+    }>(`/user-preferences/${encodeURIComponent(prefKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ value }),
+    });
+  }
+
   getSalesOrders(opts?: {
     customerAccountId?: string | null;
     customerCode?: string | null;

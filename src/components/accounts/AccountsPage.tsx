@@ -31,6 +31,8 @@ import { useActiveAccount } from '../../contexts/ActiveAccountContext';
 type AccountsView = 'accounts' | 'movements';
 
 const STORAGE_KEY = 'ledgerline-accounts-grid-v8';
+/** DB-backed user preference key — default true (Minerva-like: hide header/parent accounts). */
+const PREF_HIDE_MAIN_ACCOUNTS = 'coa_hide_main_accounts';
 const FORCE_VISIBLE = [
   'code',
   'name',
@@ -57,14 +59,34 @@ function parentLabel(row: Account) {
   return row.parentName ? `${row.parentCode} — ${row.parentName}` : row.parentCode;
 }
 
+/** Same notion as backend assertPostableAccount / isMainAccount: Header flag or has children. */
+function isMainAccount(row: Account, parentIds: Set<string>) {
+  return Boolean(row.isHeader) || parentIds.has(row.id);
+}
+
 export function AccountsPage() {
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [view, setView] = useState<AccountsView>('accounts');
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
+  /** Default hide mains (Minerva-like) until preference loads. */
+  const [hideMainAccounts, setHideMainAccounts] = useState(true);
   const editingRowIdRef = useRef<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
   const { setActiveAccount, clearActiveAccount } = useActiveAccount();
+
+  const parentIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of rows) {
+      if (r.parentId) s.add(r.parentId);
+    }
+    return s;
+  }, [rows]);
+
+  const displayRows = useMemo(() => {
+    if (!hideMainAccounts) return rows;
+    return rows.filter((r) => !isMainAccount(r, parentIds));
+  }, [rows, hideMainAccounts, parentIds]);
 
   const syncActiveFromRow = useCallback(
     (row: Account | null) => {
@@ -73,14 +95,13 @@ export function AccountsPage() {
         return;
       }
       // Main/header accounts (Header flag or parents with children) are not postable — skip sticky ops context.
-      const hasChildren = rows.some((r) => r.parentId === row.id);
-      if (row.isHeader || hasChildren) {
+      if (isMainAccount(row, parentIds)) {
         clearActiveAccount();
         return;
       }
       setActiveAccount({ id: row.id, code: row.code, name: row.name || '' });
     },
-    [setActiveAccount, clearActiveAccount, rows]
+    [setActiveAccount, clearActiveAccount, parentIds]
   );
 
   const openMovements = useCallback((row: Account | undefined | null) => {
@@ -116,6 +137,38 @@ export function AccountsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiService.getUserPreference(PREF_HIDE_MAIN_ACCOUNTS);
+        if (cancelled) return;
+        setHideMainAccounts(Boolean(res.data?.value));
+      } catch {
+        // Keep Minerva-like default (hide mains) if preference API is unavailable.
+        if (!cancelled) setHideMainAccounts(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggleHideMainAccounts = useCallback(async () => {
+    const next = !hideMainAccounts;
+    setHideMainAccounts(next);
+    if (next && selectedAccount && isMainAccount(selectedAccount, parentIds)) {
+      setSelectedAccount(null);
+      clearActiveAccount();
+    }
+    try {
+      await apiService.setUserPreference(PREF_HIDE_MAIN_ACCOUNTS, next);
+    } catch (e: any) {
+      setHideMainAccounts(!next);
+      toast.error(e.message || 'Failed to save preference');
+    }
+  }, [hideMainAccounts, selectedAccount, parentIds, clearActiveAccount]);
 
   useEffect(() => {
     if (view !== 'accounts') return;
@@ -227,6 +280,17 @@ export function AccountsPage() {
     [pinned, togglePinned]
   );
 
+  const hideMainToolbarOptions = useMemo(
+    () => ({
+      text: hideMainAccounts ? 'Show main accounts' : 'Hide main accounts',
+      hint: hideMainAccounts
+        ? 'Show header/parent (main) accounts in the grid'
+        : 'Hide header/parent (main) accounts from the grid',
+      onClick: () => void toggleHideMainAccounts(),
+    }),
+    [hideMainAccounts, toggleHideMainAccounts]
+  );
+
   const tabStrip = (
     <div className="accounts-view-tabs flex items-center gap-1 border-b border-slate-200/80 bg-white px-2 py-1.5">
       <button
@@ -284,7 +348,7 @@ export function AccountsPage() {
           <DataGrid
             ref={gridRef}
             {...erpGridProps}
-            dataSource={rows}
+            dataSource={displayRows}
             keyExpr="id"
             height="100%"
             selectedRowKeys={selectedAccount?.id ? [selectedAccount.id] : []}
@@ -601,6 +665,7 @@ export function AccountsPage() {
               <GridItem name="addRowButton" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
+              <GridItem widget="dxButton" location="after" options={hideMainToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={pinToolbarOptions} />

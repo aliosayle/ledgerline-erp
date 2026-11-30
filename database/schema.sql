@@ -160,6 +160,18 @@ CREATE TABLE IF NOT EXISTS user_grid_layouts (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS user_preferences (
+  id VARCHAR(36) PRIMARY KEY,
+  user_id VARCHAR(36) NOT NULL,
+  pref_key VARCHAR(120) NOT NULL,
+  pref_value JSON NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_user_pref (user_id, pref_key),
+  INDEX idx_user_prefs_user (user_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Minerva SACCOUNT journal lines (account movements)
 CREATE TABLE IF NOT EXISTS account_movements (
   id BIGINT PRIMARY KEY COMMENT 'Minerva SACCOUNT.ID',
