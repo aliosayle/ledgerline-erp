@@ -124,9 +124,9 @@ function Field({
   className?: string;
 }) {
   return (
-    <label className={cn('flex min-w-0 items-center gap-2 text-[12px] text-slate-600', className)}>
-      <span className="w-[84px] shrink-0 text-right font-medium leading-none text-slate-500">{label}</span>
-      <div className="min-w-0 flex-1 [&_.dx-texteditor]:w-full">{children}</div>
+    <label className={cn('flex min-w-0 items-center gap-2.5 text-[12px] text-slate-600', className)}>
+      <span className="w-[88px] shrink-0 text-right font-medium leading-tight text-slate-500">{label}</span>
+      <div className="min-w-0 flex-1 [&_.dx-texteditor]:w-full [&_.dx-texteditor]:max-w-none">{children}</div>
     </label>
   );
 }
@@ -267,7 +267,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
     try {
       const created = await apiService.createStockDocument({
         docType,
-        docNo: header.autoNo || null,
+        docNo: header.autoNo && header.autoNo !== '(on save)' ? header.autoNo : null,
         docDate: header.docDate?.toISOString?.() || new Date().toISOString(),
         siteFrom: header.siteFrom || null,
         siteTo: isTransfer ? siteTo || null : null,
@@ -289,14 +289,14 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
 
   if (!open) return null;
 
-  const editorH = 30;
+  const editorH = 36;
   const editorWidth = '100%';
 
   return (
     <div className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
       <div
-        className="atlas-stock-op-modal pointer-events-auto absolute flex w-[min(1320px,calc(100%-16px))] flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-2xl"
-        style={{ left: pos.x, top: pos.y, maxHeight: 'calc(100% - 16px)' }}
+        className="atlas-stock-op-modal pointer-events-auto absolute flex w-[min(1400px,calc(100%-8px))] flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-2xl"
+        style={{ left: pos.x, top: pos.y, maxHeight: 'calc(100% - 8px)' }}
         role="dialog"
         aria-label={label}
       >
@@ -315,16 +315,15 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
           </button>
         </div>
 
-        <div className="grid w-full grid-cols-3 gap-x-6 gap-y-1.5 border-b border-slate-200 bg-slate-50/80 px-3 py-2.5">
-          <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="grid w-full min-w-0 grid-cols-3 gap-x-8 gap-y-2 border-b border-slate-200 bg-slate-50/80 px-3 py-3">
+          <div className="flex min-w-0 flex-col gap-2">
             <Field label="Auto No">
               <TextBox
-                value={header.autoNo}
+                value={header.autoNo || '(on save)'}
                 width={editorWidth}
                 height={editorH}
                 readOnly
                 stylingMode="outlined"
-                placeholder="(on save)"
               />
             </Field>
             <Field label="Ref.">
@@ -376,7 +375,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             </Field>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-2">
             <Field label="Contact">
               <TextBox
                 value={header.contact}
@@ -435,7 +434,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             </Field>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-2">
             <Field label="Acc #">
               <TextBox
                 value={header.accName}
