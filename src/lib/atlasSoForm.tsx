@@ -325,32 +325,52 @@ function closeEditorDropdown(editor: any) {
   }
 }
 
-function selectEditorContents(editor: any, element?: HTMLElement | null) {
-  const run = () => {
-    try {
-      const el =
-        (typeof editor?.element === 'function' ? editor.element() : editor?.element) || element;
-      const fromEditor =
-        editor?._$textEditorInputElement?.[0] ||
-        el?.querySelector?.('input.dx-texteditor-input');
-      const input =
-        (fromEditor as HTMLInputElement | undefined) ||
-        (element?.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null) ||
-        (document.activeElement as HTMLInputElement | null);
-      if (input && typeof input.select === 'function' && String(input.value ?? '').length > 0) {
-        input.select();
-        return true;
-      }
-    } catch {
-      /* ignore */
+/** Where to put the caret after horizontal arrow navigation into a cell. */
+type CaretMode = 'start' | 'end' | 'select';
+let pendingCaretMode: CaretMode | null = null;
+
+function resolveEditorInput(editor?: any, element?: HTMLElement | null): HTMLInputElement | null {
+  try {
+    const el =
+      (typeof editor?.element === 'function' ? editor.element() : editor?.element) || element;
+    const fromEditor =
+      editor?._$textEditorInputElement?.[0] || el?.querySelector?.('input.dx-texteditor-input');
+    return (
+      (fromEditor as HTMLInputElement | undefined) ||
+      (element?.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null) ||
+      (document.activeElement as HTMLInputElement | null)
+    );
+  } catch {
+    return null;
+  }
+}
+
+function placeCaretInInput(input: HTMLInputElement | null | undefined, mode: CaretMode): boolean {
+  if (!input || input.selectionStart == null) return false;
+  try {
+    const len = String(input.value ?? '').length;
+    if (mode === 'select' && len > 0 && typeof input.select === 'function') {
+      input.select();
+      return true;
     }
+    const pos = mode === 'end' ? len : 0;
+    input.setSelectionRange(pos, pos);
+    return true;
+  } catch {
     return false;
-  };
-  // DX Lookup often adjusts caret after focus — retry briefly.
+  }
+}
+
+function placeEditorCaret(editor: any, mode: CaretMode, element?: HTMLElement | null) {
+  const run = () => placeCaretInInput(resolveEditorInput(editor, element), mode);
   if (!run()) requestAnimationFrame(() => run());
   window.setTimeout(run, 0);
   window.setTimeout(run, 40);
   window.setTimeout(run, 120);
+}
+
+function selectEditorContents(editor: any, element?: HTMLElement | null) {
+  placeEditorCaret(editor, 'select', element);
 }
 
 function stopKey(args: any) {
@@ -526,8 +546,25 @@ export function navigateLinesHorizontal(
   const next = from + direction;
   if (next < 0 || next >= editableFields.length) return false;
 
+  // Left → previous cell with caret at end; Right → next cell with caret at start.
+  pendingCaretMode = direction === -1 ? 'end' : 'start';
   closeEditCellSaving(grid, editor, activeDataField || String(editableFields[from] || ''), rowIndex);
   focusEditCell(grid, rowIndex, editableFields[next]);
+  // Non-lookup editors may not hit onFocusIn select-all path — place caret explicitly.
+  window.setTimeout(() => {
+    const mode = pendingCaretMode;
+    if (mode === 'start' || mode === 'end') {
+      pendingCaretMode = null;
+      placeCaretInInput(document.activeElement as HTMLInputElement | null, mode);
+    }
+  }, 50);
+  window.setTimeout(() => {
+    const mode = pendingCaretMode;
+    if (mode === 'start' || mode === 'end') {
+      pendingCaretMode = null;
+      placeCaretInInput(document.activeElement as HTMLInputElement | null, mode);
+    }
+  }, 130);
   return true;
 }
 
@@ -585,8 +622,9 @@ export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesAr
  * Hook into cell editors:
  * - Arrow Down/Up → move rows / append (ITEM Down never opens list)
  * - Enter on lookup columns → open stock/account list
- * - Focus on lookup columns → select all text
- * - Arrow Left/Right at caret edges (or full selection) → previous/next column
+ * - Focus on lookup columns → select all text (unless arriving via ←/→)
+ * - Arrow Left/Right move caret inside the cell first; only at start/end
+ *   (or empty) leave to previous/next cell with caret at end/start there
  */
 export function attachLinesArrowOnEditorPreparing(
   e: DataGridTypes.EditorPreparingEvent,
@@ -602,6 +640,18 @@ export function attachLinesArrowOnEditorPreparing(
     (e as any).row?.rowIndex ?? (e as any).rowIndex ?? focusedCellPos(e.component as dxDataGrid)?.rowIndex ?? 0;
   const prevKeyDown = e.editorOptions.onKeyDown;
   const prevFocusIn = e.editorOptions.onFocusIn;
+
+  const applyFocusCaret = (component: any, element?: HTMLElement | null) => {
+    closeEditorDropdown(component);
+    const pending = pendingCaretMode;
+    if (pending === 'start' || pending === 'end') {
+      pendingCaretMode = null;
+      placeEditorCaret(component, pending, element);
+      return;
+    }
+    // Mouse / Enter / vertical nav — keep select-all for quick overwrite.
+    selectEditorContents(component, element);
+  };
 
   if (isLookupCol) {
     // Enter opens the list — not focus / field click.
@@ -629,8 +679,7 @@ export function attachLinesArrowOnEditorPreparing(
       } catch {
         /* ignore */
       }
-      closeEditorDropdown(args?.component);
-      selectEditorContents(args?.component, args?.element);
+      applyFocusCaret(args?.component, args?.element);
     };
     const prevInit = e.editorOptions.onInitialized;
     e.editorOptions.onInitialized = (args: any) => {
@@ -641,11 +690,24 @@ export function attachLinesArrowOnEditorPreparing(
       }
       try {
         args?.component?.on?.('focusIn', () => {
-          closeEditorDropdown(args.component);
-          selectEditorContents(args.component);
+          applyFocusCaret(args.component);
         });
       } catch {
         /* ignore */
+      }
+    };
+  } else {
+    // Non-lookup: honor pending ←/→ caret when the cell opens.
+    e.editorOptions.onFocusIn = (args: any) => {
+      try {
+        prevFocusIn?.(args);
+      } catch {
+        /* ignore */
+      }
+      const pending = pendingCaretMode;
+      if (pending === 'start' || pending === 'end') {
+        pendingCaretMode = null;
+        placeEditorCaret(args?.component, pending, args?.element);
       }
     };
   }
@@ -669,11 +731,26 @@ export function attachLinesArrowOnEditorPreparing(
       // Read caret BEFORE DX default (which collapses a full selection).
       const input =
         (args?.event?.target as HTMLInputElement | undefined) ||
+        resolveEditorInput(editor) ||
         (document.activeElement as HTMLInputElement | null);
       const { atStart, atEnd, allSelected } = caretEdgeState(input);
       const empty = !String(input?.value ?? '').length;
-      const leaveLeft = key === 'ArrowLeft' && (atStart || allSelected || empty);
-      const leaveRight = key === 'ArrowRight' && (atEnd || allSelected || empty);
+
+      // Full selection: collapse caret inside this cell first — do not leave yet.
+      if (allSelected && !empty && input) {
+        const len = String(input.value ?? '').length;
+        const pos = key === 'ArrowLeft' ? 0 : len;
+        try {
+          input.setSelectionRange(pos, pos);
+        } catch {
+          /* ignore */
+        }
+        stopKey(args);
+        return;
+      }
+
+      const leaveLeft = key === 'ArrowLeft' && (atStart || empty);
+      const leaveRight = key === 'ArrowRight' && (atEnd || empty);
       if (leaveLeft || leaveRight) {
         if (listOpen) closeEditorDropdown(editor);
         if (
@@ -689,6 +766,11 @@ export function attachLinesArrowOnEditorPreparing(
           stopKey(args);
           return;
         }
+      } else {
+        // Mid-value: keep caret move in the input; don't let the grid steal ←/→.
+        args?.event?.stopPropagation?.();
+        args?.event?.stopImmediatePropagation?.();
+        return;
       }
     }
 
