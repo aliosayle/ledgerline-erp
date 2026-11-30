@@ -289,7 +289,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
 
   if (!open) return null;
 
-  const editorH = 28;
+  const editorH = 30;
   const editorWidth = '100%';
 
   return (
