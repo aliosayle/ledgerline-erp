@@ -14,24 +14,21 @@ export type AccountStatementFilters = {
   allowedAccountIds?: Set<string> | null;
 };
 
-/** Corporate palette — charcoal / navy on white, print-safe. */
+/** Print-first — white page, thin charcoal rules, light gray headers (no solid black fills). */
 const C = {
-  ink: '#0f172a',
-  navy: '#1e293b',
-  slate: '#334155',
-  mute: '#64748b',
-  rule: '#cbd5e1',
-  ruleSoft: '#e2e8f0',
-  band: '#0f172a',
-  bandText: '#f8fafc',
-  tint: '#f1f5f9',
-  white: '#ffffff',
-  headerRow: '#1e293b',
+  ink: '#111827',
+  navy: '#1e3a5f',
+  slate: '#374151',
+  mute: '#6b7280',
+  rule: '#9ca3af',
+  ruleSoft: '#d1d5db',
+  tint: '#f3f4f6',
+  headerBg: '#e5e7eb',
 };
 
-const MARGIN = 48; // ~0.67"
-const FOOTER_H = 36;
-const HEADER_BAND_H = 52;
+/** ~0.5" margins. */
+const MARGIN = 36;
+const FOOTER_H = 28;
 
 function money(n: number) {
   const v = Number.isFinite(n) ? n : 0;
@@ -41,7 +38,6 @@ function money(n: number) {
   });
 }
 
-/** PDFKit Helvetica is WinAnsi — strip glyphs that render as garbage. */
 function pdfSafe(s: string) {
   return String(s || '')
     .replace(/\u2014|\u2013/g, '-')
@@ -75,26 +71,53 @@ type Col = {
   align?: 'left' | 'right';
 };
 
+/**
+ * Fixed floors for date + amounts so they never ellipsize;
+ * remaining width goes mostly to Description, then Document/Reference.
+ */
 function buildColumns(pageWidth: number): Col[] {
-  const specs: Array<Omit<Col, 'w'> & { weight: number }> = [
-    { key: 'date', label: 'Date', weight: 52 },
-    { key: 'doc', label: 'Document', weight: 88 },
-    { key: 'ref', label: 'Reference', weight: 62 },
-    { key: 'note', label: 'Description', weight: 150 },
-    { key: 'debit', label: 'Debit', weight: 68, align: 'right' },
-    { key: 'credit', label: 'Credit', weight: 68, align: 'right' },
-    { key: 'balance', label: 'Balance', weight: 72, align: 'right' },
+  // Floors sized for "2026-02-01" and "9,999,999,999.99" at 7.5pt Helvetica.
+  const dateW = 56;
+  const debitW = 70;
+  const creditW = 70;
+  const balanceW = 74;
+  const fixed = dateW + debitW + creditW + balanceW;
+  const rest = Math.max(240, pageWidth - fixed);
+  // Give Description the lion's share of remaining width.
+  const docW = Math.floor(rest * 0.22);
+  const refW = Math.floor(rest * 0.2);
+  const noteW = rest - docW - refW;
+  return [
+    { key: 'date', label: 'Date', w: dateW },
+    { key: 'doc', label: 'Document', w: docW },
+    { key: 'ref', label: 'Reference', w: refW },
+    { key: 'note', label: 'Description', w: noteW },
+    { key: 'debit', label: 'Debit', w: debitW, align: 'right' },
+    { key: 'credit', label: 'Credit', w: creditW, align: 'right' },
+    { key: 'balance', label: 'Balance', w: balanceW, align: 'right' },
   ];
-  const total = specs.reduce((s, c) => s + c.weight, 0);
-  let used = 0;
-  return specs.map((c, i) => {
-    const w =
-      i === specs.length - 1
-        ? Math.max(48, Math.round((pageWidth - used) * 1000) / 1000)
-        : Math.max(40, Math.floor((c.weight / total) * pageWidth));
-    used += w;
-    return { key: c.key, label: c.label, w, align: c.align };
-  });
+}
+
+function fitText(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  maxWidth: number,
+  fontSize: number,
+  font = 'Helvetica'
+) {
+  const raw = pdfSafe(text);
+  doc.font(font).fontSize(fontSize);
+  if (doc.widthOfString(raw) <= maxWidth) return raw;
+  const ell = '...';
+  let lo = 0;
+  let hi = raw.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const trial = raw.slice(0, mid) + ell;
+    if (doc.widthOfString(trial) <= maxWidth) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo <= 0 ? ell : raw.slice(0, lo) + ell;
 }
 
 function cellText(
@@ -102,16 +125,27 @@ function cellText(
   text: string,
   x: number,
   y: number,
-  opts: { width: number; align?: 'left' | 'right'; height?: number; fontSize?: number }
+  opts: {
+    width: number;
+    align?: 'left' | 'right';
+    fontSize?: number;
+    font?: string;
+    color?: string;
+  }
 ) {
-  if (opts.fontSize) doc.fontSize(opts.fontSize);
-  doc.text(pdfSafe(text), x, y, {
-    width: opts.width,
-    align: opts.align || 'left',
-    height: opts.height ?? 11,
-    ellipsis: true,
-    lineBreak: true,
-  });
+  const fontSize = opts.fontSize ?? 7.5;
+  const font = opts.font ?? 'Helvetica';
+  // Always re-set fill color — PDFKit keeps the last rect fill (zebra tint) otherwise.
+  const fitted = fitText(doc, text, opts.width, fontSize, font);
+  doc
+    .fillColor(opts.color || C.ink)
+    .font(font)
+    .fontSize(fontSize)
+    .text(fitted, x, y, {
+      width: opts.width,
+      align: opts.align || 'left',
+      lineBreak: false,
+    });
 }
 
 async function openingBalanceBefore(
@@ -133,44 +167,79 @@ function drawLetterhead(
   doc: PDFKit.PDFDocument,
   left: number,
   pageWidth: number,
-  generated: string
+  generated: string,
+  continued?: { code: string; name: string; period: string }
 ) {
-  const y0 = doc.page.margins.top - 8;
-  doc.rect(0, 0, doc.page.width, HEADER_BAND_H + 12).fill(C.band);
-  doc
-    .fillColor(C.bandText)
-    .font('Helvetica-Bold')
-    .fontSize(11)
-    .text('ATLAS ERP', left, y0 + 10, { width: pageWidth * 0.45, lineBreak: false });
-  doc
-    .font('Helvetica')
-    .fontSize(8)
-    .fillColor('#94a3b8')
-    .text('Financial statements', left, y0 + 26, {
-      width: pageWidth * 0.45,
-      lineBreak: false,
-    });
+  const top = doc.page.margins.top;
 
   doc
-    .font('Helvetica-Bold')
-    .fontSize(14)
-    .fillColor(C.bandText)
-    .text('Account Statement', left, y0 + 12, {
-      width: pageWidth,
-      align: 'right',
-      lineBreak: false,
-    });
+    .moveTo(left, top)
+    .lineTo(left + pageWidth, top)
+    .strokeColor(C.rule)
+    .lineWidth(1)
+    .stroke();
+
+  const row1 = top + 10;
   doc
-    .font('Helvetica')
-    .fontSize(8)
-    .fillColor('#94a3b8')
-    .text(`Generated ${generated}`, left, y0 + 30, {
-      width: pageWidth,
+    .font('Helvetica-Bold')
+    .fontSize(10)
+    .fillColor(C.navy)
+    .text('ATLAS ERP', left, row1, { width: pageWidth * 0.42, lineBreak: false });
+  doc
+    .font('Helvetica-Bold')
+    .fontSize(12)
+    .fillColor(C.ink)
+    .text('Account Statement', left + pageWidth * 0.42, row1, {
+      width: pageWidth * 0.58,
       align: 'right',
       lineBreak: false,
     });
 
-  doc.y = HEADER_BAND_H + 22;
+  const row2 = row1 + 16;
+  doc
+    .font('Helvetica')
+    .fontSize(8)
+    .fillColor(C.mute)
+    .text('Financial statements', left, row2, {
+      width: pageWidth * 0.42,
+      lineBreak: false,
+    });
+  doc.text(`Generated ${generated}`, left + pageWidth * 0.42, row2, {
+    width: pageWidth * 0.58,
+    align: 'right',
+    lineBreak: false,
+  });
+
+  const ruleY = row2 + 14;
+  doc
+    .moveTo(left, ruleY)
+    .lineTo(left + pageWidth, ruleY)
+    .strokeColor(C.ruleSoft)
+    .lineWidth(0.6)
+    .stroke();
+
+  let nextY = ruleY + 14;
+  if (continued) {
+    doc
+      .font('Helvetica')
+      .fontSize(8)
+      .fillColor(C.mute)
+      .text(
+        fitText(
+          doc,
+          `${continued.code} - ${continued.name}  |  ${continued.period}  (continued)`,
+          pageWidth,
+          8
+        ),
+        left,
+        nextY,
+        { width: pageWidth, lineBreak: false }
+      );
+    nextY += 14;
+  }
+
+  doc.y = nextY;
+  return nextY;
 }
 
 function drawFooter(
@@ -182,12 +251,12 @@ function drawFooter(
   const left = doc.page.margins.left;
   const right = doc.page.width - doc.page.margins.right;
   const pageWidth = right - left;
-  const y = doc.page.height - doc.page.margins.bottom + 10;
+  const y = doc.page.height - doc.page.margins.bottom + 8;
 
   doc
-    .moveTo(left, y - 8)
-    .lineTo(right, y - 8)
-    .strokeColor(C.rule)
+    .moveTo(left, y - 6)
+    .lineTo(right, y - 6)
+    .strokeColor(C.ruleSoft)
     .lineWidth(0.6)
     .stroke();
 
@@ -195,10 +264,12 @@ function drawFooter(
     .font('Helvetica')
     .fontSize(7.5)
     .fillColor(C.mute)
-    .text(pdfSafe(`Confidential  |  Account ${meta.code}  |  ${meta.period}`), left, y, {
-      width: pageWidth * 0.72,
-      lineBreak: false,
-    });
+    .text(
+      fitText(doc, `Confidential  |  Account ${meta.code}  |  ${meta.period}`, pageWidth * 0.7, 7.5),
+      left,
+      y,
+      { width: pageWidth * 0.7, lineBreak: false }
+    );
   doc.text(`Page ${pageIndex} of ${pageCount}`, left, y, {
     width: pageWidth,
     align: 'right',
@@ -206,16 +277,45 @@ function drawFooter(
   });
 }
 
-function labelValue(
+/** Two-column meta rows with guaranteed vertical clearance (no overlap). */
+function drawIdentityBlock(
   doc: PDFKit.PDFDocument,
-  label: string,
-  value: string,
-  x: number,
-  y: number,
-  labelW: number,
-  valueW: number
+  left: number,
+  startY: number,
+  pageWidth: number,
+  fields: {
+    code: string;
+    name: string;
+    currency: string;
+    status: string;
+    type: string;
+    category: string;
+    parent: string | null;
+  }
 ) {
-  doc.font('Helvetica').fontSize(8).fillColor(C.mute).text(label, x, y, {
+  const labelW = 72;
+  const colW = pageWidth / 2;
+  const rowH = 15;
+  let y = startY;
+
+  const drawPair = (label: string, value: string, col: 0 | 1, rowY: number) => {
+    const x = left + col * colW;
+    doc.font('Helvetica').fontSize(8).fillColor(C.mute).text(label, x, rowY, {
+      width: labelW,
+      lineBreak: false,
+    });
+    doc
+      .font('Helvetica')
+      .fontSize(9)
+      .fillColor(C.ink)
+      .text(fitText(doc, value, colW - labelW - 10, 9), x + labelW, rowY, {
+        width: colW - labelW - 10,
+        lineBreak: false,
+      });
+  };
+
+  // Full-width name first (avoids long-name collisions in the 2-col grid)
+  doc.font('Helvetica').fontSize(8).fillColor(C.mute).text('Account name', left, y, {
     width: labelW,
     lineBreak: false,
   });
@@ -223,10 +323,38 @@ function labelValue(
     .font('Helvetica')
     .fontSize(9)
     .fillColor(C.ink)
-    .text(pdfSafe(value || '-'), x + labelW, y, {
-      width: valueW,
+    .text(fitText(doc, fields.name, pageWidth - labelW - 4, 9), left + labelW, y, {
+      width: pageWidth - labelW - 4,
       lineBreak: false,
     });
+  y += rowH;
+
+  drawPair('Account code', fields.code, 0, y);
+  drawPair('Currency', fields.currency, 1, y);
+  y += rowH;
+  drawPair('Type', fields.type, 0, y);
+  drawPair('Status', fields.status, 1, y);
+  y += rowH;
+  drawPair('Category', fields.category, 0, y);
+  y += rowH;
+
+  if (fields.parent) {
+    doc.font('Helvetica').fontSize(8).fillColor(C.mute).text('Parent', left, y, {
+      width: labelW,
+      lineBreak: false,
+    });
+    doc
+      .font('Helvetica')
+      .fontSize(9)
+      .fillColor(C.ink)
+      .text(fitText(doc, fields.parent, pageWidth - labelW - 4, 9), left + labelW, y, {
+        width: pageWidth - labelW - 4,
+        lineBreak: false,
+      });
+    y += rowH;
+  }
+
+  return y;
 }
 
 export async function buildAccountStatementPdf(
@@ -349,20 +477,26 @@ export async function buildAccountStatementPdf(
     const pageWidth = doc.page.width - left - doc.page.margins.right;
     const contentBottom = () => doc.page.height - doc.page.margins.bottom - FOOTER_H;
     const cols = buildColumns(pageWidth);
-    const rowH = 15;
-    const headerRowH = 18;
+    const rowH = 14;
+    const headerRowH = 16;
+    const contMeta = { code, name, period: periodLabel };
 
     const drawTableHeader = () => {
       const y = doc.y;
-      doc.rect(left, y, pageWidth, headerRowH).fill(C.headerRow);
-      doc.fillColor(C.white).font('Helvetica-Bold').fontSize(8);
-      let x = left + 4;
+      doc.rect(left, y, pageWidth, headerRowH).fill(C.headerBg);
+      doc
+        .moveTo(left, y + headerRowH)
+        .lineTo(left + pageWidth, y + headerRowH)
+        .strokeColor(C.rule)
+        .lineWidth(0.7)
+        .stroke();
+      let x = left + 3;
       for (const c of cols) {
-        cellText(doc, c.label, x, y + 5, {
-          width: c.w - 8,
+        cellText(doc, c.label, x, y + 4, {
+          width: c.w - 6,
           align: c.align || 'left',
-          height: 10,
-          fontSize: 8,
+          fontSize: 7.5,
+          font: 'Helvetica-Bold',
         });
         x += c.w;
       }
@@ -373,73 +507,37 @@ export async function buildAccountStatementPdf(
     const ensureSpace = (need: number) => {
       if (doc.y + need > contentBottom()) {
         doc.addPage();
-        drawLetterhead(doc, left, pageWidth, stamp.display);
-        // Compact continuation banner
-        doc
-          .font('Helvetica')
-          .fontSize(8)
-          .fillColor(C.mute)
-          .text(pdfSafe(`${code} - ${name}  |  ${periodLabel}  (continued)`), left, doc.y, {
-            width: pageWidth,
-          });
-        doc.moveDown(0.45);
+        drawLetterhead(doc, left, pageWidth, stamp.display, contMeta);
         drawTableHeader();
       }
     };
 
-    // ---- Page 1 header + identity ----
+    // ---- Page 1 ----
     drawLetterhead(doc, left, pageWidth, stamp.display);
 
-    // Account identity block
+    // Title — exclusive row, then gap
     doc
       .font('Helvetica-Bold')
-      .fontSize(12)
+      .fontSize(11)
       .fillColor(C.ink)
-      .text(pdfSafe(`${code}  -  ${name}`), left, doc.y, { width: pageWidth });
-    doc.moveDown(0.35);
+      .text(fitText(doc, `${code}  -  ${name}`, pageWidth, 11, 'Helvetica-Bold'), left, doc.y, {
+        width: pageWidth,
+        lineBreak: false,
+      });
+    doc.y += 20;
 
-    const idTop = doc.y;
-    const colGap = 18;
-    const half = (pageWidth - colGap) / 2;
-    const labelW = 72;
-    const valueW = half - labelW;
-
-    labelValue(doc, 'Account code', code, left, idTop, labelW, valueW);
-    labelValue(doc, 'Currency', acctDetail?.currency_code || '-', left + half + colGap, idTop, labelW, valueW);
-    labelValue(doc, 'Account name', name, left, idTop + 14, labelW, valueW);
-    labelValue(
-      doc,
-      'Status',
-      acctDetail && !acctDetail.is_active ? 'Inactive' : 'Active',
-      left + half + colGap,
-      idTop + 14,
-      labelW,
-      valueW
-    );
-    labelValue(doc, 'Type', accountType, left, idTop + 28, labelW, valueW);
-    labelValue(
-      doc,
-      'Category',
-      acctDetail?.category || '-',
-      left + half + colGap,
-      idTop + 28,
-      labelW,
-      valueW
-    );
-    if (acctDetail?.parent_code) {
-      labelValue(
-        doc,
-        'Parent',
-        `${acctDetail.parent_code}${acctDetail.parent_name ? ` - ${acctDetail.parent_name}` : ''}`,
-        left,
-        idTop + 42,
-        labelW,
-        pageWidth - labelW
-      );
-      doc.y = idTop + 56;
-    } else {
-      doc.y = idTop + 44;
-    }
+    doc.y = drawIdentityBlock(doc, left, doc.y, pageWidth, {
+      code,
+      name,
+      currency: acctDetail?.currency_code || '-',
+      status: acctDetail && !acctDetail.is_active ? 'Inactive' : 'Active',
+      type: accountType,
+      category: acctDetail?.category || '-',
+      parent: acctDetail?.parent_code
+        ? `${acctDetail.parent_code}${acctDetail.parent_name ? ` - ${acctDetail.parent_name}` : ''}`
+        : null,
+    });
+    doc.y += 6;
 
     if (acctDetail?.contact || acctDetail?.phone || acctDetail?.address) {
       const bits = [
@@ -451,20 +549,22 @@ export async function buildAccountStatementPdf(
         .font('Helvetica')
         .fontSize(8)
         .fillColor(C.slate)
-        .text(pdfSafe(bits.join('   |   ')), left, doc.y, { width: pageWidth });
-      doc.moveDown(0.35);
+        .text(fitText(doc, bits.join('   |   '), pageWidth, 8), left, doc.y, {
+          width: pageWidth,
+          lineBreak: false,
+        });
+      doc.y += 12;
     }
 
-    // Filter strip
-    doc.moveDown(0.25);
+    // Filters
+    const filterH = filters.q ? 34 : 26;
     const filterY = doc.y;
-    const filterH = filters.q ? 36 : 28;
     doc.rect(left, filterY, pageWidth, filterH).fillAndStroke(C.tint, C.ruleSoft);
     doc
       .font('Helvetica-Bold')
-      .fontSize(7.5)
+      .fontSize(7)
       .fillColor(C.mute)
-      .text('STATEMENT FILTERS', left + 8, filterY + 6, { lineBreak: false });
+      .text('STATEMENT FILTERS', left + 6, filterY + 5, { lineBreak: false });
     doc
       .font('Helvetica')
       .fontSize(8.5)
@@ -475,28 +575,28 @@ export async function buildAccountStatementPdf(
             includeChildren ? 'Yes' : 'No'
           }`
         ),
-        left + 8,
-        filterY + 16,
-        { width: pageWidth - 16, lineBreak: false }
+        left + 6,
+        filterY + 15,
+        { width: pageWidth - 12, lineBreak: false }
       );
     if (filters.q) {
       doc
         .fontSize(8)
         .fillColor(C.slate)
-        .text(pdfSafe(`Text filter: ${filters.q}`), left + 8, filterY + 26, {
-          width: pageWidth - 16,
+        .text(fitText(doc, `Text filter: ${filters.q}`, pageWidth - 12, 8), left + 6, filterY + 24, {
+          width: pageWidth - 12,
           lineBreak: false,
         });
     }
-    doc.y = filterY + filterH + 12;
+    doc.y = filterY + filterH + 10;
 
-    // Summary table
+    // Summary
     doc
       .font('Helvetica-Bold')
       .fontSize(9)
       .fillColor(C.navy)
-      .text('Balance summary', left, doc.y, { width: pageWidth });
-    doc.moveDown(0.3);
+      .text('Balance summary', left, doc.y, { width: pageWidth, lineBreak: false });
+    doc.y += 12;
 
     const sumY = doc.y;
     const sumCols = [
@@ -506,112 +606,109 @@ export async function buildAccountStatementPdf(
       { label: 'Closing balance', value: money(closing) },
     ];
     const sumW = pageWidth / 4;
-    // header
-    doc.rect(left, sumY, pageWidth, 16).fill(C.headerRow);
+    doc.rect(left, sumY, pageWidth, 14).fill(C.headerBg);
     sumCols.forEach((s, i) => {
       doc
         .font('Helvetica')
-        .fontSize(7.5)
-        .fillColor(C.white)
-        .text(s.label, left + i * sumW + 6, sumY + 4, {
-          width: sumW - 12,
+        .fontSize(7)
+        .fillColor(C.slate)
+        .text(s.label, left + i * sumW + 4, sumY + 3, {
+          width: sumW - 8,
           align: 'right',
           lineBreak: false,
         });
     });
-    // values
-    doc.rect(left, sumY + 16, pageWidth, 20).fillAndStroke(C.white, C.ruleSoft);
+    doc.rect(left, sumY + 14, pageWidth, 18).strokeColor(C.ruleSoft).lineWidth(0.5).stroke();
     sumCols.forEach((s, i) => {
       if (i > 0) {
         doc
-          .moveTo(left + i * sumW, sumY + 16)
-          .lineTo(left + i * sumW, sumY + 36)
+          .moveTo(left + i * sumW, sumY + 14)
+          .lineTo(left + i * sumW, sumY + 32)
           .strokeColor(C.ruleSoft)
-          .lineWidth(0.5)
+          .lineWidth(0.4)
           .stroke();
       }
       doc
         .font('Helvetica-Bold')
-        .fontSize(10)
+        .fontSize(9)
         .fillColor(C.ink)
-        .text(s.value, left + i * sumW + 6, sumY + 21, {
-          width: sumW - 12,
+        .text(s.value, left + i * sumW + 4, sumY + 18, {
+          width: sumW - 8,
           align: 'right',
           lineBreak: false,
         });
     });
-    doc.y = sumY + 46;
+    doc.y = sumY + 40;
 
-    // Ledger section title
     doc
       .font('Helvetica-Bold')
       .fontSize(9)
       .fillColor(C.navy)
-      .text('Statement lines', left, doc.y, { width: pageWidth });
+      .text('Statement lines', left, doc.y, { width: pageWidth, lineBreak: false });
+    doc.y += 11;
     doc
       .font('Helvetica')
-      .fontSize(7.5)
+      .fontSize(7)
       .fillColor(C.mute)
       .text(
         pdfSafe(
           `Running balance = opening + cumulative (debit - credit).  Lines: ${lines.length.toLocaleString()}`
         ),
         left,
-        doc.y + 2,
-        { width: pageWidth }
+        doc.y,
+        { width: pageWidth, lineBreak: false }
       );
-    doc.moveDown(0.55);
+    doc.y += 12;
 
     drawTableHeader();
 
-    // Opening row
+    // Opening
     ensureSpace(rowH + 2);
     {
       const y = doc.y;
       doc.rect(left, y, pageWidth, rowH).fill(C.tint);
-      doc.fillColor(C.slate).font('Helvetica-Oblique').fontSize(8);
-      let x = left + 4;
+      let x = left + 3;
       cellText(doc, ymd(from) === '-' ? '' : ymd(from), x, y + 3, {
-        width: cols[0].w - 8,
-        height: 11,
-        fontSize: 8,
+        width: cols[0].w - 6,
+        fontSize: 7.5,
+        font: 'Helvetica-Oblique',
       });
       x += cols[0].w;
       cellText(doc, 'Opening balance', x, y + 3, {
-        width: cols[1].w + cols[2].w + cols[3].w - 8,
-        height: 11,
-        fontSize: 8,
+        width: cols[1].w + cols[2].w + cols[3].w - 6,
+        fontSize: 7.5,
+        font: 'Helvetica-Oblique',
       });
       x += cols[1].w + cols[2].w + cols[3].w + cols[4].w + cols[5].w;
-      doc.font('Helvetica-Bold');
       cellText(doc, money(opening), x, y + 3, {
-        width: cols[6].w - 8,
+        width: cols[6].w - 6,
         align: 'right',
-        height: 11,
-        fontSize: 8,
+        fontSize: 7.5,
+        font: 'Helvetica-Bold',
       });
       doc.y = y + rowH;
       doc
         .moveTo(left, doc.y)
         .lineTo(left + pageWidth, doc.y)
-        .strokeColor(C.rule)
+        .strokeColor(C.ruleSoft)
         .lineWidth(0.5)
         .stroke();
     }
 
     if (!lines.length) {
-      ensureSpace(48);
+      ensureSpace(40);
       const y = doc.y;
-      doc.rect(left, y, pageWidth, 40).strokeColor(C.ruleSoft).lineWidth(0.6).stroke();
+      doc.rect(left, y, pageWidth, 36).strokeColor(C.ruleSoft).lineWidth(0.6).stroke();
       doc
         .font('Helvetica')
         .fontSize(9)
         .fillColor(C.mute)
-        .text('No movements in the selected period.', left, y + 14, {
+        .text('No movements in the selected period.', left, y + 12, {
           width: pageWidth,
           align: 'center',
+          lineBreak: false,
         });
-      doc.y = y + 44;
+      doc.y = y + 40;
     } else {
       let rowIdx = 0;
       for (const line of lines) {
@@ -620,26 +717,22 @@ export async function buildAccountStatementPdf(
         if (rowIdx % 2 === 1) {
           doc.rect(left, y, pageWidth, rowH).fill(C.tint);
         }
-        doc.fillColor(C.ink).font('Helvetica').fontSize(7.5);
-        let x = left + 4;
-        const cells = [
-          line.date,
-          line.doc,
-          line.ref,
-          line.note,
-          line.debit ? money(line.debit) : '',
-          line.credit ? money(line.credit) : '',
-          money(line.balance),
+        let x = left + 3;
+        const cells: Array<{ t: string; font?: string }> = [
+          { t: line.date },
+          { t: line.doc },
+          { t: line.ref },
+          { t: line.note },
+          { t: line.debit ? money(line.debit) : '' },
+          { t: line.credit ? money(line.credit) : '' },
+          { t: money(line.balance), font: 'Helvetica-Bold' },
         ];
         cols.forEach((c, i) => {
-          const bold = i === 6;
-          if (bold) doc.font('Helvetica-Bold');
-          else doc.font('Helvetica');
-          cellText(doc, cells[i], x, y + 3, {
-            width: c.w - 8,
+          cellText(doc, cells[i].t, x, y + 3, {
+            width: c.w - 6,
             align: c.align || 'left',
-            height: 11,
             fontSize: 7.5,
+            font: cells[i].font || 'Helvetica',
           });
           x += c.w;
         });
@@ -648,50 +741,54 @@ export async function buildAccountStatementPdf(
           .moveTo(left, doc.y)
           .lineTo(left + pageWidth, doc.y)
           .strokeColor(C.ruleSoft)
-          .lineWidth(0.4)
+          .lineWidth(0.35)
           .stroke();
         rowIdx += 1;
       }
     }
 
-    // Closing totals row
-    ensureSpace(rowH + 8);
+    ensureSpace(rowH + 6);
     {
       const y = doc.y + 2;
-      doc.rect(left, y, pageWidth, rowH + 2).fill(C.navy);
-      doc.fillColor(C.white).font('Helvetica-Bold').fontSize(8);
-      let x = left + 4;
-      cellText(doc, 'Period totals / closing', x, y + 4, {
-        width: cols[0].w + cols[1].w + cols[2].w + cols[3].w - 8,
-        height: 11,
-        fontSize: 8,
+      doc.rect(left, y, pageWidth, rowH).fill(C.headerBg);
+      doc
+        .moveTo(left, y + rowH)
+        .lineTo(left + pageWidth, y + rowH)
+        .strokeColor(C.rule)
+        .lineWidth(0.7)
+        .stroke();
+      let x = left + 3;
+      cellText(doc, 'Period totals / closing', x, y + 3, {
+        width: cols[0].w + cols[1].w + cols[2].w + cols[3].w - 6,
+        fontSize: 7.5,
+        font: 'Helvetica-Bold',
       });
       x += cols[0].w + cols[1].w + cols[2].w + cols[3].w;
-      cellText(doc, money(periodDebit), x, y + 4, {
-        width: cols[4].w - 8,
+      cellText(doc, money(periodDebit), x, y + 3, {
+        width: cols[4].w - 6,
         align: 'right',
-        height: 11,
-        fontSize: 8,
+        fontSize: 7.5,
+        font: 'Helvetica-Bold',
       });
       x += cols[4].w;
-      cellText(doc, money(periodCredit), x, y + 4, {
-        width: cols[5].w - 8,
+      cellText(doc, money(periodCredit), x, y + 3, {
+        width: cols[5].w - 6,
         align: 'right',
-        height: 11,
-        fontSize: 8,
+        fontSize: 7.5,
+        font: 'Helvetica-Bold',
       });
       x += cols[5].w;
-      cellText(doc, money(closing), x, y + 4, {
-        width: cols[6].w - 8,
+      cellText(doc, money(closing), x, y + 3, {
+        width: cols[6].w - 6,
         align: 'right',
-        height: 11,
-        fontSize: 8,
+        fontSize: 7.5,
+        font: 'Helvetica-Bold',
       });
-      doc.y = y + rowH + 6;
+      doc.y = y + rowH + 4;
     }
 
     if (movements.totalCount > lines.length) {
-      doc.moveDown(0.3);
+      doc.y += 4;
       doc
         .font('Helvetica')
         .fontSize(8)
@@ -706,7 +803,6 @@ export async function buildAccountStatementPdf(
         );
     }
 
-    // Footers on all pages
     const range = doc.bufferedPageRange();
     for (let i = 0; i < range.count; i++) {
       doc.switchToPage(range.start + i);
