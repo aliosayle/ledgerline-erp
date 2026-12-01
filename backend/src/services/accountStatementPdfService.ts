@@ -26,7 +26,7 @@ const C = {
   headerBg: '#f3f4f6', // light gray only — not ink-heavy
 };
 
-/** ~0.5" margins. */
+/** ~0.5" margins → A4 content width ≈ 523.28pt (595.28 - 72). */
 const MARGIN = 36;
 const FOOTER_H = 28;
 
@@ -78,18 +78,21 @@ const ROW_PAD_Y = 3;
 
 /**
  * Date | Doc/Ref | Description | Debit | Credit | Balance
- * Description gets all leftover width after fixed mins.
+ * Columns always sum exactly to pageWidth (full margin-to-margin).
+ * Description is leftover after tight fixed mins — widest by far.
  */
 function buildColumns(pageWidth: number): Col[] {
-  // Measured at BODY_PT Helvetica — amounts/dates never truncated.
-  const dateW = 50;
-  const docRefW = 72; // "Payment" + ref underneath
-  const debitW = 66;
-  const creditW = 66;
-  const balanceW = 68;
+  // Tight floors at BODY_PT Helvetica (never truncate dates/amounts):
+  // "2026-02-01"≈41, "Payment"≈31, money≈63, bold "-1,399,413,184.52"≈65.
+  const dateW = 48;
+  const docRefW = 64;
+  const debitW = 64;
+  const creditW = 64;
+  const balanceW = 66;
   const fixed = dateW + docRefW + debitW + creditW + balanceW;
-  const noteW = Math.max(200, pageWidth - fixed);
-  return [
+  // Exact leftover — no Math.max that could overflow pageWidth.
+  const noteW = Math.max(1, pageWidth - fixed);
+  const cols: Col[] = [
     { key: 'date', label: 'Date', w: dateW },
     { key: 'docRef', label: 'Doc / Ref', w: docRefW },
     { key: 'note', label: 'Description', w: noteW },
@@ -97,6 +100,12 @@ function buildColumns(pageWidth: number): Col[] {
     { key: 'credit', label: 'Credit', w: creditW, align: 'right' },
     { key: 'balance', label: 'Balance', w: balanceW, align: 'right' },
   ];
+  // Absorb float rounding into Description so edges stay flush with letterhead/filter.
+  const sum = cols.reduce((s, c) => s + c.w, 0);
+  if (Math.abs(sum - pageWidth) > 0.01) {
+    cols[2].w = Math.max(1, cols[2].w + (pageWidth - sum));
+  }
+  return cols;
 }
 
 /** Soft clip for identity/header chrome only — never used on Description. */
@@ -600,9 +609,17 @@ export async function buildAccountStatementPdf(
     doc.on('error', reject);
 
     const left = doc.page.margins.left;
+    // Full printable content width (letterhead rule, filter strip, summary, ledger share this).
     const pageWidth = doc.page.width - left - doc.page.margins.right;
     const contentBottom = () => doc.page.height - doc.page.margins.bottom - FOOTER_H;
     const cols = buildColumns(pageWidth);
+    // Sanity: table columns must fill pageWidth with no internal horizontal gutter.
+    const colSum = cols.reduce((s, c) => s + c.w, 0);
+    if (Math.abs(colSum - pageWidth) > 0.5) {
+      throw new Error(
+        `Statement column width mismatch: sum=${colSum} contentWidth=${pageWidth}`
+      );
+    }
     const singleRowH = ROW_PAD_Y * 2 + BODY_LH;
     const headerRowH = 16;
     const contMeta = { code, name, period: periodLabel };
@@ -626,12 +643,20 @@ export async function buildAccountStatementPdf(
     const drawTableHeader = () => {
       const y = doc.y;
       doc.rect(left, y, pageWidth, headerRowH).fill(C.headerBg);
-      doc
-        .moveTo(left, y + headerRowH)
-        .lineTo(left + pageWidth, y + headerRowH)
-        .strokeColor(C.rule)
-        .lineWidth(0.7)
-        .stroke();
+      // Outer frame flush with letterhead rule / filter strip (full content width).
+      doc.rect(left, y, pageWidth, headerRowH).strokeColor(C.rule).lineWidth(0.7).stroke();
+      let xCol = left;
+      for (let i = 0; i < cols.length; i++) {
+        if (i > 0) {
+          doc
+            .moveTo(xCol, y)
+            .lineTo(xCol, y + headerRowH)
+            .strokeColor(C.ruleSoft)
+            .lineWidth(0.35)
+            .stroke();
+        }
+        xCol += cols[i].w;
+      }
       let x = left + 3;
       for (const c of cols) {
         cellText(doc, c.label, x, y + 4, {
@@ -748,6 +773,7 @@ export async function buildAccountStatementPdf(
       { label: 'Closing balance', value: money(closing) },
     ];
     const sumW = pageWidth / 4;
+    const sumH = 32;
     doc.rect(left, sumY, pageWidth, 14).fill(C.headerBg);
     sumCols.forEach((s, i) => {
       doc
@@ -760,12 +786,11 @@ export async function buildAccountStatementPdf(
           lineBreak: false,
         });
     });
-    doc.rect(left, sumY + 14, pageWidth, 18).strokeColor(C.ruleSoft).lineWidth(0.5).stroke();
     sumCols.forEach((s, i) => {
       if (i > 0) {
         doc
-          .moveTo(left + i * sumW, sumY + 14)
-          .lineTo(left + i * sumW, sumY + 32)
+          .moveTo(left + i * sumW, sumY)
+          .lineTo(left + i * sumW, sumY + sumH)
           .strokeColor(C.ruleSoft)
           .lineWidth(0.4)
           .stroke();
@@ -780,7 +805,9 @@ export async function buildAccountStatementPdf(
           lineBreak: false,
         });
     });
-    doc.y = sumY + 40;
+    // Outer frame — same L/R x as letterhead rule + filter strip (full content width).
+    doc.rect(left, sumY, pageWidth, sumH).strokeColor(C.rule).lineWidth(0.6).stroke();
+    doc.y = sumY + sumH + 8;
 
     doc
       .font('Helvetica-Bold')
@@ -916,6 +943,15 @@ export async function buildAccountStatementPdf(
           .lineTo(left + pageWidth, doc.y)
           .strokeColor(C.ruleSoft)
           .lineWidth(0.35)
+          .stroke();
+        // Keep table L/R edges visible down the body (same x as letterhead/filter).
+        doc
+          .moveTo(left, y)
+          .lineTo(left, doc.y)
+          .moveTo(left + pageWidth, y)
+          .lineTo(left + pageWidth, doc.y)
+          .strokeColor(C.ruleSoft)
+          .lineWidth(0.45)
           .stroke();
         rowIdx += 1;
       }
