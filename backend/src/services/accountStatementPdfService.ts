@@ -71,22 +71,27 @@ type Col = {
   align?: 'left' | 'right';
 };
 
+/** Body ledger type — 8pt keeps amounts readable while freeing Description width. */
+const BODY_PT = 8;
+const BODY_LH = 10; // line box for wrapped text
+const ROW_PAD_Y = 3;
+
 /**
- * Fixed floors for date + amounts so they never ellipsize;
- * remaining width goes mostly to Description, then Document/Reference.
+ * Fixed minimums for Date / Document / Reference / amounts;
+ * Description gets the majority of leftover width (~60%+).
  */
 function buildColumns(pageWidth: number): Col[] {
-  // Floors sized for "2026-02-01" and "9,999,999,999.99" at 7.5pt Helvetica.
-  const dateW = 56;
-  const debitW = 70;
-  const creditW = 70;
-  const balanceW = 74;
-  const fixed = dateW + debitW + creditW + balanceW;
-  const rest = Math.max(240, pageWidth - fixed);
-  // Give Description the lion's share of remaining width.
-  const docW = Math.floor(rest * 0.22);
-  const refW = Math.floor(rest * 0.2);
-  const noteW = rest - docW - refW;
+  // Fixed mins measured at BODY_PT Helvetica (amounts never truncated).
+  // "2026-02-01"≈41 (+pad), "Payment"≈31, money≈63, bold "-1,399,413,184.52"≈65.
+  const dateW = 50; // usable width must stay > ~41 after cell pad
+  const docW = 54;
+  const refW = 62;
+  const debitW = 66;
+  const creditW = 66;
+  const balanceW = 68;
+  const fixed = dateW + docW + refW + debitW + creditW + balanceW;
+  // Entire leftover → Description (majority / all of remaining width).
+  const noteW = Math.max(160, pageWidth - fixed);
   return [
     { key: 'date', label: 'Date', w: dateW },
     { key: 'doc', label: 'Document', w: docW },
@@ -120,6 +125,49 @@ function fitText(
   return lo <= 0 ? ell : raw.slice(0, lo) + ell;
 }
 
+/** Wrap to up to maxLines; ellipsis only on the last line if still overflowing. */
+function wrapLines(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  maxWidth: number,
+  fontSize: number,
+  font = 'Helvetica',
+  maxLines = 2
+): string[] {
+  const raw = pdfSafe(text).replace(/\s+/g, ' ').trim();
+  if (!raw) return [''];
+  doc.font(font).fontSize(fontSize);
+  if (doc.widthOfString(raw) <= maxWidth) return [raw];
+
+  const words = raw.split(' ');
+  const lines: string[] = [];
+  let cur = '';
+  for (let wi = 0; wi < words.length; wi++) {
+    const w = words[wi];
+    const trial = cur ? `${cur} ${w}` : w;
+    if (doc.widthOfString(trial) <= maxWidth) {
+      cur = trial;
+      continue;
+    }
+    if (cur) {
+      lines.push(cur);
+      cur = w;
+    } else {
+      // Word alone wider than column
+      lines.push(fitText(doc, w, maxWidth, fontSize, font));
+      cur = '';
+    }
+    if (lines.length === maxLines - 1) {
+      const rest = [cur, ...words.slice(wi + 1)].filter(Boolean).join(' ').trim();
+      lines.push(fitText(doc, rest || cur, maxWidth, fontSize, font));
+      return lines;
+    }
+    if (lines.length >= maxLines) return lines.slice(0, maxLines);
+  }
+  if (cur) lines.push(cur);
+  return lines.length ? lines.slice(0, maxLines) : [fitText(doc, raw, maxWidth, fontSize, font)];
+}
+
 function cellText(
   doc: PDFKit.PDFDocument,
   text: string,
@@ -133,7 +181,7 @@ function cellText(
     color?: string;
   }
 ) {
-  const fontSize = opts.fontSize ?? 7.5;
+  const fontSize = opts.fontSize ?? BODY_PT;
   const font = opts.font ?? 'Helvetica';
   // Always re-set fill color — PDFKit keeps the last rect fill (zebra tint) otherwise.
   const fitted = fitText(doc, text, opts.width, fontSize, font);
@@ -146,6 +194,34 @@ function cellText(
       align: opts.align || 'left',
       lineBreak: false,
     });
+}
+
+/** Draw up to 2 wrapped lines; returns height used. */
+function cellWrap(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  x: number,
+  y: number,
+  opts: {
+    width: number;
+    fontSize?: number;
+    font?: string;
+    color?: string;
+    maxLines?: number;
+  }
+) {
+  const fontSize = opts.fontSize ?? BODY_PT;
+  const font = opts.font ?? 'Helvetica';
+  const lines = wrapLines(doc, text, opts.width, fontSize, font, opts.maxLines ?? 2);
+  doc.fillColor(opts.color || C.ink).font(font).fontSize(fontSize);
+  lines.forEach((ln, i) => {
+    doc.text(ln, x, y + i * BODY_LH, {
+      width: opts.width,
+      align: 'left',
+      lineBreak: false,
+    });
+  });
+  return Math.max(1, lines.length) * BODY_LH;
 }
 
 async function openingBalanceBefore(
@@ -477,9 +553,17 @@ export async function buildAccountStatementPdf(
     const pageWidth = doc.page.width - left - doc.page.margins.right;
     const contentBottom = () => doc.page.height - doc.page.margins.bottom - FOOTER_H;
     const cols = buildColumns(pageWidth);
-    const rowH = 14;
+    const singleRowH = ROW_PAD_Y * 2 + BODY_LH;
     const headerRowH = 16;
     const contMeta = { code, name, period: periodLabel };
+    const noteIdx = cols.findIndex((c) => c.key === 'note');
+    const docIdx = cols.findIndex((c) => c.key === 'doc');
+    const refIdx = cols.findIndex((c) => c.key === 'ref');
+
+    const measureWrapH = (text: string, colW: number) => {
+      const lines = wrapLines(doc, text, colW - 6, BODY_PT, 'Helvetica', 2);
+      return ROW_PAD_Y * 2 + Math.max(1, lines.length) * BODY_LH;
+    };
 
     const drawTableHeader = () => {
       const y = doc.y;
@@ -663,30 +747,34 @@ export async function buildAccountStatementPdf(
     drawTableHeader();
 
     // Opening
-    ensureSpace(rowH + 2);
+    ensureSpace(singleRowH + 2);
     {
       const y = doc.y;
-      doc.rect(left, y, pageWidth, rowH).fill(C.tint);
+      doc.rect(left, y, pageWidth, singleRowH).fill(C.tint);
       let x = left + 3;
-      cellText(doc, ymd(from) === '-' ? '' : ymd(from), x, y + 3, {
+      cellText(doc, ymd(from) === '-' ? '' : ymd(from), x, y + ROW_PAD_Y, {
         width: cols[0].w - 6,
-        fontSize: 7.5,
+        fontSize: BODY_PT,
         font: 'Helvetica-Oblique',
       });
       x += cols[0].w;
-      cellText(doc, 'Opening balance', x, y + 3, {
+      cellText(doc, 'Opening balance', x, y + ROW_PAD_Y, {
         width: cols[1].w + cols[2].w + cols[3].w - 6,
-        fontSize: 7.5,
+        fontSize: BODY_PT,
         font: 'Helvetica-Oblique',
       });
       x += cols[1].w + cols[2].w + cols[3].w + cols[4].w + cols[5].w;
-      cellText(doc, money(opening), x, y + 3, {
-        width: cols[6].w - 6,
-        align: 'right',
-        fontSize: 7.5,
-        font: 'Helvetica-Bold',
-      });
-      doc.y = y + rowH;
+      // Amounts: never ellipsize — column floors sized for full money() strings.
+      doc
+        .fillColor(C.ink)
+        .font('Helvetica-Bold')
+        .fontSize(BODY_PT)
+        .text(money(opening), x, y + ROW_PAD_Y, {
+          width: cols[6].w - 6,
+          align: 'right',
+          lineBreak: false,
+        });
+      doc.y = y + singleRowH;
       doc
         .moveTo(left, doc.y)
         .lineTo(left + pageWidth, doc.y)
@@ -712,29 +800,69 @@ export async function buildAccountStatementPdf(
     } else {
       let rowIdx = 0;
       for (const line of lines) {
+        const hNote = measureWrapH(line.note, cols[noteIdx].w);
+        const hDoc = measureWrapH(line.doc, cols[docIdx].w);
+        const hRef = measureWrapH(line.ref, cols[refIdx].w);
+        const rowH = Math.max(singleRowH, hNote, hDoc, hRef);
         ensureSpace(rowH + 1);
         const y = doc.y;
         if (rowIdx % 2 === 1) {
           doc.rect(left, y, pageWidth, rowH).fill(C.tint);
         }
         let x = left + 3;
-        const cells: Array<{ t: string; font?: string }> = [
-          { t: line.date },
-          { t: line.doc },
-          { t: line.ref },
-          { t: line.note },
-          { t: line.debit ? money(line.debit) : '' },
-          { t: line.credit ? money(line.credit) : '' },
-          { t: money(line.balance), font: 'Helvetica-Bold' },
-        ];
-        cols.forEach((c, i) => {
-          cellText(doc, cells[i].t, x, y + 3, {
-            width: c.w - 6,
-            align: c.align || 'left',
-            fontSize: 7.5,
-            font: cells[i].font || 'Helvetica',
+        // Date (single line, never ellipsize)
+        doc
+          .fillColor(C.ink)
+          .font('Helvetica')
+          .fontSize(BODY_PT)
+          .text(line.date, x, y + ROW_PAD_Y, {
+            width: cols[0].w - 6,
+            lineBreak: false,
           });
-          x += c.w;
+        x += cols[0].w;
+        // Document — wrap up to 2 lines
+        cellWrap(doc, line.doc, x, y + ROW_PAD_Y, {
+          width: cols[1].w - 6,
+          fontSize: BODY_PT,
+          maxLines: 2,
+        });
+        x += cols[1].w;
+        // Reference — wrap up to 2 lines
+        cellWrap(doc, line.ref, x, y + ROW_PAD_Y, {
+          width: cols[2].w - 6,
+          fontSize: BODY_PT,
+          maxLines: 2,
+        });
+        x += cols[2].w;
+        // Description — majority width, wrap 2 lines (prefer wrap over ellipsis)
+        cellWrap(doc, line.note, x, y + ROW_PAD_Y, {
+          width: cols[3].w - 6,
+          fontSize: BODY_PT,
+          maxLines: 2,
+        });
+        x += cols[3].w;
+        // Amounts — full strings, no fitText/ellipsis
+        const amtY = y + ROW_PAD_Y;
+        doc
+          .fillColor(C.ink)
+          .font('Helvetica')
+          .fontSize(BODY_PT)
+          .text(line.debit ? money(line.debit) : '', x, amtY, {
+            width: cols[4].w - 6,
+            align: 'right',
+            lineBreak: false,
+          });
+        x += cols[4].w;
+        doc.text(line.credit ? money(line.credit) : '', x, amtY, {
+          width: cols[5].w - 6,
+          align: 'right',
+          lineBreak: false,
+        });
+        x += cols[5].w;
+        doc.font('Helvetica-Bold').text(money(line.balance), x, amtY, {
+          width: cols[6].w - 6,
+          align: 'right',
+          lineBreak: false,
         });
         doc.y = y + rowH;
         doc
@@ -747,44 +875,45 @@ export async function buildAccountStatementPdf(
       }
     }
 
-    ensureSpace(rowH + 6);
+    ensureSpace(singleRowH + 6);
     {
       const y = doc.y + 2;
-      doc.rect(left, y, pageWidth, rowH).fill(C.headerBg);
+      doc.rect(left, y, pageWidth, singleRowH).fill(C.headerBg);
       doc
-        .moveTo(left, y + rowH)
-        .lineTo(left + pageWidth, y + rowH)
+        .moveTo(left, y + singleRowH)
+        .lineTo(left + pageWidth, y + singleRowH)
         .strokeColor(C.rule)
         .lineWidth(0.7)
         .stroke();
       let x = left + 3;
-      cellText(doc, 'Period totals / closing', x, y + 3, {
+      cellText(doc, 'Period totals / closing', x, y + ROW_PAD_Y, {
         width: cols[0].w + cols[1].w + cols[2].w + cols[3].w - 6,
-        fontSize: 7.5,
+        fontSize: BODY_PT,
         font: 'Helvetica-Bold',
       });
       x += cols[0].w + cols[1].w + cols[2].w + cols[3].w;
-      cellText(doc, money(periodDebit), x, y + 3, {
-        width: cols[4].w - 6,
-        align: 'right',
-        fontSize: 7.5,
-        font: 'Helvetica-Bold',
-      });
+      doc
+        .fillColor(C.ink)
+        .font('Helvetica-Bold')
+        .fontSize(BODY_PT)
+        .text(money(periodDebit), x, y + ROW_PAD_Y, {
+          width: cols[4].w - 6,
+          align: 'right',
+          lineBreak: false,
+        });
       x += cols[4].w;
-      cellText(doc, money(periodCredit), x, y + 3, {
+      doc.text(money(periodCredit), x, y + ROW_PAD_Y, {
         width: cols[5].w - 6,
         align: 'right',
-        fontSize: 7.5,
-        font: 'Helvetica-Bold',
+        lineBreak: false,
       });
       x += cols[5].w;
-      cellText(doc, money(closing), x, y + 3, {
+      doc.text(money(closing), x, y + ROW_PAD_Y, {
         width: cols[6].w - 6,
         align: 'right',
-        fontSize: 7.5,
-        font: 'Helvetica-Bold',
+        lineBreak: false,
       });
-      doc.y = y + rowH + 4;
+      doc.y = y + singleRowH + 4;
     }
 
     if (movements.totalCount > lines.length) {
