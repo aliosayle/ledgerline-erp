@@ -24,6 +24,7 @@ function modeFor(scopes: ScopeRow[], entityType: string): 'all' | 'include' | 'n
   const rows = scopes.filter((s) => s.entityType === entityType && !s.pageResource);
   if (!rows.length) return 'none';
   if (rows.some((r) => r.scopeMode === 'all')) return 'all';
+  // Any include / include_subtree row (even mid-edit) means Selected.
   return 'include';
 }
 
@@ -35,12 +36,32 @@ function masterKindFor(entityType: EntityKind): 'jobs' | 'departments' | 'contac
 }
 
 export function EntityScopePicker({ entityType, label, scopes, onChange }: Props) {
-  const mode = modeFor(scopes, entityType);
+  const derivedMode = modeFor(scopes, entityType);
+  /**
+   * Sticky Selected draft: switching All→Selected used to drop the `all` row and leave
+   * zero includes, so modeFor snapped back to None. Keep UI on Selected until All/None.
+   */
+  const [forceInclude, setForceInclude] = useState(false);
+  const mode: 'all' | 'include' | 'none' = forceInclude ? 'include' : derivedMode;
+
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<Hit[]>([]);
   const [searching, setSearching] = useState(false);
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [subtreeIds, setSubtreeIds] = useState<Set<string>>(new Set());
+
+  // Reset draft when switching entity picker instance.
+  useEffect(() => {
+    setForceInclude(false);
+    setQ('');
+    setHits([]);
+    setLabels({});
+  }, [entityType]);
+
+  // Once real include rows exist, draft flag is redundant.
+  useEffect(() => {
+    if (derivedMode === 'include') setForceInclude(false);
+  }, [derivedMode]);
 
   const selectedIds = useMemo(() => {
     return new Set(
@@ -74,15 +95,23 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
   const setMode = (m: 'all' | 'include' | 'none') => {
     const others = scopes.filter((s) => s.entityType !== entityType || s.pageResource);
     if (m === 'none') {
+      setForceInclude(false);
       onChange(others);
       return;
     }
     if (m === 'all') {
+      setForceInclude(false);
       onChange([...others, { entityType, scopeMode: 'all', entityId: null }]);
       return;
     }
+    // Selected: keep any existing include rows; strip `all`. Stay on Selected even if empty.
+    setForceInclude(true);
     const includes = scopes.filter(
-      (s) => s.entityType === entityType && s.scopeMode !== 'all' && !s.pageResource
+      (s) =>
+        s.entityType === entityType &&
+        s.scopeMode !== 'all' &&
+        !s.pageResource &&
+        s.entityId
     );
     onChange([...others, ...includes]);
   };
@@ -97,6 +126,8 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
         entityId: id,
       });
     }
+    // Keep Selected UI even after Clear (empty allowlist = fail-closed until Save).
+    if (!ids.size) setForceInclude(true);
     onChange([...others, ...rows]);
   };
 
@@ -179,14 +210,16 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
       }
     } catch (e: any) {
       toast.error(e.message || 'Search failed');
+      setHits([]);
     } finally {
       setSearching(false);
     }
   }, [entityType, q]);
 
+  // Auto-search when entering Selected (including empty query → first page of hits).
   useEffect(() => {
     if (mode !== 'include') return;
-    const t = window.setTimeout(() => void search(), 250);
+    const t = window.setTimeout(() => void search(), 200);
     return () => window.clearTimeout(t);
   }, [q, mode, search]);
 
@@ -208,8 +241,24 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
         }
       } else if (entityType === 'site') {
         for (const id of missing) next[id] = id;
-      } else {
+      } else if (entityType === 'stock_item') {
         for (const id of missing) next[id] = id.slice(0, 8);
+      } else {
+        const kind = masterKindFor(entityType);
+        if (kind) {
+          try {
+            const res = await apiService.getMasters(kind);
+            const byId = new Map((res.data || []).map((d: any) => [d.id, d]));
+            for (const id of missing) {
+              const d = byId.get(id);
+              next[id] = d ? `${d.code || ''} — ${d.name || ''}` : id.slice(0, 8);
+            }
+          } catch {
+            for (const id of missing) next[id] = id.slice(0, 8);
+          }
+        } else {
+          for (const id of missing) next[id] = id.slice(0, 8);
+        }
       }
       setLabels((prev) => ({ ...prev, ...next }));
     })();
@@ -313,8 +362,13 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
                 )}
               </div>
             ))}
-            {!hits.length && (
-              <div className="px-2 py-3 text-slate-400">Type to search…</div>
+            {!hits.length && !searching && (
+              <div className="px-2 py-3 text-slate-400">
+                {q.trim() ? 'No matches' : 'Loading… type to filter'}
+              </div>
+            )}
+            {searching && !hits.length && (
+              <div className="px-2 py-3 text-slate-400">Searching…</div>
             )}
           </div>
 
@@ -326,6 +380,12 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
                 .map((id) => labels[id] || id.slice(0, 8))
                 .join('; ')}
               {selectedIds.size > 12 ? ` (+${selectedIds.size - 12} more)` : ''}
+            </div>
+          )}
+          {!selectedIds.size && (
+            <div className="text-[11px] text-amber-700">
+              No entities selected — fail-closed (empty lists / SCOPE_DENIED) until you pick some or
+              switch to All.
             </div>
           )}
         </div>
