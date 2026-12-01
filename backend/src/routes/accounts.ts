@@ -17,17 +17,27 @@ import { asyncHandler } from '../middleware/errorHandler';
 import {
   assertEntityInScope,
   resolveAccountScopeIds,
+  resolveAccountScopeIdsForPurpose,
   scopeDeniedError,
+  type AccountScopePurpose,
 } from '../services/effectiveAccessService';
 
 const router = Router();
 router.use(authenticateToken);
 
+function purposeFromQuery(req: AuthRequest): AccountScopePurpose {
+  const raw = typeof req.query.scope === 'string' ? req.query.scope : 'view';
+  return raw === 'transact' ? 'transact' : 'view';
+}
+
 router.get(
   '/',
   requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
-    const allowed = req.access ? await resolveAccountScopeIds(req.access) : new Set<string>();
+    const purpose = purposeFromQuery(req);
+    const allowed = req.access
+      ? await resolveAccountScopeIdsForPurpose(req.access, purpose)
+      : new Set<string>();
     res.json({ success: true, data: await listAccounts({ allowedAccountIds: allowed }) });
   })
 );
@@ -36,7 +46,10 @@ router.get(
   '/search',
   requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
-    const allowed = req.access ? await resolveAccountScopeIds(req.access) : new Set<string>();
+    const purpose = purposeFromQuery(req);
+    const allowed = req.access
+      ? await resolveAccountScopeIdsForPurpose(req.access, purpose)
+      : new Set<string>();
     const data = await searchAccounts({
       q: typeof req.query.q === 'string' ? req.query.q : '',
       limit: req.query.limit ? Number(req.query.limit) : 40,

@@ -17,6 +17,7 @@ import {
 } from '../services/effectiveAccessService';
 import {
   assertAccountsInScope,
+  assertAccountsTransactInScope,
   assertDocMasterFieldsInScope,
   voucherAccountIds,
 } from '../utils/scopeAssert';
@@ -66,7 +67,12 @@ router.post(
   '/',
   requirePermission('vouchers:create'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
-    await assertAccountsInScope(req.access, voucherAccountIds(req.body));
+    // Party must be in transact scope; cash/contra use view scope (company banks).
+    const party = req.body?.partyAccountId ? [String(req.body.partyAccountId)] : [];
+    const all = voucherAccountIds(req.body);
+    const nonParty = all.filter((id) => !party.includes(id));
+    await assertAccountsTransactInScope(req.access, party);
+    await assertAccountsInScope(req.access, nonParty);
     await assertDocMasterFieldsInScope(req.access, req.body);
     const row = await createVoucher(req.body, req.user?.id);
     await writeAuditLog({
@@ -87,7 +93,11 @@ router.put(
   '/:id',
   requirePermission('vouchers:edit'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
-    await assertAccountsInScope(req.access, voucherAccountIds(req.body));
+    const party = req.body?.partyAccountId ? [String(req.body.partyAccountId)] : [];
+    const all = voucherAccountIds(req.body);
+    const nonParty = all.filter((id) => !party.includes(id));
+    await assertAccountsTransactInScope(req.access, party);
+    await assertAccountsInScope(req.access, nonParty);
     await assertDocMasterFieldsInScope(req.access, req.body);
     const row = await updateVoucher(req.params.id, req.body);
     res.json({ success: true, data: row });
@@ -100,11 +110,13 @@ router.post(
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const existing = await getVoucherById(req.params.id);
     if (existing && req.access) {
-      await assertAccountsInScope(req.access, [
-        existing.partyAccountId,
-        existing.cashAccountId,
-        existing.cashAccount2Id,
-      ].filter(Boolean) as string[]);
+      if (existing.partyAccountId) {
+        await assertAccountsTransactInScope(req.access, [existing.partyAccountId]);
+      }
+      await assertAccountsInScope(
+        req.access,
+        [existing.cashAccountId, existing.cashAccount2Id].filter(Boolean) as string[]
+      );
     }
     const row = await postVoucher(req.params.id, req.user?.username || req.user?.id);
     res.json({ success: true, data: row });

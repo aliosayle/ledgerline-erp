@@ -12,7 +12,10 @@ import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 import { requireSalesDocVerb } from '../utils/formPermissions';
-import { assertDocMasterFieldsInScope } from '../utils/scopeAssert';
+import {
+  assertAccountsTransactInScope,
+  assertDocMasterFieldsInScope,
+} from '../utils/scopeAssert';
 
 const router = Router();
 router.use(authenticateToken);
@@ -50,6 +53,9 @@ router.post(
   '/',
   requireSalesDocVerb('create', 'body'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (req.body?.customerAccountId) {
+      await assertAccountsTransactInScope(req.access, [String(req.body.customerAccountId)]);
+    }
     await assertDocMasterFieldsInScope(req.access, req.body);
     const row = await createSalesOrder(req.body, req.user?.id);
     await writeAuditLog({
@@ -71,6 +77,9 @@ router.put(
   '/:id',
   requireSalesDocVerb('edit', 'existing'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (req.body?.customerAccountId) {
+      await assertAccountsTransactInScope(req.access, [String(req.body.customerAccountId)]);
+    }
     await assertDocMasterFieldsInScope(req.access, req.body);
     const row = await updateSalesOrder(req.params.id, req.body);
     await writeAuditLog({

@@ -1,6 +1,8 @@
 import type { EffectiveAccess } from '../services/effectiveAccessService';
 import {
   assertEntityInScope,
+  resolveAccountScopeIds,
+  resolveAccountTransactScopeIds,
   resolveMasterScopeNames,
   resolveSiteScopeCodes,
   resolveStockItemScopeCodes,
@@ -36,6 +38,7 @@ export function journalAccountIds(body: any): string[] {
   return [...new Set(ids)];
 }
 
+/** CoA / browse allowlist (`account` view scope). */
 export async function assertAccountsInScope(
   access: EffectiveAccess | undefined,
   accountIds: string[],
@@ -45,6 +48,37 @@ export async function assertAccountsInScope(
   for (const id of accountIds) {
     const ok = await assertEntityInScope(access, 'account', id, pageResource);
     if (!ok) throw scopeDeniedError(`Account out of scope (${id})`);
+  }
+}
+
+/**
+ * Create/post party allowlist (`account_transact`, legacy fallback to `account`).
+ * Use for voucher/journal/SO/PO party (and journal lines), not for CoA browse.
+ */
+export async function assertAccountsTransactInScope(
+  access: EffectiveAccess | undefined,
+  accountIds: string[],
+  pageResource?: string | null
+): Promise<void> {
+  if (!access || !accountIds.length) return;
+  const allowed = await resolveAccountTransactScopeIds(access, pageResource);
+  if (allowed === null) return;
+  for (const id of accountIds) {
+    if (!allowed.has(id)) throw scopeDeniedError(`Account not allowed for create/post (${id})`);
+  }
+}
+
+/** View-scope check helper (explicit). */
+export async function assertAccountsViewInScope(
+  access: EffectiveAccess | undefined,
+  accountIds: string[],
+  pageResource?: string | null
+): Promise<void> {
+  if (!access || !accountIds.length) return;
+  const allowed = await resolveAccountScopeIds(access, pageResource);
+  if (allowed === null) return;
+  for (const id of accountIds) {
+    if (!allowed.has(id)) throw scopeDeniedError(`Account out of view scope (${id})`);
   }
 }
 

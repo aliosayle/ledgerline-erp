@@ -123,7 +123,13 @@ export function JournalsPage({
         byKey: async (key: string) => (await apiService.getAccount(String(key))).data,
         load: async (opts) => {
           const q = String(opts.searchValue ?? '').trim();
-          return (await apiService.searchAccounts(q, { limit: 40, postableOnly: true })).data;
+          return (
+            await apiService.searchAccounts(q, {
+              limit: 40,
+              postableOnly: true,
+              scope: 'transact',
+            })
+          ).data;
         },
       }),
     []

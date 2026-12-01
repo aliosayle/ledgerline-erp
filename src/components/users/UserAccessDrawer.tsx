@@ -250,12 +250,19 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
           ) : tab === 'scopes' ? (
             <div className="space-y-3">
               <div className="text-xs text-slate-500">
-                Global entity scopes. Empty (None) = fail closed. Selected supports search, bulk add,
-                and account +children (include_subtree).
+                Empty (None) = fail closed. Account scopes are orthogonal: <strong>view</strong> gates
+                Chart of Accounts; <strong>create/post</strong> gates voucher/journal/SO/PO party.
+                If create/post is unset, it falls back to the view scope (legacy).
               </div>
               <EntityScopePicker
                 entityType="account"
-                label="Accounts"
+                label="Accounts — view (Chart of Accounts)"
+                scopes={scopes}
+                onChange={setScopes}
+              />
+              <EntityScopePicker
+                entityType="account_transact"
+                label="Accounts — create / post (party on vouchers & docs)"
                 scopes={scopes}
                 onChange={setScopes}
               />

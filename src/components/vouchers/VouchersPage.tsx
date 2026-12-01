@@ -233,6 +233,7 @@ export function VouchersPage({
     resetToolbarOptions,
   } = useErpGridLayout(storageKey, gridRef, true);
 
+  /** Party picker — create/post allowlist. */
   const accountStore = useMemo(
     () =>
       new CustomStore({
@@ -241,7 +242,33 @@ export function VouchersPage({
         byKey: async (key: string) => (await apiService.getAccount(String(key))).data,
         load: async (opts) => {
           const q = String(opts.searchValue ?? '').trim();
-          return (await apiService.searchAccounts(q, { limit: 40, postableOnly: true })).data;
+          return (
+            await apiService.searchAccounts(q, {
+              limit: 40,
+              postableOnly: true,
+              scope: 'transact',
+            })
+          ).data;
+        },
+      }),
+    []
+  );
+  /** Cash / contra — view (CoA) allowlist so company banks stay pickable. */
+  const cashAccountStore = useMemo(
+    () =>
+      new CustomStore({
+        key: 'id',
+        useDefaultSearch: false,
+        byKey: async (key: string) => (await apiService.getAccount(String(key))).data,
+        load: async (opts) => {
+          const q = String(opts.searchValue ?? '').trim();
+          return (
+            await apiService.searchAccounts(q, {
+              limit: 40,
+              postableOnly: true,
+              scope: 'view',
+            })
+          ).data;
         },
       }),
     []
@@ -885,7 +912,7 @@ export function VouchersPage({
               {field(
                 financialLabel,
                 <SelectBox
-                  dataSource={accountStore}
+                  dataSource={cashAccountStore}
                   value={form.cashAccountId || null}
                   valueExpr="id"
                   displayExpr={accountDisplay}
@@ -901,7 +928,7 @@ export function VouchersPage({
               {field(
                 `${financialLabel} 2`,
                 <SelectBox
-                  dataSource={accountStore}
+                  dataSource={cashAccountStore}
                   value={form.cashAccount2Id || null}
                   valueExpr="id"
                   displayExpr={accountDisplay}

@@ -10,7 +10,7 @@ import {
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
-import { assertAccountsInScope, journalAccountIds } from '../utils/scopeAssert';
+import { assertAccountsTransactInScope, journalAccountIds } from '../utils/scopeAssert';
 
 const router = Router();
 router.use(authenticateToken);
@@ -46,7 +46,7 @@ router.post(
   '/',
   requirePermission('journals:create'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
-    await assertAccountsInScope(req.access, journalAccountIds(req.body));
+    await assertAccountsTransactInScope(req.access, journalAccountIds(req.body));
     const row = await createJournal(req.body, req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,
@@ -66,7 +66,7 @@ router.put(
   '/:id',
   requirePermission('journals:edit'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
-    await assertAccountsInScope(req.access, journalAccountIds(req.body));
+    await assertAccountsTransactInScope(req.access, journalAccountIds(req.body));
     res.json({ success: true, data: await updateJournal(req.params.id, req.body) });
   })
 );

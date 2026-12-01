@@ -290,7 +290,11 @@ export function SalesOrderForm({
         },
         load: async (loadOptions) => {
           const q = String(loadOptions.searchValue ?? '').trim();
-          const res = await apiService.searchAccounts(q, { limit: 40, postableOnly: true });
+          const res = await apiService.searchAccounts(q, {
+            limit: 40,
+            postableOnly: true,
+            scope: 'transact',
+          });
           return res.data;
         },
       }),

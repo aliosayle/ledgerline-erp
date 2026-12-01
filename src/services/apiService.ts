@@ -160,13 +160,20 @@ class ApiService {
 
   searchAccounts(
     q: string,
-    opts?: { limit?: number; excludeId?: string | null; postableOnly?: boolean }
+    opts?: {
+      limit?: number;
+      excludeId?: string | null;
+      postableOnly?: boolean;
+      /** view = CoA browse; transact = create/post party picker */
+      scope?: 'view' | 'transact';
+    }
   ) {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     if (opts?.limit) params.set('limit', String(opts.limit));
     if (opts?.excludeId) params.set('excludeId', opts.excludeId);
     if (opts?.postableOnly) params.set('postableOnly', '1');
+    if (opts?.scope) params.set('scope', opts.scope);
     const qs = params.toString();
     return this.request<{ success: boolean; data: any[] }>(`/accounts/search${qs ? `?${qs}` : ''}`);
   }

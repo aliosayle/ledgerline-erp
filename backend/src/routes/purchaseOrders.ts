@@ -12,7 +12,10 @@ import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 import { requirePurchaseDocVerb } from '../utils/formPermissions';
-import { assertDocMasterFieldsInScope } from '../utils/scopeAssert';
+import {
+  assertAccountsTransactInScope,
+  assertDocMasterFieldsInScope,
+} from '../utils/scopeAssert';
 
 const router = Router();
 router.use(authenticateToken);
@@ -50,6 +53,9 @@ router.post(
   '/',
   requirePurchaseDocVerb('create', 'body'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (req.body?.supplierAccountId) {
+      await assertAccountsTransactInScope(req.access, [String(req.body.supplierAccountId)]);
+    }
     await assertDocMasterFieldsInScope(req.access, req.body);
     const row = await createPurchaseOrder(req.body, req.user?.id);
     await writeAuditLog({
@@ -70,6 +76,9 @@ router.put(
   '/:id',
   requirePurchaseDocVerb('edit', 'existing'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (req.body?.supplierAccountId) {
+      await assertAccountsTransactInScope(req.access, [String(req.body.supplierAccountId)]);
+    }
     await assertDocMasterFieldsInScope(req.access, req.body);
     res.json({ success: true, data: await updatePurchaseOrder(req.params.id, req.body) });
   })

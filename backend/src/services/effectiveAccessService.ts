@@ -1,7 +1,17 @@
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { expandPermissionAliases, permissionsSatisfy } from './permissionCatalog';
 
-export type EntityType = 'account' | 'stock_item' | 'department' | 'job' | 'site' | 'contact';
+export type EntityType =
+  | 'account'
+  | 'account_transact'
+  | 'stock_item'
+  | 'department'
+  | 'job'
+  | 'site'
+  | 'contact';
+
+/** Purpose for account allowlists (orthogonal view vs create/post). */
+export type AccountScopePurpose = 'view' | 'transact';
 
 export type EntityScopeResolved =
   | { mode: 'all' }
@@ -290,19 +300,12 @@ export async function resolveStockItemScopeCodes(
   return new Set(rows.map((r) => String(r.item_code || '').trim()).filter(Boolean));
 }
 
-/**
- * Expand include_subtree account ids to concrete account id set (evaluation-time).
- * Returns null when mode is 'all' (no filter). Empty set = fail closed.
- */
-export async function resolveAccountScopeIds(access: EffectiveAccess, pageResource?: string | null): Promise<Set<string> | null> {
-  if (access.isAdmin || access.permissions.has('admin:all')) return null;
-  const scope = getEntityScope(access, 'account', pageResource);
+async function expandAccountScopeIds(scope: EntityScopeResolved): Promise<Set<string> | null> {
   if (scope.mode === 'all') return null;
   if (scope.mode === 'none') return new Set();
 
   const allowed = new Set<string>(scope.ids);
   if (scope.subtrees.size) {
-    // Walk descendants via parent_id repeatedly (breadth-first).
     let frontier = [...scope.subtrees];
     for (const id of frontier) allowed.add(id);
     const seen = new Set(frontier);
@@ -322,6 +325,57 @@ export async function resolveAccountScopeIds(access: EffectiveAccess, pageResour
     }
   }
   return allowed;
+}
+
+/**
+ * Expand include_subtree account ids to concrete account id set (evaluation-time).
+ * Returns null when mode is 'all' (no filter). Empty set = fail closed.
+ * `account` entity rows = CoA view / browse allowlist.
+ */
+export async function resolveAccountScopeIds(
+  access: EffectiveAccess,
+  pageResource?: string | null
+): Promise<Set<string> | null> {
+  if (access.isAdmin || access.permissions.has('admin:all')) return null;
+  const scope = getEntityScope(access, 'account', pageResource);
+  return expandAccountScopeIds(scope);
+}
+
+function hasEntityScopeRows(
+  access: EffectiveAccess,
+  entityType: string,
+  pageResource?: string | null
+): boolean {
+  return access.scopes.some((s) => {
+    if (s.entityType !== entityType) return false;
+    if (pageResource) return s.pageResource == null || s.pageResource === pageResource;
+    return s.pageResource == null;
+  });
+}
+
+/**
+ * Accounts allowed for create/post/party pickers (`account_transact`).
+ * If no account_transact rows exist, falls back to view (`account`) for legacy users.
+ */
+export async function resolveAccountTransactScopeIds(
+  access: EffectiveAccess,
+  pageResource?: string | null
+): Promise<Set<string> | null> {
+  if (access.isAdmin || access.permissions.has('admin:all')) return null;
+  if (hasEntityScopeRows(access, 'account_transact', pageResource)) {
+    return expandAccountScopeIds(getEntityScope(access, 'account_transact', pageResource));
+  }
+  return resolveAccountScopeIds(access, pageResource);
+}
+
+/** Resolve account allowlist by purpose. */
+export async function resolveAccountScopeIdsForPurpose(
+  access: EffectiveAccess,
+  purpose: AccountScopePurpose = 'view',
+  pageResource?: string | null
+): Promise<Set<string> | null> {
+  if (purpose === 'transact') return resolveAccountTransactScopeIds(access, pageResource);
+  return resolveAccountScopeIds(access, pageResource);
 }
 
 /**
@@ -368,6 +422,11 @@ export async function assertEntityInScope(
   if (access.isAdmin) return true;
   if (entityType === 'account') {
     const ids = await resolveAccountScopeIds(access, pageResource);
+    if (ids === null) return true;
+    return ids.has(entityId);
+  }
+  if (entityType === 'account_transact') {
+    const ids = await resolveAccountTransactScopeIds(access, pageResource);
     if (ids === null) return true;
     return ids.has(entityId);
   }

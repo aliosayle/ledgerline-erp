@@ -9,7 +9,14 @@ export type ScopeRow = {
   pageResource?: string | null;
 };
 
-type EntityKind = 'account' | 'stock_item' | 'department' | 'job' | 'contact' | 'site';
+type EntityKind =
+  | 'account'
+  | 'account_transact'
+  | 'stock_item'
+  | 'department'
+  | 'job'
+  | 'contact'
+  | 'site';
 
 type Hit = { id: string; label: string; isHeader?: boolean };
 
@@ -155,8 +162,8 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
   const search = useCallback(async () => {
     setSearching(true);
     try {
-      if (entityType === 'account') {
-        const res = await apiService.searchAccounts(q, { limit: 80 });
+      if (entityType === 'account' || entityType === 'account_transact') {
+        const res = await apiService.searchAccounts(q, { limit: 80, scope: 'view' });
         setHits(
           (res.data || []).map((a: any) => ({
             id: a.id,
@@ -230,7 +237,7 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
     if (!missing.length) return;
     void (async () => {
       const next: Record<string, string> = {};
-      if (entityType === 'account') {
+      if (entityType === 'account' || entityType === 'account_transact') {
         for (const id of missing.slice(0, 40)) {
           try {
             const res = await apiService.getAccount(id);
@@ -350,7 +357,8 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
                 <span className="flex-1 truncate" title={h.label}>
                   {h.label}
                 </span>
-                {entityType === 'account' && selectedIds.has(h.id) && (
+                {(entityType === 'account' || entityType === 'account_transact') &&
+                  selectedIds.has(h.id) && (
                   <label className="inline-flex items-center gap-1 text-[10px] text-slate-600 shrink-0">
                     <input
                       type="checkbox"
