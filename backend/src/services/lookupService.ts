@@ -21,12 +21,16 @@ function isKind(v: string): v is LookupKind {
 /**
  * Lookup values from first-class voucher master tables (not document DISTINCT).
  */
-export async function listLookupValues(kind: string, q?: string | null) {
+export async function listLookupValues(
+  kind: string,
+  q?: string | null,
+  opts?: { allowedNames?: Set<string> | null }
+) {
   if (!isKind(kind)) {
     throw Object.assign(new Error('Unknown lookup kind'), { status: 400 });
   }
   await ensureVoucherMastersSchema();
-  return listMasterLookup(KIND_TO_MASTER[kind], q);
+  return listMasterLookup(KIND_TO_MASTER[kind], q, opts);
 }
 
 export { KINDS };

@@ -15,7 +15,11 @@ import {
   resolveAccountScopeIds,
   scopeDeniedError,
 } from '../services/effectiveAccessService';
-import { assertAccountsInScope, voucherAccountIds } from '../utils/scopeAssert';
+import {
+  assertAccountsInScope,
+  assertDocMasterFieldsInScope,
+  voucherAccountIds,
+} from '../utils/scopeAssert';
 
 const router = Router();
 router.use(authenticateToken);
@@ -63,6 +67,7 @@ router.post(
   requirePermission('vouchers:create'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertAccountsInScope(req.access, voucherAccountIds(req.body));
+    await assertDocMasterFieldsInScope(req.access, req.body);
     const row = await createVoucher(req.body, req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,
@@ -83,6 +88,7 @@ router.put(
   requirePermission('vouchers:edit'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertAccountsInScope(req.access, voucherAccountIds(req.body));
+    await assertDocMasterFieldsInScope(req.access, req.body);
     const row = await updateVoucher(req.params.id, req.body);
     res.json({ success: true, data: row });
   })

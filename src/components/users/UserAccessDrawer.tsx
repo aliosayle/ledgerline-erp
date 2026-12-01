@@ -271,6 +271,24 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
                 scopes={scopes}
                 onChange={setScopes}
               />
+              <EntityScopePicker
+                entityType="job"
+                label="Jobs"
+                scopes={scopes}
+                onChange={setScopes}
+              />
+              <EntityScopePicker
+                entityType="contact"
+                label="Contacts"
+                scopes={scopes}
+                onChange={setScopes}
+              />
+              <EntityScopePicker
+                entityType="site"
+                label="Sites"
+                scopes={scopes}
+                onChange={setScopes}
+              />
             </div>
           ) : (
             <div className="space-y-2">

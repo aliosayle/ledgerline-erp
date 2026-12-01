@@ -1,6 +1,8 @@
 import type { EffectiveAccess } from '../services/effectiveAccessService';
 import {
   assertEntityInScope,
+  resolveMasterScopeNames,
+  resolveSiteScopeCodes,
   resolveStockItemScopeCodes,
   scopeDeniedError,
 } from '../services/effectiveAccessService';
@@ -90,4 +92,65 @@ export async function assertStockItemCodeInScope(
   );
   if (!row) throw scopeDeniedError(`Stock item not found (${itemCode})`);
   await assertStockItemIdInScope(access, row.id, pageResource);
+}
+
+export async function assertMasterValueInScope(
+  access: EffectiveAccess | undefined,
+  entityType: 'department' | 'job' | 'contact',
+  value: string | null | undefined,
+  pageResource?: string | null
+): Promise<void> {
+  const raw = String(value || '').trim();
+  if (!access || !raw) return;
+  const allowed = await resolveMasterScopeNames(access, entityType, pageResource);
+  if (allowed === null) return;
+  if (!allowed.has(raw)) throw scopeDeniedError(`${entityType} out of scope (${raw})`);
+}
+
+/** Assert job / department / contact header fields from a document body. */
+export async function assertDocMasterFieldsInScope(
+  access: EffectiveAccess | undefined,
+  body: any,
+  pageResource?: string | null
+): Promise<void> {
+  if (!access || !body) return;
+  await assertMasterValueInScope(access, 'job', body.job, pageResource);
+  await assertMasterValueInScope(access, 'department', body.department, pageResource);
+  await assertMasterValueInScope(access, 'contact', body.contact, pageResource);
+}
+
+export async function assertSiteCodesInScope(
+  access: EffectiveAccess | undefined,
+  siteCodes: Array<string | null | undefined>,
+  pageResource?: string | null
+): Promise<void> {
+  if (!access) return;
+  const allowed = await resolveSiteScopeCodes(access, pageResource);
+  if (allowed === null) return;
+  for (const raw of siteCodes) {
+    const code = String(raw || '').trim();
+    if (!code) continue;
+    if (!allowed.has(code)) throw scopeDeniedError(`Site out of scope (${code})`);
+  }
+}
+
+export function stockDocumentSiteCodes(body: any, existing?: any): string[] {
+  const codes: string[] = [];
+  const push = (v: unknown) => {
+    const s = String(v || '').trim();
+    if (s) codes.push(s);
+  };
+  push(body?.siteFrom);
+  push(body?.siteTo);
+  push(body?.site_from);
+  push(body?.site_to);
+  push(existing?.siteFrom);
+  push(existing?.siteTo);
+  for (const line of body?.lines || existing?.lines || []) {
+    push(line?.warehouse);
+    push(line?.toSite);
+    push(line?.siteTo);
+    push(line?.siteFrom);
+  }
+  return [...new Set(codes)];
 }

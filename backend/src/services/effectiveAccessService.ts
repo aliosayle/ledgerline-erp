@@ -207,6 +207,73 @@ export async function resolveStockItemScopeIds(
   return allowed;
 }
 
+const MASTER_ENTITY_TABLE: Record<'department' | 'job' | 'contact', string> = {
+  department: 'departments',
+  job: 'jobs',
+  contact: 'contacts',
+};
+
+/**
+ * Flat master allowlist (UUID ids). include_subtree treated as include.
+ * null = all; empty Set = fail closed.
+ */
+export async function resolveMasterScopeIds(
+  access: EffectiveAccess,
+  entityType: 'department' | 'job' | 'contact',
+  pageResource?: string | null
+): Promise<Set<string> | null> {
+  if (access.isAdmin || access.permissions.has('admin:all')) return null;
+  const scope = getEntityScope(access, entityType, pageResource);
+  if (scope.mode === 'all') return null;
+  if (scope.mode === 'none') return new Set();
+  return new Set<string>([...scope.ids, ...scope.subtrees]);
+}
+
+/** Names (and codes) for scoped masters — matches voucher/SO header string values. */
+export async function resolveMasterScopeNames(
+  access: EffectiveAccess,
+  entityType: 'department' | 'job' | 'contact',
+  pageResource?: string | null
+): Promise<Set<string> | null> {
+  const ids = await resolveMasterScopeIds(access, entityType, pageResource);
+  if (ids === null) return null;
+  if (!ids.size) return new Set();
+  const table = MASTER_ENTITY_TABLE[entityType];
+  const idList = [...ids];
+  const rows = await executeQuery<{ name: string; code: string | null }>(
+    `SELECT name, code FROM ${table} WHERE id IN (${idList.map(() => '?').join(',')})`,
+    idList
+  );
+  const out = new Set<string>();
+  for (const r of rows) {
+    const n = String(r.name || '').trim();
+    const c = String(r.code || '').trim();
+    if (n) out.add(n);
+    if (c) out.add(c);
+  }
+  return out;
+}
+
+/**
+ * Site allowlist. entity_id stores site_code (no separate sites catalog).
+ * null = all; empty Set = fail closed.
+ */
+export async function resolveSiteScopeCodes(
+  access: EffectiveAccess,
+  pageResource?: string | null
+): Promise<Set<string> | null> {
+  if (access.isAdmin || access.permissions.has('admin:all')) return null;
+  const scope = getEntityScope(access, 'site', pageResource);
+  if (scope.mode === 'all') return null;
+  if (scope.mode === 'none') return new Set();
+  const codes = new Set<string>();
+  for (const id of [...scope.ids, ...scope.subtrees]) {
+    const c = String(id || '').trim();
+    if (c) codes.add(c);
+  }
+  return codes;
+}
+
 /** Map allowed stock item ids → item_code set (for movements / docs keyed by code). */
 export async function resolveStockItemScopeCodes(
   access: EffectiveAccess,

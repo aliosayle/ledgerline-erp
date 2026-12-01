@@ -9,7 +9,7 @@ export type ScopeRow = {
   pageResource?: string | null;
 };
 
-type EntityKind = 'account' | 'stock_item' | 'department';
+type EntityKind = 'account' | 'stock_item' | 'department' | 'job' | 'contact' | 'site';
 
 type Hit = { id: string; label: string; isHeader?: boolean };
 
@@ -25,6 +25,13 @@ function modeFor(scopes: ScopeRow[], entityType: string): 'all' | 'include' | 'n
   if (!rows.length) return 'none';
   if (rows.some((r) => r.scopeMode === 'all')) return 'all';
   return 'include';
+}
+
+function masterKindFor(entityType: EntityKind): 'jobs' | 'departments' | 'contacts' | null {
+  if (entityType === 'job') return 'jobs';
+  if (entityType === 'department') return 'departments';
+  if (entityType === 'contact') return 'contacts';
+  return null;
 }
 
 export function EntityScopePicker({ entityType, label, scopes, onChange }: Props) {
@@ -134,8 +141,21 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
             label: `${i.itemCode || i.code || ''} — ${i.description || i.name || ''}`,
           }))
         );
+      } else if (entityType === 'site') {
+        const res = await apiService.searchSites(q, 80);
+        setHits(
+          (res.data || []).map((s: any) => ({
+            id: s.id || s.code,
+            label: String(s.code || s.name || s.id),
+          }))
+        );
       } else {
-        const res = await apiService.getMasters('departments');
+        const kind = masterKindFor(entityType);
+        if (!kind) {
+          setHits([]);
+          return;
+        }
+        const res = await apiService.getMasters(kind);
         const term = q.trim().toLowerCase();
         const rows = (res.data || [])
           .filter((d: any) => {
@@ -186,6 +206,8 @@ export function EntityScopePicker({ entityType, label, scopes, onChange }: Props
             next[id] = id.slice(0, 8);
           }
         }
+      } else if (entityType === 'site') {
+        for (const id of missing) next[id] = id;
       } else {
         for (const id of missing) next[id] = id.slice(0, 8);
       }

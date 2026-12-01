@@ -52,15 +52,20 @@ export async function applySiteQtyDelta(itemCode: string, siteCode: string, qtyD
   return id;
 }
 
-export async function listItemSites(itemCode: string) {
+export async function listItemSites(
+  itemCode: string,
+  opts?: { allowedSiteCodes?: Set<string> | null }
+) {
   await ensureStockSitesSchema();
   const code = String(itemCode || '').trim();
   if (!code) return [];
+  const allowed = opts?.allowedSiteCodes;
+  if (allowed !== undefined && allowed !== null && !allowed.size) return [];
   const rows = await executeQuery(
     `SELECT * FROM stock_item_sites WHERE item_code = ? ORDER BY site_code`,
     [code]
   );
-  return rows.map((r: any) => ({
+  let mapped = rows.map((r: any) => ({
     id: r.id,
     itemCode: r.item_code,
     siteCode: r.site_code,
@@ -70,6 +75,32 @@ export async function listItemSites(itemCode: string) {
     note: r.note || null,
     updatedAt: r.updated_at,
   }));
+  if (allowed) {
+    mapped = mapped.filter((r) => allowed.has(String(r.siteCode || '').trim()));
+  }
+  return mapped;
+}
+
+/** Distinct site codes for scope picker / lookups. */
+export async function listDistinctSiteCodes(q?: string | null, limit = 80) {
+  await ensureStockSitesSchema();
+  const needle = String(q || '').trim();
+  const lim = Math.min(200, Math.max(1, Number(limit) || 80));
+  const params: any[] = [];
+  let filter = '';
+  if (needle) {
+    filter = 'WHERE site_code LIKE ?';
+    params.push(`%${needle}%`);
+  }
+  const rows = await executeQuery<{ site_code: string }>(
+    `SELECT DISTINCT site_code FROM stock_item_sites ${filter}
+     ORDER BY site_code ASC LIMIT ?`,
+    [...params, lim]
+  );
+  return rows
+    .map((r) => String(r.site_code || '').trim())
+    .filter(Boolean)
+    .map((code) => ({ id: code, code, name: code }));
 }
 
 /** Pending transfers: posted transfer movements with site_from/to for an item. */

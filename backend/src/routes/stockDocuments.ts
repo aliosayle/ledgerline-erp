@@ -10,7 +10,12 @@ import {
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
-import { assertStockItemCodesInScope, stockDocumentItemCodes } from '../utils/scopeAssert';
+import {
+  assertSiteCodesInScope,
+  assertStockItemCodesInScope,
+  stockDocumentItemCodes,
+  stockDocumentSiteCodes,
+} from '../utils/scopeAssert';
 
 const router = Router();
 router.use(authenticateToken);
@@ -37,6 +42,7 @@ async function assertDocLinesInScope(req: AuthRequest, body: any, existing?: any
     ...((existing?.lines || []).map((l: any) => String(l.itemCode || '').trim()).filter(Boolean) as string[]),
   ];
   await assertStockItemCodesInScope(req.access, [...new Set(codes)]);
+  await assertSiteCodesInScope(req.access, stockDocumentSiteCodes(body, existing));
 }
 
 router.get(

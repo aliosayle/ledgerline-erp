@@ -9,11 +9,16 @@ import {
   updateStockItem,
 } from '../services/stockItemService';
 import { listStockMovements } from '../services/stockLedgerService';
-import { listItemSites, listPendingTransfers } from '../services/stockSiteService';
+import {
+  listDistinctSiteCodes,
+  listItemSites,
+  listPendingTransfers,
+} from '../services/stockSiteService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 import {
+  resolveSiteScopeCodes,
   resolveStockItemScopeCodes,
   resolveStockItemScopeIds,
 } from '../services/effectiveAccessService';
@@ -81,12 +86,33 @@ router.get(
 );
 
 router.get(
+  '/sites/search',
+  requirePermission(...STOCK_VIEW, 'stock_ops:view_list', 'stock_ops:transfer'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : null;
+    const limit = req.query.limit ? Number(req.query.limit) : 80;
+    let rows = await listDistinctSiteCodes(q, limit);
+    if (req.access) {
+      const allowed = await resolveSiteScopeCodes(req.access);
+      if (allowed !== null) {
+        rows = allowed.size ? rows.filter((r) => allowed.has(r.code)) : [];
+      }
+    }
+    res.json({ success: true, data: rows });
+  })
+);
+
+router.get(
   '/by-code/:code/sites',
   requirePermission(...STOCK_VIEW),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const code = decodeURIComponent(req.params.code);
     await assertStockItemCodeInScope(req.access, code);
-    res.json({ success: true, data: await listItemSites(code) });
+    const allowedSiteCodes = req.access ? await resolveSiteScopeCodes(req.access) : null;
+    res.json({
+      success: true,
+      data: await listItemSites(code, { allowedSiteCodes }),
+    });
   })
 );
 

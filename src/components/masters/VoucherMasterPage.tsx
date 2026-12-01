@@ -11,6 +11,7 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { useAuth } from '../../contexts/AuthContext';
 
 export type MasterPageKind = 'jobs' | 'departments' | 'contacts' | 'transaction_scopes';
 
@@ -21,7 +22,19 @@ const LABELS: Record<MasterPageKind, string> = {
   transaction_scopes: 'transaction-scopes',
 };
 
+const KIND_RESOURCE: Record<MasterPageKind, string> = {
+  jobs: 'masters_jobs',
+  departments: 'masters_departments',
+  contacts: 'masters_contacts',
+  transaction_scopes: 'masters_scopes',
+};
+
 export function VoucherMasterPage({ kind }: { kind: MasterPageKind }) {
+  const { hasAnyPermission } = useAuth();
+  const resource = KIND_RESOURCE[kind];
+  const canCreate = hasAnyPermission([`${resource}:create`, 'masters:write'] as any);
+  const canEdit = hasAnyPermission([`${resource}:edit`, 'masters:write'] as any);
+  const canDelete = hasAnyPermission([`${resource}:delete`, 'masters:write'] as any);
   const storageKey = `ledgerline-master-${kind}-grid-v1`;
   const [rows, setRows] = useState<any[]>([]);
   const gridRef = useRef<DataGridRef>(null);
@@ -98,10 +111,15 @@ export function VoucherMasterPage({ kind }: { kind: MasterPageKind }) {
         }}
       >
         <ErpGridChrome storageKey={storageKey} stateStoringProps={stateStoringProps} />
-        <Editing mode="popup" allowAdding allowUpdating allowDeleting />
+        <Editing
+          mode="popup"
+          allowAdding={canCreate}
+          allowUpdating={canEdit}
+          allowDeleting={canDelete}
+        />
         <Toolbar>
           <Item name="searchPanel" />
-          <Item name="addRowButton" />
+          {canCreate ? <Item name="addRowButton" /> : null}
           <Item name="exportButton" />
           <Item name="columnChooserButton" />
           <Item widget="dxButton" location="after" options={saveToolbarOptions} />

@@ -244,15 +244,40 @@ function rethrowDuplicateCode(err: any): never {
   throw err;
 }
 
-export async function listMasters(kind: string) {
+export async function listMasters(
+  kind: string,
+  opts?: { allowedIds?: Set<string> | null }
+) {
   if (!isKind(kind)) throw Object.assign(new Error('Unknown master kind'), { status: 400 });
   await ensureVoucherMastersSchema();
   const table = TABLES[kind];
+  const allowedIds = opts?.allowedIds;
+  if (allowedIds !== undefined && allowedIds !== null) {
+    if (!allowedIds.size) return [];
+    const ids = [...allowedIds];
+    const rows = await executeQuery(
+      `SELECT * FROM ${table} WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name ASC`,
+      ids
+    );
+    return rows.map((r) => mapRow(kind, r));
+  }
   const rows = await executeQuery(`SELECT * FROM ${table} ORDER BY name ASC`);
   return rows.map((r) => mapRow(kind, r));
 }
 
-export async function listMasterLookup(kind: MasterKind, q?: string | null) {
+export async function getMasterById(kind: string, id: string) {
+  if (!isKind(kind)) throw Object.assign(new Error('Unknown master kind'), { status: 400 });
+  await ensureVoucherMastersSchema();
+  const table = TABLES[kind];
+  const row = await executeQuerySingle(`SELECT * FROM ${table} WHERE id = ? LIMIT 1`, [id]);
+  return row ? mapRow(kind, row) : null;
+}
+
+export async function listMasterLookup(
+  kind: MasterKind,
+  q?: string | null,
+  opts?: { allowedNames?: Set<string> | null }
+) {
   await ensureVoucherMastersSchema();
   const table = TABLES[kind];
   const needle = String(q || '').trim();
@@ -262,6 +287,10 @@ export async function listMasterLookup(kind: MasterKind, q?: string | null) {
     filter = 'AND (name LIKE ? OR code LIKE ?)';
     params.push(`%${needle}%`, `%${needle}%`);
   }
+  const allowedNames = opts?.allowedNames;
+  if (allowedNames !== undefined && allowedNames !== null && !allowedNames.size) {
+    return [];
+  }
   if (kind === 'transaction_scopes') {
     const rows = await executeQuery<{ code: string; name: string }>(
       `SELECT code, name FROM ${table}
@@ -269,7 +298,11 @@ export async function listMasterLookup(kind: MasterKind, q?: string | null) {
        ORDER BY code ASC LIMIT 200`,
       params
     );
-    return rows.map((r) => ({ id: r.code, name: r.name || r.code }));
+    let out = rows.map((r) => ({ id: r.code, name: r.name || r.code }));
+    if (allowedNames) {
+      out = out.filter((r) => allowedNames.has(r.id) || allowedNames.has(r.name));
+    }
+    return out;
   }
   const rows = await executeQuery<{ name: string }>(
     `SELECT name FROM ${table}
@@ -277,7 +310,11 @@ export async function listMasterLookup(kind: MasterKind, q?: string | null) {
      ORDER BY name ASC LIMIT 200`,
     params
   );
-  return rows.map((r) => ({ id: r.name, name: r.name }));
+  let out = rows.map((r) => ({ id: r.name, name: r.name }));
+  if (allowedNames) {
+    out = out.filter((r) => allowedNames.has(r.name));
+  }
+  return out;
 }
 
 export async function createMaster(kind: string, data: any) {

@@ -12,6 +12,7 @@ import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 import { requireSalesDocVerb } from '../utils/formPermissions';
+import { assertDocMasterFieldsInScope } from '../utils/scopeAssert';
 
 const router = Router();
 router.use(authenticateToken);
@@ -49,6 +50,7 @@ router.post(
   '/',
   requireSalesDocVerb('create', 'body'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    await assertDocMasterFieldsInScope(req.access, req.body);
     const row = await createSalesOrder(req.body, req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,
@@ -69,6 +71,7 @@ router.put(
   '/:id',
   requireSalesDocVerb('edit', 'existing'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    await assertDocMasterFieldsInScope(req.access, req.body);
     const row = await updateSalesOrder(req.params.id, req.body);
     await writeAuditLog({
       userId: req.user?.id,

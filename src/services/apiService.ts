@@ -397,6 +397,15 @@ class ApiService {
     );
   }
 
+  searchSites(q = '', limit = 80) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    params.set('limit', String(limit));
+    return this.request<{ success: boolean; data: Array<{ id: string; code: string; name: string }> }>(
+      `/stock-items/sites/search?${params.toString()}`
+    );
+  }
+
   getStockItemPendingTransfers(itemCode: string, limit = 200) {
     return this.request<{ success: boolean; data: any[] }>(
       `/stock-items/by-code/${encodeURIComponent(itemCode)}/pending-transfers?limit=${limit}`
