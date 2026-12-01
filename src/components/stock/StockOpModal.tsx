@@ -21,7 +21,7 @@ import {
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
 import { setStockOpCloseGuard } from '../../lib/stockOpBus';
-import { cn } from '../../lib/utils';
+import { cn, newClientId } from '../../lib/utils';
 import type { StockDocType } from './StockDocumentsPage';
 
 const LABELS: Record<StockDocType, string> = {
@@ -50,7 +50,7 @@ type Line = {
 
 function blankLine(n: number): Line {
   return {
-    id: crypto.randomUUID(),
+    id: newClientId(),
     lineNo: n,
     itemCode: '',
     description: '',

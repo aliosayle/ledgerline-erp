@@ -16,6 +16,7 @@ import {
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
+import { newClientId } from '../../lib/utils';
 
 export type StockDocType =
   | 'stock_adjust_in'
@@ -33,7 +34,7 @@ const LABELS: Record<StockDocType, string> = {
 type Line = { id: string; itemCode: string; description?: string | null; qty: number };
 
 function newLine(): Line {
-  return { id: crypto.randomUUID(), itemCode: '', description: '', qty: 0 };
+  return { id: newClientId(), itemCode: '', description: '', qty: 0 };
 }
 
 type Props = { docType: StockDocType; startNew?: boolean };
@@ -190,7 +191,7 @@ export function StockDocumentsPage({ docType }: Props) {
           onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
           onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
           onInitNewRow={(e) => {
-            e.data.id = crypto.randomUUID();
+            e.data.id = newClientId();
             e.data.itemCode = '';
             e.data.qty = 0;
           }}
