@@ -16,6 +16,7 @@ type Props = {
 
 export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: Props) {
   const [tab, setTab] = useState<'roles' | 'matrix' | 'scopes' | 'preview'>('roles');
+  const [permFilter, setPermFilter] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [allRoles, setAllRoles] = useState<Array<RoleOption & { permissionNames?: string[] }>>([]);
@@ -141,8 +142,8 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
       <button type="button" className="flex-1 cursor-default" aria-label="Close" onClick={onClose} />
-      <div className="w-full max-w-xl h-full bg-slate-50 shadow-xl border-l border-slate-200 flex flex-col">
-        <div className="px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between">
+      <div className="flex h-full w-full max-w-xl flex-col bg-slate-50 shadow-xl border-l border-slate-200">
+        <div className="shrink-0 px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between">
           <div>
             <div className="text-sm font-semibold text-slate-900">Edit access</div>
             <div className="text-xs text-slate-500">{username}</div>
@@ -156,7 +157,7 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
           </button>
         </div>
 
-        <div className="px-4 pt-2 flex gap-1 border-b border-slate-200 bg-white">
+        <div className="shrink-0 px-4 pt-2 flex gap-1 border-b border-slate-200 bg-white">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -173,11 +174,12 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
           ))}
         </div>
 
-        <div className="flex-1 overflow-auto p-4">
+        {/* Fills viewport between tabs and Cancel/Save; scrolls inside */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
           {loading ? (
             <div className="text-sm text-slate-500">Loading…</div>
           ) : tab === 'roles' ? (
-            <div className="space-y-3">
+            <div className="min-h-0 flex-1 space-y-3 overflow-auto pr-0.5">
               <div className="text-xs text-slate-500">
                 Multi-role union. Assigning a role copies its default scopes when the user has none
                 for that entity type.
@@ -237,18 +239,35 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
               </div>
             </div>
           ) : tab === 'matrix' ? (
-            <div>
-              <div className="text-xs text-slate-500 mb-2">
-                Direct grants on top of roles. Sky tint = from role (not stored as direct until checked).
+            <div className="flex min-h-0 flex-1 flex-col gap-2">
+              <div className="shrink-0 text-xs text-slate-500">
+                Direct grants on top of roles. Sky tint = from role (not stored as direct until
+                checked).
+              </div>
+              <div className="shrink-0">
+                <label className="sr-only" htmlFor="access-perm-search">
+                  Search permissions
+                </label>
+                <input
+                  id="access-perm-search"
+                  type="search"
+                  value={permFilter}
+                  onChange={(e) => setPermFilter(e.target.value)}
+                  placeholder="Search permissions (page, verb, resource…)"
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-400"
+                  autoComplete="off"
+                />
               </div>
               <PermissionMatrix
                 selected={directPerms}
                 roleGranted={rolePerms}
                 onChange={setDirectPerms}
+                filter={permFilter}
+                className="min-h-0 flex-1 space-y-4 overflow-auto pr-1"
               />
             </div>
           ) : tab === 'scopes' ? (
-            <div className="space-y-3">
+            <div className="min-h-0 flex-1 space-y-3 overflow-auto pr-0.5">
               <div className="text-xs text-slate-500">
                 Empty (None) = fail closed. Account scopes are orthogonal: <strong>view</strong> gates
                 Chart of Accounts; <strong>create/post</strong> gates voucher/journal/SO/PO party.
@@ -298,16 +317,16 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
               />
             </div>
           ) : (
-            <div className="space-y-2">
-              <div className="text-sm">
+            <div className="flex min-h-0 flex-1 flex-col gap-2">
+              <div className="shrink-0 text-sm">
                 Admin (server):{' '}
                 <span className="font-medium">{effectiveIsAdmin ? 'yes' : 'no'}</span>
               </div>
-              <div className="text-xs text-slate-500">
+              <div className="shrink-0 text-xs text-slate-500">
                 {selectedRoleIds.size} role(s) · {directPerms.size} direct · {scopes.length} scope
                 row(s)
               </div>
-              <div className="max-h-[50vh] overflow-auto border border-slate-200 rounded bg-white p-2 text-[11px] font-mono text-slate-700">
+              <div className="min-h-0 flex-1 overflow-auto border border-slate-200 rounded bg-white p-2 text-[11px] font-mono text-slate-700">
                 {(effective.length ? effective : [...directPerms].sort()).map((p) => (
                   <div key={p}>{p}</div>
                 ))}
@@ -316,7 +335,7 @@ export function UserAccessDrawer({ userId, username, open, onClose, onSaved }: P
           )}
         </div>
 
-        <div className="px-4 py-3 border-t border-slate-200 bg-white flex justify-end gap-2">
+        <div className="shrink-0 px-4 py-3 border-t border-slate-200 bg-white flex justify-end gap-2">
           <button
             type="button"
             className="text-sm px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50"
