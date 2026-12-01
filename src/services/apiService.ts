@@ -154,8 +154,13 @@ class ApiService {
     return this.request<{ success: boolean; data: any[] }>('/accounts');
   }
 
-  getAccount(id: string) {
-    return this.request<{ success: boolean; data: any }>(`/accounts/${encodeURIComponent(id)}`);
+  getAccount(id: string, opts?: { scope?: 'view' | 'transact' }) {
+    const params = new URLSearchParams();
+    if (opts?.scope) params.set('scope', opts.scope);
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any }>(
+      `/accounts/${encodeURIComponent(id)}${qs ? `?${qs}` : ''}`
+    );
   }
 
   searchAccounts(

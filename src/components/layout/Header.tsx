@@ -24,7 +24,7 @@ export function Header() {
           {account ? (
             <div
               className="ml-2 flex max-w-[min(420px,42vw)] items-center gap-1.5 rounded border border-brand-steel/25 bg-slate-50 px-2 py-0.5 text-[11px] text-brand-ink"
-              title="Active account for new Sales/Purchase/Voucher forms"
+              title="Active account from Chart of Accounts (create/post party only if in your create/post scope)"
             >
               <span className="shrink-0 font-medium text-brand-slate">Account:</span>
               <span className="truncate font-semibold tracking-wide">

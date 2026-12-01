@@ -129,11 +129,16 @@ router.get(
   requirePermission('accounts:view_list', 'accounts:view_detail', 'accounts:read'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     if (req.access) {
-      const ok = await assertEntityInScope(req.access, 'account', req.params.id);
+      const purpose = purposeFromQuery(req);
+      const entityType = purpose === 'transact' ? 'account_transact' : 'account';
+      const ok = await assertEntityInScope(req.access, entityType, req.params.id);
       if (!ok) {
         res.status(403).json({
           success: false,
-          error: 'Account out of scope',
+          error:
+            purpose === 'transact'
+              ? 'Account not allowed for create/post'
+              : 'Account out of scope',
           code: 'SCOPE_DENIED',
         });
         return;

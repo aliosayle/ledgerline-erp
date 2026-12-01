@@ -4,6 +4,7 @@ import { PurchasesPage } from '../components/purchases/PurchasesPage';
 import { VouchersPage } from '../components/vouchers/VouchersPage';
 import { JournalsPage } from '../components/journals/JournalsPage';
 import { useActiveAccount } from '../contexts/ActiveAccountContext';
+import { useTransactScopedActiveAccount } from '../hooks/useTransactScopedActiveAccount';
 import { ACCOUNT_OP_GROUPS, type AccountOpId } from './accountOperations';
 import type { SalesDocType } from '../types';
 
@@ -12,16 +13,55 @@ export function accountOpPath(op: AccountOpId): string {
   return `/accounts/ops/${op}`;
 }
 
-function SalesOpWithActiveAccount({ docType }: { docType: SalesDocType }) {
-  const { account } = useActiveAccount();
+function StickyScopeGate({
+  children,
+}: {
+  children: (party: {
+    id: string | null;
+    code: string | null;
+    name: string | null;
+    blockedCode: string | null;
+  }) => React.ReactNode;
+}) {
+  const { account: sticky } = useActiveAccount();
+  const { account, ready, blocked } = useTransactScopedActiveAccount(sticky);
+  if (!ready) {
+    return (
+      <div className="p-6 text-sm text-slate-500">Checking account create/post scope…</div>
+    );
+  }
   return (
-    <SalesOrdersPage
-      docType={docType}
-      startNew
-      customerAccountId={account?.id || null}
-      customerCode={account?.code || null}
-      customerName={account?.name || null}
-    />
+    <>
+      {blocked ? (
+        <div className="mx-3 mt-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          Active account <strong>{blocked.code}</strong> is view-only (Chart of Accounts). It was
+          not preselected as the party — pick an account allowed for create/post
+          {account ? ` (e.g. ${account.code})` : ''}.
+        </div>
+      ) : null}
+      {children({
+        id: account?.id || null,
+        code: account?.code || null,
+        name: account?.name || null,
+        blockedCode: blocked?.code || null,
+      })}
+    </>
+  );
+}
+
+function SalesOpWithActiveAccount({ docType }: { docType: SalesDocType }) {
+  return (
+    <StickyScopeGate>
+      {(party) => (
+        <SalesOrdersPage
+          docType={docType}
+          startNew
+          customerAccountId={party.id}
+          customerCode={party.code}
+          customerName={party.name}
+        />
+      )}
+    </StickyScopeGate>
   );
 }
 
@@ -30,15 +70,18 @@ function PurchaseOpWithActiveAccount({
 }: {
   docType: 'purchase_order' | 'purchase_invoice' | 'purchase_return';
 }) {
-  const { account } = useActiveAccount();
   return (
-    <PurchasesPage
-      docType={docType}
-      startNew
-      supplierAccountId={account?.id || null}
-      supplierCode={account?.code || null}
-      supplierName={account?.name || null}
-    />
+    <StickyScopeGate>
+      {(party) => (
+        <PurchasesPage
+          docType={docType}
+          startNew
+          supplierAccountId={party.id}
+          supplierCode={party.code}
+          supplierName={party.name}
+        />
+      )}
+    </StickyScopeGate>
   );
 }
 
@@ -53,15 +96,18 @@ function VoucherOpWithActiveAccount({
     | 'payment_cheque'
     | 'debit_note';
 }) {
-  const { account } = useActiveAccount();
   return (
-    <VouchersPage
-      docType={docType}
-      startNew
-      partyAccountId={account?.id || null}
-      partyCode={account?.code || null}
-      partyName={account?.name || null}
-    />
+    <StickyScopeGate>
+      {(party) => (
+        <VouchersPage
+          docType={docType}
+          startNew
+          partyAccountId={party.id}
+          partyCode={party.code}
+          partyName={party.name}
+        />
+      )}
+    </StickyScopeGate>
   );
 }
 
@@ -70,15 +116,18 @@ function JournalOpWithActiveAccount({
 }: {
   docType: 'journal_entry' | 'opening_entry' | 'multi_credit' | 'multi_debit';
 }) {
-  const { account } = useActiveAccount();
   return (
-    <JournalsPage
-      docType={docType}
-      startNew
-      controlAccountId={account?.id || undefined}
-      controlAccountCode={account?.code || undefined}
-      controlAccountName={account?.name || undefined}
-    />
+    <StickyScopeGate>
+      {(party) => (
+        <JournalsPage
+          docType={docType}
+          startNew
+          controlAccountId={party.id || undefined}
+          controlAccountCode={party.code || undefined}
+          controlAccountName={party.name || undefined}
+        />
+      )}
+    </StickyScopeGate>
   );
 }
 
