@@ -29,6 +29,7 @@ import journalLedgerRoutes from './routes/journalLedger';
 import gridLayoutRoutes from './routes/gridLayouts';
 import userPreferenceRoutes from './routes/userPreferences';
 import roleRoutes from './routes/roles';
+import minervaSyncRoutes from './routes/minervaSync';
 import { ensureGridLayoutsTable } from './services/gridLayoutService';
 import { ensureUserPreferencesTable } from './services/userPreferenceService';
 import { ensureRbacSchema } from './services/rbacBootstrapService';
@@ -96,6 +97,7 @@ app.use(`${API_PREFIX}/journals`, journalRoutes);
 app.use(`${API_PREFIX}/journal-ledger`, journalLedgerRoutes);
 app.use(`${API_PREFIX}/grid-layouts`, gridLayoutRoutes);
 app.use(`${API_PREFIX}/user-preferences`, userPreferenceRoutes);
+app.use(`${API_PREFIX}/minerva-sync`, minervaSyncRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

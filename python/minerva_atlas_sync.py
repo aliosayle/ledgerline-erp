@@ -1,0 +1,1425 @@
+#!/usr/bin/env python3
+"""
+Minerva → ATLAS on-demand watermark sync (Approach A).
+
+One-way ALIOSS read-only → ATLAS MariaDB. Never writes Minerva.
+Idempotent upsert by Minerva keys; never overwrites ATLAS-authored rows
+(no source_id / no source_item / movements insert-only for new IDs).
+
+Usage (from ledgerline-erp root on DESKTOP-PDTR5PI):
+  python python/minerva_atlas_sync.py                  # all slices
+  python python/minerva_atlas_sync.py --slice movements
+  python python/minerva_atlas_sync.py --slice masters,stock
+  python python/minerva_atlas_sync.py --slice movements --since-id 777874011
+  python python/minerva_atlas_sync.py --dry-run --slice movements
+  python python/minerva_atlas_sync.py --status
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+import mysql.connector
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from minerva_ib_ro import RO_USER, connect_readonly  # noqa: E402
+
+STATE_PATH = _HERE / ".minerva_atlas_sync_state.json"
+BATCH = 500
+
+CURR_MAP = {
+    "FC": ("CDF", "Congolese Franc", "FC", 2, True),
+    "US": ("USD", "US Dollar", "$", 2, False),
+    "EURO": ("EUR", "Euro", "€", 2, False),
+    "OMR": ("OMR", "Omani Rial", "ر.ع.", 3, False),
+    "AED": ("AED", "UAE Dirham", "د.إ", 2, False),
+}
+CURR_SOURCE_TO_ISO = {k: v[0] for k, v in CURR_MAP.items()}
+
+DOC_TYPE_LABELS = {
+    1: "Sales invoice",
+    2: "Sales return",
+    3: "Purchase invoice",
+    4: "Purchase return",
+    5: "Receipt",
+    6: "Receipt (RH)",
+    7: "Return",
+    8: "Payment",
+    9: "Payment (PH)",
+    10: "Debit note",
+    11: "Journal",
+    14: "Adjustment",
+    15: "AI voucher",
+    25: "Type 25",
+}
+
+ATYPE_TRADE = {
+    1: ("sales_invoice", "sales"),
+    2: ("sales_return", "sales"),
+    3: ("purchase_invoice", "purchase"),
+    4: ("purchase_return", "purchase"),
+}
+ATYPE_VOUCHER = {
+    5: "receipt",
+    6: "receipt_cheque",
+    7: "credit_note",
+    8: "payment",
+    9: "payment_cheque",
+    10: "debit_note",
+}
+ATYPE_JOURNAL = {11: "journal_entry", 14: "opening_entry", 15: "opening_entry"}
+
+# Protect expression used in ODKU: leave ATLAS-authored movement rows untouched
+_ATLAS_POSTED = (
+    "account_movements.posted_by IS NOT NULL "
+    "AND account_movements.posted_by <> '' "
+    "AND LOWER(account_movements.posted_by) NOT IN ('minerva','minerva-import','')"
+)
+
+
+def _build_movement_sql() -> str:
+    """ODKU that leaves ATLAS-authored rows (non-empty posted_by) untouched."""
+    cols = [
+        "journal_id",
+        "account_id",
+        "account_code",
+        "account2_code",
+        "entry_date",
+        "value_date",
+        "doc_type",
+        "doc_type_label",
+        "trans_no",
+        "ref_no",
+        "note",
+        "note2",
+        "currency_id",
+        "currency_code",
+        "other_currency_code",
+        "exchange_rate",
+        "debit",
+        "credit",
+        "debit_lc",
+        "credit_lc",
+        "debit2",
+        "credit2",
+        "qty",
+        "posted_by",
+        "job_id",
+        "contact_id",
+        "salesman_id",
+        "mgroup_id",
+        "to_site_id",
+        "transaction_type",
+        "is_closing",
+        "edited",
+        "server_at",
+        "auto_no",
+    ]
+    updates = [
+        f"{c}=IF({_ATLAS_POSTED}, account_movements.{c}, VALUES({c}))" for c in cols
+    ]
+    return f"""
+INSERT INTO account_movements (
+  id, journal_id, account_id, account_code, account2_code, entry_date, value_date,
+  doc_type, doc_type_label, trans_no, ref_no, note, note2,
+  currency_id, currency_code, other_currency_code, exchange_rate,
+  debit, credit, debit_lc, credit_lc, debit2, credit2, qty,
+  posted_by, job_id, contact_id, salesman_id, mgroup_id, to_site_id, transaction_type,
+  is_closing, edited, server_at, auto_no
+) VALUES (
+  %s,%s,%s,%s,%s,%s,%s,
+  %s,%s,%s,%s,%s,%s,
+  %s,%s,%s,%s,
+  %s,%s,%s,%s,%s,%s,%s,
+  %s,%s,%s,%s,%s,%s,%s,
+  %s,%s,%s,%s
+)
+ON DUPLICATE KEY UPDATE
+  {", ".join(updates)}
+"""
+
+
+MOVEMENT_UPSERT_SQL = _build_movement_sql()
+
+
+@dataclass
+class SliceResult:
+    name: str
+    ok: bool = True
+    stats: dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
+    elapsed_s: float = 0.0
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def dec(v: Any, default: str = "0") -> Decimal:
+    if v is None or v == "":
+        return Decimal(default)
+    try:
+        return Decimal(str(v).strip())
+    except (InvalidOperation, ValueError):
+        return Decimal(default)
+
+
+def parse_date(v: Any) -> str | None:
+    if v is None:
+        return None
+    if hasattr(v, "strftime"):
+        return v.strftime("%Y-%m-%d")
+    s = str(v).strip()
+    return s[:10] if s else None
+
+
+def parse_dt(date_v: Any, time_v: Any) -> str | None:
+    d = parse_date(date_v)
+    if not d:
+        return None
+    if time_v is None:
+        return f"{d} 00:00:00"
+    if hasattr(time_v, "strftime"):
+        return time_v.strftime("%Y-%m-%d %H:%M:%S")
+    t = str(time_v).strip()
+    if " " in t:
+        return t[:19]
+    if len(t) >= 8 and t[2] == ":":
+        return f"{d} {t[:8]}"
+    return f"{d} 00:00:00"
+
+
+def s(v: Any) -> str:
+    if v is None:
+        return ""
+    return str(v).strip()
+
+
+def nz(v: Any, maxlen: int | None = None) -> str | None:
+    t = s(v)
+    if not t:
+        return None
+    return t[:maxlen] if maxlen else t
+
+
+def num(v: Any, default: float | None = None) -> float | None:
+    if v is None or v == "":
+        return default
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def longest_parent(code: str, codes: set[str]) -> str | None:
+    for i in range(len(code) - 1, 0, -1):
+        p = code[:i]
+        if p in codes:
+            return p
+    return None
+
+
+def atlas_connect():
+    import os
+
+    return mysql.connector.connect(
+        host=os.environ.get("DB_HOST", "localhost"),
+        port=int(os.environ.get("DB_PORT", "3306")),
+        user=os.environ.get("DB_USER", "root"),
+        password=os.environ.get("DB_PASSWORD", "goldfish"),
+        database=os.environ.get("DB_NAME", "ledgerline_erp"),
+        charset="utf8mb4",
+    )
+
+
+def load_state() -> dict[str, Any]:
+    if not STATE_PATH.is_file():
+        return {}
+    try:
+        return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    except Exception as e:
+        log(f"WARN state read failed: {e}")
+        return {}
+
+
+def save_state(state: dict[str, Any]) -> None:
+    state = dict(state)
+    state["updated_at"] = datetime.now(timezone.utc).isoformat()
+    STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+def show_status() -> int:
+    state = load_state()
+    cn = atlas_connect()
+    cur = cn.cursor()
+    cur.execute(
+        "SELECT COUNT(*), COALESCE(MAX(id),0), COALESCE(MAX(journal_id),0) FROM account_movements"
+    )
+    mv_cnt, mv_max, j_max = cur.fetchone()
+    ib_max = ib_jid = None
+    ib_err = None
+    try:
+        ib = connect_readonly(timeout=60)
+        ibc = ib.cursor()
+        ibc.execute("SELECT MAX(ID), MAX(JID) FROM SACCOUNT")
+        ib_max, ib_jid = ibc.fetchone()
+        ib.close()
+    except Exception as e:
+        ib_err = str(e)[:200]
+    log("=== Minerva → ATLAS sync status ===")
+    log(f"  IB user (RO):     {RO_USER}")
+    log(f"  State file:       {STATE_PATH}")
+    log(f"  State watermark:  {state.get('saccount_id')}")
+    log(f"  ATLAS movements:  count={mv_cnt} max_id={mv_max} max_jid={j_max}")
+    if ib_err:
+        log(f"  Live IB:          ERROR {ib_err}")
+    else:
+        lag = int(ib_max or 0) - int(mv_max or 0)
+        log(f"  Live IB SACCOUNT: max_id={ib_max} max_jid={ib_jid} lag_ids≈{lag}")
+    for label, sql in [
+        ("accounts", "SELECT COUNT(*) FROM accounts"),
+        ("currencies", "SELECT COUNT(*) FROM currencies"),
+        ("jobs(minerva)", "SELECT COUNT(*) FROM jobs WHERE source_system='minerva'"),
+        ("departments(minerva)", "SELECT COUNT(*) FROM departments WHERE source_system='minerva'"),
+        ("contacts(minerva)", "SELECT COUNT(*) FROM contacts WHERE source_system='minerva'"),
+        ("stock_items", "SELECT COUNT(*) FROM stock_items"),
+        ("stock (ATLAS-native)", "SELECT COUNT(*) FROM stock_items WHERE source_item IS NULL"),
+        ("sales source_id", "SELECT COUNT(*) FROM sales_orders WHERE source_id IS NOT NULL"),
+        ("purchase source_id", "SELECT COUNT(*) FROM purchase_orders WHERE source_id IS NOT NULL"),
+        ("vouchers source_id", "SELECT COUNT(*) FROM vouchers WHERE source_id IS NOT NULL"),
+        ("journals source_id", "SELECT COUNT(*) FROM gl_journals WHERE source_id IS NOT NULL"),
+    ]:
+        try:
+            cur.execute(sql)
+            log(f"  {label:22} {cur.fetchone()[0]}")
+        except Exception as e:
+            log(f"  {label:22} ERR {e}")
+    cur.close()
+    cn.close()
+    return 0 if not ib_err else 1
+
+
+# ─── masters ───────────────────────────────────────────────────────────────
+
+
+def sync_currencies(ibc, cur, dry_run: bool) -> dict[str, int]:
+    ibc.execute("SELECT CURRID, CURRNAME, CURRVAL, CURRVAL2 FROM CURR")
+    rows = ibc.fetchall()
+    upserted = 0
+    for currid, currname, currval, currval2 in rows:
+        src = s(currname).upper()
+        meta = CURR_MAP.get(src)
+        if meta:
+            code, name, symbol, decimals, is_base = meta
+        else:
+            code, name, symbol, decimals, is_base = (src[:10] or s(currid), src.title() or s(currid), src[:4], 2, False)
+        rate = float(currval) if currval not in (None, "") else 1.0
+        sec = float(currval2) if currval2 not in (None, "") else None
+        cur.execute("SELECT id FROM currencies WHERE code=%s OR source_code=%s LIMIT 1", (code, src))
+        hit = cur.fetchone()
+        if dry_run:
+            upserted += 1
+            continue
+        if hit:
+            cur.execute(
+                """
+                UPDATE currencies SET name=%s, symbol=%s, decimal_places=%s,
+                  exchange_rate=%s, secondary_rate=%s, source_code=%s, is_active=1
+                WHERE id=%s
+                """,
+                (name, symbol, decimals, rate, sec, src, hit[0]),
+            )
+        else:
+            cur.execute(
+                """
+                INSERT INTO currencies
+                  (id, code, name, symbol, decimal_places, is_base, is_active,
+                   exchange_rate, secondary_rate, source_code, notes)
+                VALUES (%s,%s,%s,%s,%s,%s,1,%s,%s,%s,%s)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    code,
+                    name,
+                    symbol,
+                    decimals,
+                    1 if is_base else 0,
+                    rate,
+                    sec,
+                    src,
+                    f"Minerva CURR CURRID={currid}",
+                ),
+            )
+        upserted += 1
+    return {"currencies": upserted}
+
+
+def sync_accounts(ibc, cur, dry_run: bool) -> dict[str, int]:
+    ibc.execute(
+        """
+        SELECT SID, SNAME, SMAIN, SLEVEL, ACCACTIVE, SCURRID, ENTYPE,
+               CONTACT, TEL1, EMAIL, ADDRESS1, ADDRESS2, CATEGORY
+        FROM SUB
+        """
+    )
+    cols = [d[0].upper() for d in ibc.description]
+    raw = [dict(zip(cols, r)) for r in ibc.fetchall()]
+    accounts = []
+    for row in raw:
+        sid = s(row.get("SID"))
+        if not sid:
+            continue
+        smain = s(row.get("SMAIN")).lower()
+        is_header = smain in ("1", "true", "yes", "y")
+        try:
+            level = int(float(s(row.get("SLEVEL")) or len(sid)))
+        except ValueError:
+            level = max(1, len(sid))
+        active = s(row.get("ACCACTIVE")).lower()
+        is_active = active in ("", "1", "true", "yes", "y")
+        addr = " ".join(x for x in [s(row.get("ADDRESS1")), s(row.get("ADDRESS2"))] if x)[:500] or None
+        accounts.append(
+            {
+                "code": sid,
+                "name": (s(row.get("SNAME")) or f"Account {sid}")[:255],
+                "level": level,
+                "is_header": 1 if is_header else 0,
+                "is_active": 1 if is_active else 0,
+                "contact": nz(row.get("CONTACT"), 255),
+                "phone": nz(row.get("TEL1"), 50),
+                "email": nz(row.get("EMAIL"), 255),
+                "address": addr,
+                "category": nz(row.get("CATEGORY"), 100),
+            }
+        )
+    sid_set = {a["code"] for a in accounts}
+    for a in accounts:
+        a["parent_code"] = longest_parent(a["code"], sid_set)
+    accounts.sort(key=lambda a: (len(a["code"]), a["code"]))
+
+    cur.execute("SELECT id, code FROM accounts")
+    by_code = {str(code): i for i, code in cur.fetchall()}
+    inserted = updated = 0
+    if dry_run:
+        return {"accounts_seen": len(accounts), "accounts_new": sum(1 for a in accounts if a["code"] not in by_code)}
+
+    for a in accounts:
+        parent_id = by_code.get(a["parent_code"]) if a["parent_code"] else None
+        if a["code"] in by_code:
+            cur.execute(
+                """
+                UPDATE accounts SET name=%s, parent_id=%s, level=%s, is_header=%s,
+                  is_active=%s, contact=%s, phone=%s, email=%s, address=%s, category=%s
+                WHERE id=%s
+                """,
+                (
+                    a["name"],
+                    parent_id,
+                    a["level"],
+                    a["is_header"],
+                    a["is_active"],
+                    a["contact"],
+                    a["phone"],
+                    a["email"],
+                    a["address"],
+                    a["category"],
+                    by_code[a["code"]],
+                ),
+            )
+            updated += 1
+        else:
+            aid = str(uuid.uuid4())
+            cur.execute(
+                """
+                INSERT INTO accounts
+                  (id, code, name, parent_id, level, is_header, is_active,
+                   contact, phone, email, address, category, sort_order)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0)
+                """,
+                (
+                    aid,
+                    a["code"][:32],
+                    a["name"],
+                    parent_id,
+                    a["level"],
+                    a["is_header"],
+                    a["is_active"],
+                    a["contact"],
+                    a["phone"],
+                    a["email"],
+                    a["address"],
+                    a["category"],
+                ),
+            )
+            by_code[a["code"]] = aid
+            inserted += 1
+    return {"accounts_inserted": inserted, "accounts_updated": updated}
+
+
+def _ensure_master_tables(cur) -> None:
+    # Lightweight — full DDL lives in import_minerva_voucher_masters.py
+    for table, extra in [
+        (
+            "jobs",
+            "budget_income DECIMAL(18,4) NULL, budget_expense DECIMAL(18,4) NULL, "
+            "start_date DATE NULL, end_date DATE NULL, perc DECIMAL(18,4) NULL, notes VARCHAR(500) NULL",
+        ),
+        (
+            "departments",
+            "budget_income DECIMAL(18,4) NULL, budget_expense DECIMAL(18,4) NULL, "
+            "perc DECIMAL(18,4) NULL, cat1 VARCHAR(64) NULL, cat2 VARCHAR(64) NULL, cat3 VARCHAR(64) NULL",
+        ),
+        (
+            "contacts",
+            "company VARCHAR(255) NULL, job_descr VARCHAR(255) NULL, work_phone VARCHAR(64) NULL, "
+            "home_phone VARCHAR(64) NULL, cell VARCHAR(64) NULL, email VARCHAR(255) NULL, "
+            "address1 VARCHAR(255) NULL, address2 VARCHAR(255) NULL, fax VARCHAR(64) NULL, "
+            "po_box VARCHAR(64) NULL, notes VARCHAR(500) NULL",
+        ),
+        ("transaction_scopes", ""),
+    ]:
+        cur.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS {table} (
+              id CHAR(36) PRIMARY KEY,
+              code VARCHAR(64) NULL,
+              name VARCHAR(255) NOT NULL,
+              {extra + "," if extra else ""}
+              is_active TINYINT(1) NOT NULL DEFAULT 1,
+              source_id VARCHAR(64) NULL,
+              source_system VARCHAR(32) NULL,
+              created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              UNIQUE KEY uq_{table}_source (source_system, source_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """
+        )
+
+
+def upsert_named(
+    cur,
+    table: str,
+    source_id: str,
+    name: str,
+    code: str | None = None,
+    extra: dict[str, Any] | None = None,
+    dry_run: bool = False,
+) -> None:
+    if dry_run:
+        return
+    cur.execute(
+        f"SELECT id FROM {table} WHERE source_system=%s AND source_id=%s",
+        ("minerva", str(source_id)),
+    )
+    row = cur.fetchone()
+    extras = extra or {}
+    if row:
+        sets = ["name=%s", "code=%s", "is_active=1"]
+        params: list[Any] = [name, code or str(source_id)]
+        for k, v in extras.items():
+            sets.append(f"{k}=%s")
+            params.append(v)
+        params.append(row[0])
+        cur.execute(f"UPDATE {table} SET {', '.join(sets)} WHERE id=%s", params)
+    else:
+        nid = str(uuid.uuid4())
+        cols = ["id", "code", "name", "source_id", "source_system", "is_active"]
+        vals: list[Any] = [nid, code or str(source_id), name, str(source_id), "minerva", 1]
+        for k, v in extras.items():
+            cols.append(k)
+            vals.append(v)
+        ph = ",".join(["%s"] * len(cols))
+        cur.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({ph})", vals)
+
+
+def sync_voucher_masters(ibc, cur, dry_run: bool) -> dict[str, int]:
+    _ensure_master_tables(cur)
+    stats = {"jobs": 0, "departments": 0, "contacts": 0, "scopes": 0}
+
+    ibc.execute("SELECT YESNO, COUNT(*) FROM SACCOUNT WHERE YESNO IS NOT NULL GROUP BY YESNO")
+    for code, _cnt in ibc.fetchall():
+        c = s(code)
+        if not c:
+            continue
+        if not dry_run:
+            cur.execute("SELECT id FROM transaction_scopes WHERE code=%s", (c.upper(),))
+            hit = cur.fetchone()
+            if hit:
+                cur.execute(
+                    "UPDATE transaction_scopes SET name=%s, source_system=%s, is_active=1 WHERE id=%s",
+                    (c, "minerva", hit[0]),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO transaction_scopes (id, code, name, source_id, source_system, is_active)
+                    VALUES (%s,%s,%s,%s,'minerva',1)
+                    """,
+                    (str(uuid.uuid4()), c.upper(), c, c.upper()),
+                )
+        stats["scopes"] += 1
+    for seed in ("ALL", "NOM"):
+        upsert_named(cur, "transaction_scopes", seed, seed, code=seed, dry_run=dry_run)
+
+    ibc.execute("SELECT ID, JOB, BUGETINCOM, BUDGETEXP, STARTDATE, ENDDATE, PERC, NOTE FROM JOB")
+    for r in ibc.fetchall():
+        name = s(r[1])
+        if not name:
+            continue
+        upsert_named(
+            cur,
+            "jobs",
+            str(r[0]),
+            name,
+            code=str(r[0]),
+            extra={
+                "budget_income": r[2],
+                "budget_expense": r[3],
+                "start_date": parse_date(r[4]),
+                "end_date": parse_date(r[5]),
+                "perc": r[6],
+                "notes": nz(r[7], 500),
+            },
+            dry_run=dry_run,
+        )
+        stats["jobs"] += 1
+
+    ibc.execute("SELECT ID, MGROUP, BUDGETINCOM, BUDGETEXP, PERC, CAT1, CAT2, CAT3 FROM MGROUP")
+    for r in ibc.fetchall():
+        name = s(r[1])
+        if not name:
+            continue
+        upsert_named(
+            cur,
+            "departments",
+            str(r[0]),
+            name,
+            code=str(r[0]),
+            extra={
+                "budget_income": r[2],
+                "budget_expense": r[3],
+                "perc": r[4],
+                "cat1": nz(r[5], 64),
+                "cat2": nz(r[6], 64),
+                "cat3": nz(r[7], 64),
+            },
+            dry_run=dry_run,
+        )
+        stats["departments"] += 1
+
+    ibc.execute(
+        """
+        SELECT ID, NAME, COMPANY, JOBDESCR, WPHONE, HPHONE, CELL, EMAIL,
+               ADDRESS1, ADDRESS2, FAX, POBOX, NOTE
+        FROM CONTACTLIST
+        """
+    )
+    for r in ibc.fetchall():
+        name = s(r[1])
+        if not name:
+            continue
+        upsert_named(
+            cur,
+            "contacts",
+            str(r[0]),
+            name,
+            code=str(r[0]),
+            extra={
+                "company": nz(r[2], 255),
+                "job_descr": nz(r[3], 255),
+                "work_phone": nz(r[4], 64),
+                "home_phone": nz(r[5], 64),
+                "cell": nz(r[6], 64),
+                "email": nz(r[7], 255),
+                "address1": nz(r[8], 255),
+                "address2": nz(r[9], 255),
+                "fax": nz(r[10], 64),
+                "po_box": nz(r[11], 64),
+                "notes": nz(r[12], 500),
+            },
+            dry_run=dry_run,
+        )
+        stats["contacts"] += 1
+    return stats
+
+
+def run_masters(dry_run: bool) -> SliceResult:
+    t0 = time.time()
+    name = "masters"
+    try:
+        ib = connect_readonly(timeout=120)
+        ibc = ib.cursor()
+        cn = atlas_connect()
+        cur = cn.cursor()
+        log(f"[{name}] IB={RO_USER} currencies/SUB/JOB/MGROUP/CONTACTLIST/YESNO")
+        stats: dict[str, Any] = {}
+        stats.update(sync_currencies(ibc, cur, dry_run))
+        log(f"[{name}] currencies done {stats}")
+        stats.update(sync_accounts(ibc, cur, dry_run))
+        log(f"[{name}] accounts done inserted={stats.get('accounts_inserted')} updated={stats.get('accounts_updated')}")
+        stats.update(sync_voucher_masters(ibc, cur, dry_run))
+        log(f"[{name}] voucher masters { {k: stats[k] for k in ('jobs','departments','contacts','scopes') if k in stats} }")
+        if not dry_run:
+            cn.commit()
+        ib.close()
+        cur.close()
+        cn.close()
+        return SliceResult(name=name, ok=True, stats=stats, elapsed_s=time.time() - t0)
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+
+
+# ─── stock ─────────────────────────────────────────────────────────────────
+
+
+def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
+    t0 = time.time()
+    name = "stock"
+    try:
+        ib = connect_readonly(timeout=120)
+        ibc = ib.cursor()
+        ibc.execute(
+            """
+            SELECT ITEM, DESCR1, DESCR2, POSPRICE1, PRICEA, PROFIT, QTY, OFRE, PROFORMAQTY,
+                   ORDERQTY, BQTY, VAT, SUNIT, CATEGORY, SUBCAT1, SUBCAT2, SUPPLIER,
+                   MINSTOCK, MAXSTOCK, STYPE, MASDAR, PACK, BARCODE1, COSTUS, COSTLC, WHEREIS
+            FROM STOCK
+            ORDER BY ITEM
+            """
+        )
+        cols = [d[0].upper() for d in ibc.description]
+        stock_rows = [dict(zip(cols, r)) for r in ibc.fetchall()]
+
+        site_rows = []
+        if include_sites:
+            ibc.execute("SELECT ITEM, SITE, QTY, MINQTY, MAXQTY, MYNOTE FROM DETSTOCK")
+            scols = [d[0].upper() for d in ibc.description]
+            site_rows = [dict(zip(scols, r)) for r in ibc.fetchall()]
+        ib.close()
+
+        cn = atlas_connect()
+        cur = cn.cursor()
+        cur.execute("SELECT id, item_code, source_item FROM stock_items")
+        by_code: dict[str, tuple[str, str | None]] = {}
+        for i, code, src in cur.fetchall():
+            by_code[str(code)] = (i, src)
+
+        sql = """
+          INSERT INTO stock_items (
+            id, item_code, description, description2, price, price_a, profit_pct,
+            free_qty, reserve_qty, qty, vat_pct, order_qty, b_qty, sales_unit,
+            category_code, subcat1, subcat2, supplier_code, supplier_name,
+            min_stock, max_stock, stock_type, masdar, pack, barcode,
+            cost_us, cost_lc, warehouse, is_active, source_item
+          ) VALUES (
+            %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+          )
+          ON DUPLICATE KEY UPDATE
+            description=IF(stock_items.source_item IS NULL, stock_items.description, VALUES(description)),
+            description2=IF(stock_items.source_item IS NULL, stock_items.description2, VALUES(description2)),
+            price=IF(stock_items.source_item IS NULL, stock_items.price, VALUES(price)),
+            price_a=IF(stock_items.source_item IS NULL, stock_items.price_a, VALUES(price_a)),
+            profit_pct=IF(stock_items.source_item IS NULL, stock_items.profit_pct, VALUES(profit_pct)),
+            free_qty=IF(stock_items.source_item IS NULL, stock_items.free_qty, VALUES(free_qty)),
+            reserve_qty=IF(stock_items.source_item IS NULL, stock_items.reserve_qty, VALUES(reserve_qty)),
+            qty=IF(stock_items.source_item IS NULL, stock_items.qty, VALUES(qty)),
+            vat_pct=IF(stock_items.source_item IS NULL, stock_items.vat_pct, VALUES(vat_pct)),
+            order_qty=IF(stock_items.source_item IS NULL, stock_items.order_qty, VALUES(order_qty)),
+            b_qty=IF(stock_items.source_item IS NULL, stock_items.b_qty, VALUES(b_qty)),
+            sales_unit=IF(stock_items.source_item IS NULL, stock_items.sales_unit, VALUES(sales_unit)),
+            category_code=IF(stock_items.source_item IS NULL, stock_items.category_code, VALUES(category_code)),
+            subcat1=IF(stock_items.source_item IS NULL, stock_items.subcat1, VALUES(subcat1)),
+            subcat2=IF(stock_items.source_item IS NULL, stock_items.subcat2, VALUES(subcat2)),
+            supplier_code=IF(stock_items.source_item IS NULL, stock_items.supplier_code, VALUES(supplier_code)),
+            supplier_name=IF(stock_items.source_item IS NULL, stock_items.supplier_name, VALUES(supplier_name)),
+            min_stock=IF(stock_items.source_item IS NULL, stock_items.min_stock, VALUES(min_stock)),
+            max_stock=IF(stock_items.source_item IS NULL, stock_items.max_stock, VALUES(max_stock)),
+            stock_type=IF(stock_items.source_item IS NULL, stock_items.stock_type, VALUES(stock_type)),
+            masdar=IF(stock_items.source_item IS NULL, stock_items.masdar, VALUES(masdar)),
+            pack=IF(stock_items.source_item IS NULL, stock_items.pack, VALUES(pack)),
+            barcode=IF(stock_items.source_item IS NULL, stock_items.barcode, VALUES(barcode)),
+            cost_us=IF(stock_items.source_item IS NULL, stock_items.cost_us, VALUES(cost_us)),
+            cost_lc=IF(stock_items.source_item IS NULL, stock_items.cost_lc, VALUES(cost_lc)),
+            warehouse=IF(stock_items.source_item IS NULL, stock_items.warehouse, VALUES(warehouse)),
+            source_item=IF(stock_items.source_item IS NULL, stock_items.source_item, VALUES(source_item))
+        """
+
+        batch = []
+        skipped = protected = 0
+        for rec in stock_rows:
+            code = nz(rec.get("ITEM"), 64)
+            if not code or code.lower() in ("item", "code", "article"):
+                skipped += 1
+                continue
+            if code.upper().startswith(("STRESS", "TEST-DUP", "SEED-STOCK")):
+                skipped += 1
+                continue
+            existing = by_code.get(code)
+            if existing and existing[1] is None:
+                # ATLAS-authored row (no source_item) — never touch
+                protected += 1
+                continue
+            qty = num(rec.get("QTY"), 0.0) or 0.0
+            reserve = num(rec.get("PROFORMAQTY"), 0.0) or 0.0
+            free = max(0.0, qty - reserve)
+            prix = num(rec.get("POSPRICE1"), None)
+            if prix is None:
+                prix = num(rec.get("PRICEA"), None)
+            batch.append(
+                (
+                    existing[0] if existing else str(uuid.uuid4()),
+                    code,
+                    nz(rec.get("DESCR1"), 500) or code,
+                    nz(rec.get("DESCR2"), 500),
+                    prix,
+                    num(rec.get("PRICEA"), None),
+                    num(rec.get("PROFIT"), None),
+                    free,
+                    reserve,
+                    qty,
+                    num(rec.get("VAT"), None),
+                    num(rec.get("ORDERQTY"), 0.0) or 0.0,
+                    num(rec.get("BQTY"), 0.0) or 0.0,
+                    nz(rec.get("SUNIT"), 64),
+                    nz(rec.get("CATEGORY"), 64),
+                    nz(rec.get("SUBCAT1"), 64),
+                    nz(rec.get("SUBCAT2"), 64),
+                    nz(rec.get("SUPPLIER"), 64),
+                    nz(rec.get("SUPPLIER"), 255),
+                    num(rec.get("MINSTOCK"), None),
+                    num(rec.get("MAXSTOCK"), None),
+                    nz(str(rec.get("STYPE")) if rec.get("STYPE") is not None else None, 32),
+                    nz(rec.get("MASDAR"), 64),
+                    num(rec.get("PACK"), None),
+                    nz(rec.get("BARCODE1"), 64),
+                    num(rec.get("COSTUS"), None),
+                    num(rec.get("COSTLC"), None),
+                    nz(rec.get("WHEREIS"), 64),
+                    True,
+                    code,
+                )
+            )
+
+        sites_upserted = 0
+        if not dry_run and batch:
+            for i in range(0, len(batch), BATCH):
+                cur.executemany(sql, batch[i : i + BATCH])
+                log(f"[stock] upserted items {min(i + BATCH, len(batch))}/{len(batch)}")
+            cn.commit()
+
+        if include_sites and not dry_run:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS stock_item_sites (
+                  id VARCHAR(36) PRIMARY KEY,
+                  item_code VARCHAR(64) NOT NULL,
+                  site_code VARCHAR(64) NOT NULL,
+                  qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
+                  min_qty DECIMAL(18, 4) NULL,
+                  max_qty DECIMAL(18, 4) NULL,
+                  note VARCHAR(500) NULL,
+                  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                  UNIQUE KEY uq_sis_item_site (item_code, site_code)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+            )
+            cur.execute("SELECT item_code FROM stock_items WHERE source_item IS NOT NULL")
+            have = {r[0] for r in cur.fetchall()}
+            for r in site_rows:
+                item = s(r.get("ITEM"))
+                site = s(r.get("SITE"))
+                if not item or not site or item not in have:
+                    continue
+                qty = float(r["QTY"]) if r.get("QTY") is not None else 0.0
+                minq = float(r["MINQTY"]) if r.get("MINQTY") is not None else None
+                maxq = float(r["MAXQTY"]) if r.get("MAXQTY") is not None else None
+                note = (s(r.get("MYNOTE")) or "minerva DETSTOCK")[:500]
+                cur.execute(
+                    """
+                    INSERT INTO stock_item_sites (id, item_code, site_code, qty, min_qty, max_qty, note)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s)
+                    ON DUPLICATE KEY UPDATE
+                      min_qty = COALESCE(VALUES(min_qty), min_qty),
+                      max_qty = COALESCE(VALUES(max_qty), max_qty),
+                      note = COALESCE(VALUES(note), note)
+                    """,
+                    (str(uuid.uuid4()), item, site, qty, minq, maxq, note),
+                )
+                sites_upserted += 1
+            cn.commit()
+
+        cur.close()
+        cn.close()
+        return SliceResult(
+            name=name,
+            ok=True,
+            stats={
+                "items_upserted": len(batch),
+                "skipped": skipped,
+                "protected_atlas_native": protected,
+                "sites_upserted": sites_upserted,
+                "dry_run": dry_run,
+            },
+            elapsed_s=time.time() - t0,
+        )
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+
+
+# ─── movements ─────────────────────────────────────────────────────────────
+
+
+def resolve_movements_watermark(cur, since_id: int | None, state: dict[str, Any]) -> int:
+    if since_id is not None:
+        return int(since_id)
+    if state.get("saccount_id") is not None:
+        return int(state["saccount_id"])
+    cur.execute("SELECT COALESCE(MAX(id),0) FROM account_movements")
+    return int(cur.fetchone()[0])
+
+
+def run_movements(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: int | None) -> SliceResult:
+    t0 = time.time()
+    name = "movements"
+    try:
+        cn = atlas_connect()
+        cur = cn.cursor()
+        wm = resolve_movements_watermark(cur, since_id, state)
+        log(f"[{name}] watermark since_id={wm}")
+
+        cur.execute("SELECT id, code FROM accounts")
+        accounts = {str(code): i for i, code in cur.fetchall()}
+        cur.execute("SELECT id, code, source_code FROM currencies")
+        by_code: dict[str, tuple[Any, str]] = {}
+        by_source: dict[str, tuple[Any, str]] = {}
+        for i, code, source in cur.fetchall():
+            by_code[str(code).upper()] = (i, str(code).upper())
+            if source:
+                by_source[str(source).upper()] = (i, str(code).upper())
+
+        ib = connect_readonly(timeout=180)
+        ibc = ib.cursor()
+        # Map CURRID → ISO via live CURR
+        ibc.execute("SELECT CURRID, CURRNAME FROM CURR")
+        curr_by_id: dict[str, tuple[Any, str]] = {}
+        for cid, cname in ibc.fetchall():
+            src = s(cname).upper()
+            iso = CURR_SOURCE_TO_ISO.get(src, src)
+            hit = by_code.get(iso) or by_source.get(src)
+            if hit and s(cid):
+                curr_by_id[s(cid)] = hit
+
+        ibc.execute(
+            """
+            SELECT ID, JID, SID, SSID, ADATE, AIDATE, ATYPE, CURRID, CURRVAL, CURRVALLC,
+                   SDEBIT, SCREDIT, SDEBITLC, SCREDITLC, DEBIT2, CREDIT2, QTY,
+                   TRANSNO, REF, NOTE, NOTE2, USER_, JOBID, CONTACTID,
+                   SALESMANID, MGROUPID, MYMGROUPID, MYSCURRID, YESNO,
+                   CLOSING, EDITED, SERVERDATE, SERVERTIME, AUTONO
+            FROM SACCOUNT
+            WHERE ID > ?
+            ORDER BY ID
+            """,
+            (wm,),
+        )
+        cols = [d[0].upper() for d in ibc.description]
+
+        batch: list[tuple] = []
+        upserted = skipped = 0
+        missing: set[str] = set()
+        max_seen = wm
+        while True:
+            rows = ibc.fetchmany(BATCH)
+            if not rows:
+                break
+            for r in rows:
+                row = dict(zip(cols, r))
+                sid = s(row.get("SID"))
+                if not sid:
+                    skipped += 1
+                    continue
+                try:
+                    line_id = int(row["ID"])
+                    journal_id = int(row["JID"])
+                except Exception:
+                    skipped += 1
+                    continue
+                max_seen = max(max_seen, line_id)
+                entry = parse_date(row.get("ADATE"))
+                if not entry:
+                    skipped += 1
+                    continue
+                try:
+                    atype = int(row.get("ATYPE")) if row.get("ATYPE") is not None else None
+                except Exception:
+                    atype = None
+                curr = curr_by_id.get(s(row.get("CURRID")))
+                aid = accounts.get(sid)
+                if aid is None:
+                    missing.add(sid)
+                closing = s(row.get("CLOSING")).lower() in ("1", "true", "yes", "y")
+                ssid = s(row.get("SSID"))[:32] or None
+                other_curr = curr_by_id.get(s(row.get("MYSCURRID")))
+                myg = s(row.get("MYMGROUPID"))
+                to_site = myg[:32] if myg and myg not in ("0",) else None
+                yesno = s(row.get("YESNO"))[:64] or None
+                d2, c2 = row.get("DEBIT2"), row.get("CREDIT2")
+                batch.append(
+                    (
+                        line_id,
+                        journal_id,
+                        aid,
+                        sid,
+                        ssid,
+                        entry,
+                        parse_date(row.get("AIDATE")),
+                        atype,
+                        DOC_TYPE_LABELS.get(atype or -1, f"Type {atype}" if atype is not None else None),
+                        (s(row.get("TRANSNO")) or None),
+                        (s(row.get("REF")) or None)[:64] if row.get("REF") else None,
+                        (s(row.get("NOTE")) or None)[:500] if row.get("NOTE") else None,
+                        (s(row.get("NOTE2")) or None)[:500] if row.get("NOTE2") else None,
+                        curr[0] if curr else None,
+                        curr[1] if curr else None,
+                        other_curr[1] if other_curr else None,
+                        dec(row.get("CURRVAL"), "1"),
+                        dec(row.get("SDEBIT")),
+                        dec(row.get("SCREDIT")),
+                        dec(row.get("SDEBITLC")),
+                        dec(row.get("SCREDITLC")),
+                        dec(d2) if d2 not in (None, "") else None,
+                        dec(c2) if c2 not in (None, "") else None,
+                        dec(row.get("QTY")) if row.get("QTY") not in (None, "") else None,
+                        (s(row.get("USER_")) or None)[:100] if row.get("USER_") else None,
+                        (s(row.get("JOBID")) or None)[:32] if row.get("JOBID") else None,
+                        (s(row.get("CONTACTID")) or None)[:32] if row.get("CONTACTID") else None,
+                        (s(row.get("SALESMANID")) or None)[:32] if row.get("SALESMANID") else None,
+                        (s(row.get("MGROUPID")) or None)[:32] if row.get("MGROUPID") else None,
+                        to_site,
+                        yesno,
+                        1 if closing else 0,
+                        (s(row.get("EDITED")) or None)[:20] if row.get("EDITED") else None,
+                        parse_dt(row.get("SERVERDATE"), row.get("SERVERTIME")),
+                        (s(row.get("AUTONO")) or None)[:32] if row.get("AUTONO") else None,
+                    )
+                )
+                if limit and upserted + len(batch) >= limit:
+                    break
+            if dry_run:
+                upserted += len(batch)
+                log(f"[{name}] dry-run would upsert {upserted}")
+                batch.clear()
+            elif batch:
+                cur.executemany(MOVEMENT_UPSERT_SQL, batch)
+                cn.commit()
+                upserted += len(batch)
+                log(f"[{name}] upserted {upserted} (max_id={max_seen})")
+                batch.clear()
+            if limit and upserted >= limit:
+                break
+
+        created = 0
+        if missing and not dry_run:
+            codes = set(accounts)
+            for code in sorted(missing):
+                if code in accounts:
+                    continue
+                parent = longest_parent(code, codes)
+                aid = str(uuid.uuid4())
+                cur.execute(
+                    """
+                    INSERT INTO accounts (id, code, name, parent_id, level, is_header, is_active, sort_order)
+                    VALUES (%s,%s,%s,%s,%s,0,1,0)
+                    """,
+                    (aid, code, f"Account {code}", accounts.get(parent) if parent else None, max(1, len(code) // 2)),
+                )
+                accounts[code] = aid
+                codes.add(code)
+                created += 1
+            cn.commit()
+            cur.execute(
+                """
+                UPDATE account_movements m
+                JOIN accounts a ON a.code = m.account_code
+                SET m.account_id = a.id
+                WHERE m.account_id IS NULL
+                """
+            )
+            cn.commit()
+
+        cur.execute(
+            "SELECT COUNT(*), MAX(id), MAX(journal_id) FROM account_movements"
+        )
+        cnt, max_id, max_jid = cur.fetchone()
+        ib.close()
+        cur.close()
+        cn.close()
+
+        new_wm = int(max_seen)
+        if not dry_run and upserted > 0:
+            state["saccount_id"] = new_wm
+            state["saccount_journal_id"] = int(max_jid or 0)
+            save_state(state)
+
+        return SliceResult(
+            name=name,
+            ok=True,
+            stats={
+                "watermark": wm,
+                "upserted": upserted,
+                "skipped": skipped,
+                "created_accounts": created,
+                "missing_sids": len(missing),
+                "table_count": cnt,
+                "max_id": max_id,
+                "max_jid": max_jid,
+                "new_watermark": new_wm,
+                "dry_run": dry_run,
+            },
+            elapsed_s=time.time() - t0,
+        )
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+
+
+# ─── docs (incremental headers from SACCOUNT window) ───────────────────────
+
+
+def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: int | None) -> SliceResult:
+    """Upsert trade/voucher/journal *headers* for TRANSNOs seen after watermark.
+
+    Lines / ITEMS are not fully replayed (2M+ rows). Uses source_id=TRANSNO
+    (journals also accept JID string). Skips rows that already exist; never
+    touches ATLAS docs with NULL source_id.
+    """
+    t0 = time.time()
+    name = "docs"
+    try:
+        cn = atlas_connect()
+        cur = cn.cursor()
+        wm = resolve_movements_watermark(cur, since_id, state)
+        log(f"[{name}] watermark since_id={wm} (header-only, no full ITEMS scan)")
+
+        existing: dict[str, set[str]] = {}
+        for table in ("sales_orders", "purchase_orders", "vouchers", "gl_journals"):
+            try:
+                cur.execute(f"SELECT source_id FROM {table} WHERE source_id IS NOT NULL")
+                existing[table] = {str(r[0]) for r in cur.fetchall()}
+            except Exception:
+                existing[table] = set()
+
+        cur.execute("SELECT id, code FROM accounts")
+        accounts = {str(code): i for i, code in cur.fetchall()}
+
+        ib = connect_readonly(timeout=180)
+        ibc = ib.cursor()
+        ibc.execute(
+            """
+            SELECT ID, JID, SID, ATYPE, ADATE, TRANSNO, NOTE, CURRID, CURRVAL,
+                   SDEBIT, SCREDIT, USER_
+            FROM SACCOUNT
+            WHERE ID > ?
+            ORDER BY ID
+            """,
+            (wm,),
+        )
+        cols = [d[0].upper() for d in ibc.description]
+
+        groups: dict[str, dict[str, Any]] = {}
+        while True:
+            rows = ibc.fetchmany(BATCH)
+            if not rows:
+                break
+            for r in rows:
+                row = dict(zip(cols, r))
+                tn = s(row.get("TRANSNO"))
+                if not tn:
+                    continue
+                try:
+                    atype = int(row.get("ATYPE")) if row.get("ATYPE") is not None else None
+                except Exception:
+                    continue
+                if atype is None:
+                    continue
+                if atype not in ATYPE_TRADE and atype not in ATYPE_VOUCHER and atype not in ATYPE_JOURNAL:
+                    continue
+                g = groups.get(tn)
+                if not g:
+                    try:
+                        jid = int(row["JID"]) if row.get("JID") is not None else 0
+                    except Exception:
+                        jid = 0
+                    groups[tn] = {
+                        "atype": atype,
+                        "jid": jid,
+                        "date": parse_date(row.get("ADATE")),
+                        "note": nz(row.get("NOTE"), 2000),
+                        "user": nz(row.get("USER_"), 100),
+                        "sids": [],
+                    }
+                    g = groups[tn]
+                sid = s(row.get("SID"))
+                if sid:
+                    g["sids"].append(sid)
+            if limit and len(groups) >= limit:
+                break
+
+        ib.close()
+        log(f"[{name}] distinct TRANSNOs in window: {len(groups)}")
+
+        stats = {
+            "sales_insert": 0,
+            "purchase_insert": 0,
+            "voucher_insert": 0,
+            "journal_insert": 0,
+            "skipped_existing": 0,
+            "skipped_no_date": 0,
+        }
+
+        for tn, g in groups.items():
+            atype = g["atype"]
+            order_date = g["date"]
+            if not order_date:
+                stats["skipped_no_date"] += 1
+                continue
+            jid = g["jid"]
+            party = next((x for x in g["sids"] if x in accounts), g["sids"][0] if g["sids"] else None)
+            acct_id = accounts.get(party) if party else None
+
+            if atype in ATYPE_TRADE:
+                doc_type, family = ATYPE_TRADE[atype]
+                table = "sales_orders" if family == "sales" else "purchase_orders"
+                if tn in existing[table]:
+                    stats["skipped_existing"] += 1
+                    continue
+                if dry_run:
+                    stats[f"{family}_insert" if family == "sales" else "purchase_insert"] += 1
+                    continue
+                atlas_id = str(uuid.uuid4())
+                if family == "sales":
+                    cur.execute(
+                        """
+                        INSERT INTO sales_orders (
+                          id, doc_type, status, doc_no, order_date, due_date,
+                          customer_account_id, customer_code, note,
+                          subtotal, vat_amt, discount_amt, tax_amt, net_amt,
+                          source_id, source_ftype, posted_journal_id, posted_by, created_by
+                        ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,0,0,0,0,0,%s,%s,%s,%s,'minerva-sync')
+                        """,
+                        (
+                            atlas_id,
+                            doc_type,
+                            tn[-16:],
+                            order_date,
+                            order_date,
+                            acct_id,
+                            party,
+                            g["note"],
+                            tn,
+                            atype,
+                            jid or None,
+                            g["user"],
+                        ),
+                    )
+                    stats["sales_insert"] += 1
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO purchase_orders (
+                          id, doc_type, status, doc_no, order_date, due_date,
+                          supplier_account_id, supplier_code, note,
+                          subtotal, vat_amt, discount_amt, tax_amt, net_amt,
+                          source_id, source_ftype, posted_journal_id, posted_by, created_by
+                        ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,0,0,0,0,0,%s,%s,%s,%s,'minerva-sync')
+                        """,
+                        (
+                            atlas_id,
+                            doc_type,
+                            tn[-16:],
+                            order_date,
+                            order_date,
+                            acct_id,
+                            party,
+                            g["note"],
+                            tn,
+                            atype,
+                            jid or None,
+                            g["user"],
+                        ),
+                    )
+                    stats["purchase_insert"] += 1
+                existing[table].add(tn)
+
+            elif atype in ATYPE_VOUCHER:
+                if tn in existing["vouchers"]:
+                    stats["skipped_existing"] += 1
+                    continue
+                if dry_run:
+                    stats["voucher_insert"] += 1
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO vouchers (
+                      id, doc_type, status, doc_no, voucher_date,
+                      party_account_id, party_code, note,
+                      amount, source_id, source_atype, posted_journal_id, posted_by, created_by
+                    ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,0,%s,%s,%s,%s,'minerva-sync')
+                    """,
+                    (
+                        str(uuid.uuid4()),
+                        ATYPE_VOUCHER[atype],
+                        tn[-16:],
+                        order_date,
+                        acct_id,
+                        party,
+                        g["note"],
+                        tn,
+                        atype,
+                        jid or None,
+                        g["user"],
+                    ),
+                )
+                stats["voucher_insert"] += 1
+                existing["vouchers"].add(tn)
+
+            elif atype in ATYPE_JOURNAL:
+                # Prefer JID string as source_id (matches prior import); fall back to TRANSNO
+                src = str(jid) if jid else tn
+                if src in existing["gl_journals"] or tn in existing["gl_journals"]:
+                    stats["skipped_existing"] += 1
+                    continue
+                if dry_run:
+                    stats["journal_insert"] += 1
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO gl_journals (
+                      id, doc_type, status, doc_no, journal_date, note,
+                      source_id, source_atype, posted_journal_id, posted_by, created_by
+                    ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,%s,'minerva-sync')
+                    """,
+                    (
+                        str(uuid.uuid4()),
+                        ATYPE_JOURNAL[atype],
+                        (tn or src)[-16:],
+                        order_date,
+                        g["note"],
+                        src,
+                        atype,
+                        jid or None,
+                        g["user"],
+                    ),
+                )
+                stats["journal_insert"] += 1
+                existing["gl_journals"].add(src)
+
+        if not dry_run:
+            cn.commit()
+        cur.close()
+        cn.close()
+        stats["groups"] = len(groups)
+        stats["dry_run"] = dry_run
+        return SliceResult(name=name, ok=True, stats=stats, elapsed_s=time.time() - t0)
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+
+
+# ─── CLI ───────────────────────────────────────────────────────────────────
+
+
+SLICES = ("masters", "stock", "movements", "docs")
+
+
+def parse_slices(raw: str) -> list[str]:
+    raw = (raw or "all").strip().lower()
+    if raw in ("all", "*"):
+        return list(SLICES)
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    bad = [p for p in parts if p not in SLICES]
+    if bad:
+        raise SystemExit(f"Unknown slice(s): {bad}. Choose from {SLICES} or all")
+    return parts
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="On-demand Minerva→ATLAS watermark sync (ALIOSS read-only)."
+    )
+    ap.add_argument(
+        "--slice",
+        default="all",
+        help="Comma list: masters,stock,movements,docs or all (default all)",
+    )
+    ap.add_argument("--since-id", type=int, default=None, help="Override SACCOUNT ID watermark")
+    ap.add_argument("--dry-run", action="store_true", help="Read + plan only; no ATLAS writes / state update")
+    ap.add_argument("--sites", action="store_true", help="Also upsert DETSTOCK → stock_item_sites")
+    ap.add_argument("--limit", type=int, default=None, help="Cap rows/groups (movements/docs) for smoke tests")
+    ap.add_argument("--status", action="store_true", help="Print watermarks/counts and exit")
+    args = ap.parse_args(argv)
+
+    if args.status:
+        return show_status()
+
+    slices = parse_slices(args.slice)
+    state = load_state()
+    log("=== Minerva → ATLAS on-demand sync ===")
+    log(f"  IB user: {RO_USER} (SELECT-only)")
+    log(f"  slices:  {', '.join(slices)}")
+    log(f"  dry_run: {args.dry_run}")
+    if args.since_id is not None:
+        log(f"  since_id override: {args.since_id}")
+
+    results: list[SliceResult] = []
+    t_all = time.time()
+
+    if "masters" in slices:
+        log("--- masters ---")
+        results.append(run_masters(args.dry_run))
+    if "stock" in slices:
+        log("--- stock ---")
+        results.append(run_stock(args.dry_run, include_sites=args.sites))
+    if "movements" in slices:
+        log("--- movements ---")
+        results.append(run_movements(args.dry_run, args.since_id, state, args.limit))
+    if "docs" in slices:
+        log("--- docs ---")
+        # docs uses same watermark; if movements just ran, state already advanced —
+        # use since_id override or pre-movements watermark for the same window.
+        docs_since = args.since_id
+        if docs_since is None and "movements" in slices and results:
+            # Prefer the watermark movements used (stats.watermark)
+            mv = next((r for r in results if r.name == "movements" and r.ok), None)
+            if mv and "watermark" in mv.stats:
+                docs_since = int(mv.stats["watermark"])
+        results.append(run_docs(args.dry_run, docs_since, state, args.limit))
+
+    log("=== summary ===")
+    ok_all = True
+    for r in results:
+        status = "OK" if r.ok else "FAIL"
+        if not r.ok:
+            ok_all = False
+        log(f"  [{status}] {r.name} {r.elapsed_s:.1f}s {r.stats if r.ok else r.error}")
+    log(f"  total {time.time() - t_all:.1f}s")
+    return 0 if ok_all else 1
+
+
+if __name__ == "__main__":
+    # Devart ODBC / ibclient64 sometimes access-violates during interpreter
+    # teardown after a clean close; force-exit with our real status code.
+    import os
+
+    code = main()
+    os._exit(code)

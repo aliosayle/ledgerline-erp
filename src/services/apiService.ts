@@ -687,6 +687,40 @@ class ApiService {
       method: 'DELETE',
     });
   }
+
+  getMinervaSyncStatus() {
+    return this.request<{
+      success: boolean;
+      data: {
+        activeJob: any | null;
+        recentJobs: any[];
+        watermark: { ok: boolean; exitCode: number | null; output: string };
+      };
+    }>('/minerva-sync/status');
+  }
+
+  getMinervaSyncJob(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/minerva-sync/jobs/${encodeURIComponent(id)}`
+    );
+  }
+
+  getActiveMinervaSyncJob() {
+    return this.request<{ success: boolean; data: any | null }>('/minerva-sync/jobs/active');
+  }
+
+  startMinervaSync(body?: {
+    slice?: string;
+    dryRun?: boolean;
+    includeSites?: boolean;
+    sinceId?: number | null;
+    limit?: number | null;
+  }) {
+    return this.request<{ success: boolean; data: any }>('/minerva-sync/run', {
+      method: 'POST',
+      body: JSON.stringify(body || { slice: 'movements,docs' }),
+    });
+  }
 }
 
 export const apiService = new ApiService();

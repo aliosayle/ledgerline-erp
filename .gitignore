@@ -5,6 +5,8 @@ backend/node_modules/
 .env
 backend/.env
 python/.env.minerva
+python/.minerva_atlas_sync_state.json
+python/__pycache__/
 *.log
 .DS_Store
 uploads/
