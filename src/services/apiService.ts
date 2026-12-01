@@ -169,6 +169,8 @@ class ApiService {
       limit?: number;
       excludeId?: string | null;
       postableOnly?: boolean;
+      /** Override active filter (postable defaults to active-only). */
+      activeOnly?: boolean;
       /** view = CoA browse; transact = create/post party picker */
       scope?: 'view' | 'transact';
     }
@@ -178,6 +180,8 @@ class ApiService {
     if (opts?.limit) params.set('limit', String(opts.limit));
     if (opts?.excludeId) params.set('excludeId', opts.excludeId);
     if (opts?.postableOnly) params.set('postableOnly', '1');
+    if (opts?.activeOnly === true) params.set('activeOnly', '1');
+    if (opts?.activeOnly === false) params.set('activeOnly', '0');
     if (opts?.scope) params.set('scope', opts.scope);
     const qs = params.toString();
     return this.request<{ success: boolean; data: any[] }>(`/accounts/search${qs ? `?${qs}` : ''}`);
@@ -197,8 +201,54 @@ class ApiService {
     });
   }
 
+  deactivateAccount(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/accounts/${encodeURIComponent(id)}/deactivate`,
+      { method: 'POST' }
+    );
+  }
+
+  activateAccount(id: string) {
+    return this.request<{ success: boolean; data: any }>(
+      `/accounts/${encodeURIComponent(id)}/activate`,
+      { method: 'POST' }
+    );
+  }
+
   deleteAccount(id: string) {
     return this.request<{ success: boolean }>(`/accounts/${id}`, { method: 'DELETE' });
+  }
+
+  async downloadAccountStatementPdf(
+    accountId: string,
+    opts?: {
+      from?: string | null;
+      to?: string | null;
+      includeChildren?: boolean;
+      q?: string | null;
+    }
+  ) {
+    const params = new URLSearchParams();
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    if (opts?.includeChildren) params.set('includeChildren', '1');
+    if (opts?.q) params.set('q', opts.q);
+    const qs = params.toString();
+    const headers: Record<string, string> = {};
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const res = await fetch(
+      `${API_BASE}/accounts/${encodeURIComponent(accountId)}/statement.pdf${qs ? `?${qs}` : ''}`,
+      { headers }
+    );
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      throw new Error((json as any).error || `Statement failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename="([^"]+)"/i.exec(disposition);
+    const filename = match?.[1] || `account-statement-${accountId}.pdf`;
+    return { blob, filename };
   }
 
   getAccountMovements(

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 import DataGrid, {
   Column,
+  Button as GridButton,
   Editing,
   Form,
   Lookup,
@@ -12,13 +13,16 @@ import DataGrid, {
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import DxDataGrid from 'devextreme/ui/data_grid';
 import { Item as FormItem, GroupItem, Label, RequiredRule } from 'devextreme-react/form';
+import { CheckBox } from 'devextreme-react/check-box';
+import DateBox from 'devextreme-react/date-box';
+import TextBox from 'devextreme-react/text-box';
+import DxPopup from 'devextreme-react/popup';
 import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
 import { AccountMovementsPage } from './AccountMovementsPage';
 import {
-  ErpActionsColumn,
   ErpGridChrome,
   erpGridProps,
   onErpGridExporting,
@@ -27,6 +31,7 @@ import {
 } from '../../lib/erpDataGrid';
 import { cn } from '../../lib/utils';
 import { useActiveAccount } from '../../contexts/ActiveAccountContext';
+import { useAuth } from '../../contexts/AuthContext';
 
 type AccountsView = 'accounts' | 'movements';
 
@@ -64,13 +69,50 @@ function isMainAccount(row: Account, parentIds: Set<string>) {
   return Boolean(row.isHeader) || parentIds.has(row.id);
 }
 
+function toYmd(d: Date | null): string | null {
+  if (!d || Number.isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function AccountsPage() {
+  const { hasAnyPermission, isAdmin } = useAuth();
+  const canEditAccount =
+    isAdmin() || hasAnyPermission(['accounts:edit', 'accounts:write', 'accounts:create', 'accounts:delete']);
+  const canDeleteAccount =
+    isAdmin() || hasAnyPermission(['accounts:delete', 'accounts:write']);
+  const canStatement =
+    isAdmin() ||
+    hasAnyPermission([
+      'reports:account_statement',
+      'account_movements:view_history',
+      'account_movements:view_list',
+      'accounts:view_balance',
+    ]);
+
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [view, setView] = useState<AccountsView>('accounts');
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   /** Default hide mains (Minerva-like) until preference loads. */
   const [hideMainAccounts, setHideMainAccounts] = useState(true);
+  const [statementAccount, setStatementAccount] = useState<Account | null>(null);
+  const [statementFrom, setStatementFrom] = useState<Date | null>(null);
+  const [statementTo, setStatementTo] = useState<Date | null>(null);
+  const [statementIncludeChildren, setStatementIncludeChildren] = useState(false);
+  const [statementQ, setStatementQ] = useState('');
+  const [statementBusy, setStatementBusy] = useState(false);
   const editingRowIdRef = useRef<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
   const { setActiveAccount, clearActiveAccount } = useActiveAccount();
@@ -94,8 +136,8 @@ export function AccountsPage() {
         clearActiveAccount();
         return;
       }
-      // Main/header accounts (Header flag or parents with children) are not postable — skip sticky ops context.
-      if (isMainAccount(row, parentIds)) {
+      // Main/header or inactive accounts are not postable — skip sticky ops context.
+      if (isMainAccount(row, parentIds) || row.isActive === false) {
         clearActiveAccount();
         return;
       }
@@ -103,6 +145,58 @@ export function AccountsPage() {
     },
     [setActiveAccount, clearActiveAccount, parentIds]
   );
+
+  const openStatementForm = useCallback(
+    (row: Account | undefined | null) => {
+      if (!row?.id) {
+        toast.message('Select an account first');
+        return;
+      }
+      if (!canStatement) {
+        toast.error('Insufficient permissions for account statement');
+        return;
+      }
+      const now = new Date();
+      const start = new Date(now.getFullYear(), 0, 1);
+      setStatementAccount(row);
+      setStatementFrom(start);
+      setStatementTo(now);
+      setStatementIncludeChildren(Boolean(row.isHeader) || parentIds.has(row.id));
+      setStatementQ('');
+    },
+    [canStatement, parentIds]
+  );
+
+  const generateStatementPdf = useCallback(async () => {
+    if (!statementAccount?.id) return;
+    setStatementBusy(true);
+    try {
+      const { blob, filename } = await apiService.downloadAccountStatementPdf(statementAccount.id, {
+        from: toYmd(statementFrom),
+        to: toYmd(statementTo),
+        includeChildren: statementIncludeChildren,
+        q: statementQ.trim() || null,
+      });
+      const safeCode = String(statementAccount.code || 'account').replace(/[^\w.-]+/g, '_');
+      const fallbackName = `account-statement-${safeCode}-${toYmd(new Date()) || 'export'}.pdf`;
+      // Prefer server Content-Disposition; fall back when cross-origin hides the header.
+      const useName =
+        filename && !filename.includes(statementAccount.id) ? filename : fallbackName;
+      downloadBlob(blob, useName);
+      toast.success(`Statement PDF ready — ${statementAccount.code}`);
+      setStatementAccount(null);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to generate statement');
+    } finally {
+      setStatementBusy(false);
+    }
+  }, [
+    statementAccount,
+    statementFrom,
+    statementTo,
+    statementIncludeChildren,
+    statementQ,
+  ]);
 
   const openMovements = useCallback((row: Account | undefined | null) => {
     if (!row?.id) {
@@ -133,6 +227,56 @@ export function AccountsPage() {
       toast.error(e.message || 'Failed to load accounts');
     }
   }, []);
+
+  const deactivateAccount = useCallback(
+    async (row: Account | undefined | null) => {
+      if (!row?.id) return;
+      if (!canEditAccount) {
+        toast.error('Insufficient permissions to deactivate accounts');
+        return;
+      }
+      if (row.isActive === false) {
+        toast.message('Account is already inactive');
+        return;
+      }
+      if (
+        !window.confirm(
+          `Deactivate account ${row.code} — ${row.name}?\nIt will stay in the CoA but be hidden from pickers and blocked from posting.`
+        )
+      ) {
+        return;
+      }
+      try {
+        await apiService.deactivateAccount(row.id);
+        toast.success(`Deactivated ${row.code}`);
+        if (selectedAccount?.id === row.id) {
+          clearActiveAccount();
+        }
+        await load();
+      } catch (e: any) {
+        toast.error(e.message || 'Deactivate failed');
+      }
+    },
+    [canEditAccount, selectedAccount?.id, clearActiveAccount, load]
+  );
+
+  const activateAccount = useCallback(
+    async (row: Account | undefined | null) => {
+      if (!row?.id) return;
+      if (!canEditAccount) {
+        toast.error('Insufficient permissions to activate accounts');
+        return;
+      }
+      try {
+        await apiService.activateAccount(row.id);
+        toast.success(`Activated ${row.code}`);
+        await load();
+      } catch (e: any) {
+        toast.error(e.message || 'Activate failed');
+      }
+    },
+    [canEditAccount, load]
+  );
 
   useEffect(() => {
     void load();
@@ -224,6 +368,8 @@ export function AccountsPage() {
           const res = await apiService.searchAccounts(q, {
             limit: 40,
             excludeId: editingRowIdRef.current,
+            // Parent picker may still target inactive parents for hierarchy edits.
+            activeOnly: false,
           });
           return res.data;
         },
@@ -435,7 +581,13 @@ export function AccountsPage() {
               stateStoringProps={stateStoringProps}
             />
             <Selection mode="single" />
-            <Editing mode="popup" allowAdding allowUpdating allowDeleting useIcons>
+            <Editing
+              mode="popup"
+              allowAdding={canEditAccount}
+              allowUpdating={canEditAccount}
+              allowDeleting={canDeleteAccount}
+              useIcons
+            >
               <Popup
                 title="New/Edit Account Info"
                 showTitle
@@ -806,7 +958,47 @@ export function AccountsPage() {
               allowExporting={false}
             />
             <Column dataField="description" caption="Notes" visible={false} />
-            <ErpActionsColumn pinned={pinned} />
+            <Column
+              type="buttons"
+              name="actions"
+              caption="Actions"
+              width={canStatement || canEditAccount ? 148 : canDeleteAccount ? 88 : 52}
+              fixed={pinned}
+              fixedPosition="right"
+              allowReordering={false}
+              allowResizing={false}
+              allowHiding={false}
+              showInColumnChooser={false}
+            >
+              {canEditAccount ? <GridButton name="edit" icon="edit" hint="Edit" text="" /> : null}
+              {canDeleteAccount ? <GridButton name="delete" icon="trash" hint="Delete" text="" /> : null}
+              {canEditAccount ? (
+                <GridButton
+                  hint="Deactivate account"
+                  icon="close"
+                  text=""
+                  visible={(e) => Boolean((e.row?.data as Account | undefined)?.isActive !== false)}
+                  onClick={(e) => void deactivateAccount(e.row?.data as Account)}
+                />
+              ) : null}
+              {canEditAccount ? (
+                <GridButton
+                  hint="Activate account"
+                  icon="check"
+                  text=""
+                  visible={(e) => (e.row?.data as Account | undefined)?.isActive === false}
+                  onClick={(e) => void activateAccount(e.row?.data as Account)}
+                />
+              ) : null}
+              {canStatement ? (
+                <GridButton
+                  hint="Generate statement PDF"
+                  icon="exportpdf"
+                  text=""
+                  onClick={(e) => openStatementForm(e.row?.data as Account)}
+                />
+              ) : null}
+            </Column>
           </DataGrid>
         )}
       </div>
@@ -828,6 +1020,98 @@ export function AccountsPage() {
         </div>
       ) : null}
 
+      <DxPopup
+        visible={Boolean(statementAccount)}
+        onHiding={() => {
+          if (!statementBusy) setStatementAccount(null);
+        }}
+        dragEnabled
+        showCloseButton={!statementBusy}
+        showTitle
+        title={
+          statementAccount
+            ? `Account statement — ${statementAccount.code}`
+            : 'Account statement'
+        }
+        width={460}
+        height="auto"
+        wrapperAttr={{ class: 'atlas-account-statement-popup' }}
+      >
+        <div className="flex flex-col gap-3 px-1 pb-1 pt-0.5">
+          <div className="text-xs text-slate-600">
+            {statementAccount
+              ? `${statementAccount.code} — ${statementAccount.name}`
+              : ''}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                From
+              </div>
+              <DateBox
+                value={statementFrom}
+                onValueChanged={(e) => setStatementFrom(e.value ?? null)}
+                displayFormat="dd/MM/yyyy"
+                openOnFieldClick
+                showClearButton
+                width="100%"
+                disabled={statementBusy}
+              />
+            </div>
+            <div>
+              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                To
+              </div>
+              <DateBox
+                value={statementTo}
+                onValueChanged={(e) => setStatementTo(e.value ?? null)}
+                displayFormat="dd/MM/yyyy"
+                openOnFieldClick
+                showClearButton
+                width="100%"
+                disabled={statementBusy}
+              />
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Text note / ref / doc
+            </div>
+            <TextBox
+              value={statementQ}
+              onValueChanged={(e) => setStatementQ(String(e.value ?? ''))}
+              showClearButton
+              width="100%"
+              disabled={statementBusy}
+              placeholder="Optional filter"
+            />
+          </div>
+          <CheckBox
+            value={statementIncludeChildren}
+            onValueChanged={(e) => setStatementIncludeChildren(Boolean(e.value))}
+            text="Include child accounts"
+            disabled={statementBusy}
+          />
+          <div className="mt-1 flex justify-end gap-2">
+            <button
+              type="button"
+              className="rounded-md px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+              disabled={statementBusy}
+              onClick={() => setStatementAccount(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="rounded-md bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-ink/90 disabled:opacity-50"
+              disabled={statementBusy || !statementAccount}
+              onClick={() => void generateStatementPdf()}
+            >
+              {statementBusy ? 'Generating…' : 'Generate PDF'}
+            </button>
+          </div>
+        </div>
+      </DxPopup>
     </div>
   );
 }

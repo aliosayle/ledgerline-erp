@@ -6,11 +6,13 @@ import {
   createAccount,
   updateAccount,
   deleteAccount,
+  setAccountActive,
 } from '../services/accountService';
 import {
   getMovementStats,
   listAccountMovements,
 } from '../services/accountMovementService';
+import { buildAccountStatementPdf } from '../services/accountStatementPdfService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
@@ -50,15 +52,24 @@ router.get(
     const allowed = req.access
       ? await resolveAccountScopeIdsForPurpose(req.access, purpose)
       : new Set<string>();
+    const postableOnly =
+      req.query.postableOnly === '1' ||
+      req.query.postableOnly === 'true' ||
+      req.query.postable === '1' ||
+      req.query.postable === 'true';
+    const activeOnlyExplicit =
+      req.query.activeOnly === '1' ||
+      req.query.activeOnly === 'true' ||
+      req.query.activeOnly === '0' ||
+      req.query.activeOnly === 'false'
+        ? req.query.activeOnly === '1' || req.query.activeOnly === 'true'
+        : undefined;
     const data = await searchAccounts({
       q: typeof req.query.q === 'string' ? req.query.q : '',
       limit: req.query.limit ? Number(req.query.limit) : 40,
       excludeId: typeof req.query.excludeId === 'string' ? req.query.excludeId : null,
-      postableOnly:
-        req.query.postableOnly === '1' ||
-        req.query.postableOnly === 'true' ||
-        req.query.postable === '1' ||
-        req.query.postable === 'true',
+      postableOnly,
+      activeOnly: activeOnlyExplicit,
       allowedAccountIds: allowed,
     });
     res.json({ success: true, data });
@@ -121,6 +132,120 @@ router.get(
       return;
     }
     res.json({ success: true, ...data });
+  })
+);
+
+router.get(
+  '/:id/statement.pdf',
+  requirePermission(
+    'reports:account_statement',
+    'account_movements:view_history',
+    'account_movements:view_list',
+    'accounts:view_balance'
+  ),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (!req.access) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+    const inScope = await assertEntityInScope(req.access, 'account', req.params.id);
+    if (!inScope) {
+      res.status(403).json({
+        success: false,
+        error: 'Account out of scope',
+        code: 'SCOPE_DENIED',
+      });
+      return;
+    }
+
+    try {
+      const result = await buildAccountStatementPdf({
+        accountId: req.params.id,
+        includeChildren:
+          req.query.includeChildren === '1' || req.query.includeChildren === 'true',
+        from: typeof req.query.from === 'string' ? req.query.from : null,
+        to: typeof req.query.to === 'string' ? req.query.to : null,
+        q: typeof req.query.q === 'string' ? req.query.q : null,
+        allowedAccountIds: await resolveAccountScopeIds(req.access),
+      });
+      await writeAuditLog({
+        userId: req.user?.id,
+        username: req.user?.username,
+        action: 'export',
+        actionCategory: 'accounts',
+        entityType: 'account',
+        entityId: req.params.id,
+        entityReference: result.accountCode,
+        page: 'accounts',
+        newValue: {
+          kind: 'account_statement_pdf',
+          from: req.query.from || null,
+          to: req.query.to || null,
+          includeChildren: req.query.includeChildren || null,
+        },
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${result.filename.replace(/"/g, '')}"`
+      );
+      res.send(result.buffer);
+    } catch (err: any) {
+      const status = Number(err?.status) || 500;
+      res.status(status).json({
+        success: false,
+        error: err?.message || 'Failed to generate statement',
+        code: err?.code,
+      });
+    }
+  })
+);
+
+router.post(
+  '/:id/deactivate',
+  requirePermission('accounts:edit', 'accounts:write'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (req.access) {
+      const ok = await assertEntityInScope(req.access, 'account', req.params.id);
+      if (!ok) throw scopeDeniedError('Account out of scope');
+    }
+    const row = await setAccountActive(req.params.id, false);
+    await writeAuditLog({
+      userId: req.user?.id,
+      username: req.user?.username,
+      action: 'update',
+      actionCategory: 'accounts',
+      entityType: 'account',
+      entityId: row.id,
+      entityReference: row.code,
+      page: 'accounts',
+      newValue: { isActive: false },
+    });
+    res.json({ success: true, data: row });
+  })
+);
+
+router.post(
+  '/:id/activate',
+  requirePermission('accounts:edit', 'accounts:write'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (req.access) {
+      const ok = await assertEntityInScope(req.access, 'account', req.params.id);
+      if (!ok) throw scopeDeniedError('Account out of scope');
+    }
+    const row = await setAccountActive(req.params.id, true);
+    await writeAuditLog({
+      userId: req.user?.id,
+      username: req.user?.username,
+      action: 'update',
+      actionCategory: 'accounts',
+      entityType: 'account',
+      entityId: row.id,
+      entityReference: row.code,
+      page: 'accounts',
+      newValue: { isActive: true },
+    });
+    res.json({ success: true, data: row });
   })
 );
 

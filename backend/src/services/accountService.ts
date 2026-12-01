@@ -234,6 +234,11 @@ export async function searchAccounts(opts: {
   excludeId?: string | null;
   /** Party/line pickers: exclude Header flag and parents with children. */
   postableOnly?: boolean;
+  /**
+   * Active-only filter. Defaults to true when postableOnly (same rule as posting).
+   * Parent CoA pickers pass activeOnly:false to still show inactive parents.
+   */
+  activeOnly?: boolean;
   /** null = all; empty Set = nothing; Set = allowlist. */
   allowedAccountIds?: Set<string> | null;
 }) {
@@ -244,6 +249,8 @@ export async function searchAccounts(opts: {
   const q = (opts.q || '').trim();
   const excludeId = opts.excludeId || null;
   const postableOnly = Boolean(opts.postableOnly);
+  const activeOnly =
+    opts.activeOnly !== undefined ? Boolean(opts.activeOnly) : postableOnly;
   const esc = q.replace(/[%_\\]/g, '\\$&');
   const params: any[] = [];
   const where: string[] = [];
@@ -257,6 +264,10 @@ export async function searchAccounts(opts: {
     const ids = [...allowed];
     where.push(`a.id IN (${ids.map(() => '?').join(',')})`);
     params.push(...ids);
+  }
+
+  if (activeOnly) {
+    where.push('a.is_active = 1');
   }
 
   if (postableOnly) {
@@ -463,4 +474,16 @@ export async function deleteAccount(id: string) {
     throw Object.assign(new Error('Account has child accounts'), { status: 400 });
   }
   await executeQuery(`DELETE FROM accounts WHERE id = ?`, [id]);
+}
+
+/** Soft-deactivate: persists is_active=0 so pickers/posting reject it. */
+export async function setAccountActive(id: string, isActive: boolean) {
+  const existing = await getAccountById(id);
+  if (!existing) {
+    throw Object.assign(new Error('Account not found'), { status: 404 });
+  }
+  if (Boolean(existing.isActive) === Boolean(isActive)) {
+    return existing;
+  }
+  return updateAccount(id, { isActive: Boolean(isActive) });
 }

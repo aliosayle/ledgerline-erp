@@ -71,6 +71,7 @@ app.use(
       cb(null, allowed.includes(origin));
     },
     credentials: true,
+    exposedHeaders: ['Content-Disposition'],
   })
 );
 app.use(morgan('dev'));

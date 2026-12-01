@@ -48,11 +48,12 @@ type AccountRow = {
   code: string;
   name: string;
   is_header: number | boolean;
+  is_active: number | boolean;
   has_children: number | boolean;
 };
 
 const ACCOUNT_POSTABLE_SELECT = `
-  SELECT id, code, name, is_header,
+  SELECT id, code, name, is_header, is_active,
          EXISTS (SELECT 1 FROM accounts c WHERE c.parent_id = accounts.id) AS has_children
   FROM accounts
 `;
@@ -78,7 +79,16 @@ function mainAccountError(label: string, code: string, name: string) {
   );
 }
 
-/** Reject header/parent accounts used as party or journal lines. */
+function inactiveAccountError(label: string, code: string, name: string) {
+  return Object.assign(
+    new Error(
+      `${label} account ${code} (${name}) is inactive and cannot be used on transactions`
+    ),
+    { status: 400, code: 'INACTIVE_ACCOUNT' }
+  );
+}
+
+/** Reject header/parent or inactive accounts used as party or journal lines. */
 export async function assertPostableAccount(opts: {
   id?: string | null;
   code?: string | null;
@@ -102,6 +112,9 @@ export async function assertPostableAccount(opts: {
   }
   if (!row) {
     throw Object.assign(new Error(`${opts.label} account not found`), { status: 400 });
+  }
+  if (!row.is_active) {
+    throw inactiveAccountError(opts.label, row.code, row.name);
   }
   if (isMainAccount(row)) {
     throw mainAccountError(opts.label, row.code, row.name);

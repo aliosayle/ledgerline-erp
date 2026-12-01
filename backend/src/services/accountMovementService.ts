@@ -203,7 +203,7 @@ function mapRow(row: any) {
   };
 }
 
-async function resolveAccountScope(
+export async function resolveAccountScope(
   accountId: string,
   includeChildren: boolean
 ): Promise<{
