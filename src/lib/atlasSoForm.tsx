@@ -157,6 +157,49 @@ export function isStockLineEmpty(row: {
   return qty === 0 && frac === 0 && pack === 0 && price === 0 && total === 0;
 }
 
+/** Normalize Lookup setCellValue payloads (string id or full account row). */
+export function normalizeAccountId(value: unknown): string {
+  if (value == null || value === '') return '';
+  if (typeof value === 'object') {
+    const row = value as { id?: string | null };
+    return String(row.id || '').trim();
+  }
+  return String(value).trim();
+}
+
+/** Display label for journal Account cells / lookup rows: "CODE — Name". */
+export function formatGlAccountLabel(
+  accountCode?: string | null,
+  accountName?: string | null
+): string {
+  const code = String(accountCode || '').trim();
+  if (!code) return '';
+  const name = String(accountName || '').trim();
+  return name ? `${code} — ${name}` : code;
+}
+
+/** Lookup displayExpr that tolerates object rows or raw account ids. */
+export function glAccountLookupDisplayExpr(
+  row: { id?: string | null; code?: string | null; name?: string | null } | string | null | undefined,
+  cache?: Map<string, { id?: string | null; code?: string | null; name?: string | null }>
+): string {
+  if (row == null || row === '') return '';
+  if (typeof row === 'string') {
+    const cached = cache?.get(row.trim());
+    if (cached) return formatGlAccountLabel(cached.code, cached.name);
+    return row.trim();
+  }
+  return formatGlAccountLabel(row.code, row.name);
+}
+
+/** Non-edit cell text from the journal line row (avoids Lookup byKey blank-on-blur). */
+export function glLineDisplayValue(rowData: {
+  accountCode?: string | null;
+  accountName?: string | null;
+}): string {
+  return formatGlAccountLabel(rowData?.accountCode, rowData?.accountName);
+}
+
 export function isGlLineEmpty(row: {
   accountId?: string | null;
   accountCode?: string | null;

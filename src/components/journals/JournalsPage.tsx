@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, {
   Column,
   Editing,
+  Lookup,
   Selection,
   Toolbar,
   Item as GridItem,
@@ -21,9 +22,12 @@ import {
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
+  glAccountLookupDisplayExpr,
+  glLineDisplayValue,
   lineDeleteCancelFlag,
   handleLinesArrowKey,
   isGlLineEmpty,
+  normalizeAccountId,
   prepareLinesFilterEditors,
 } from '../../lib/atlasSoForm';
 import {
@@ -104,6 +108,9 @@ export function JournalsPage({
     postedJournalId: null as string | null,
   });
   const [lines, setLines] = useState([blankLine(1)]);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
+  const accountCacheRef = useRef(new Map<string, Account>());
 
   const {
     layoutReady,
@@ -115,27 +122,103 @@ export function JournalsPage({
     resetToolbarOptions,
   } = useErpGridLayout(storageKey, gridRef, true);
 
+  const rememberAccounts = useCallback((rows: Account[]) => {
+    for (const a of rows) {
+      if (a?.id) accountCacheRef.current.set(String(a.id), a);
+    }
+  }, []);
+
+  const syncLine = useCallback((lineNo: number, patch: Partial<ReturnType<typeof blankLine>>) => {
+    setLines((prev) => {
+      const next = prev.map((l) => (l.lineNo === lineNo ? { ...l, ...patch } : l));
+      linesRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const applyAccountToLine = useCallback(
+    (rowData: Record<string, unknown>, accountValue: unknown) => {
+      const id = normalizeAccountId(accountValue);
+      const lineNo = Number(rowData.lineNo) || 0;
+      rowData.accountId = id;
+      if (!id) {
+        rowData.accountCode = '';
+        rowData.accountName = '';
+        if (lineNo) syncLine(lineNo, { accountId: '', accountCode: '', accountName: '' });
+        return;
+      }
+
+      const fromObj =
+        accountValue && typeof accountValue === 'object'
+          ? (accountValue as Account)
+          : undefined;
+      const cached = accountCacheRef.current.get(id) || fromObj;
+      if (cached?.code) {
+        rowData.accountCode = cached.code || '';
+        rowData.accountName = cached.name || '';
+        if (cached.id) accountCacheRef.current.set(String(cached.id), cached);
+      }
+
+      if (lineNo) {
+        syncLine(lineNo, {
+          accountId: id,
+          accountCode: String(rowData.accountCode || ''),
+          accountName: String(rowData.accountName || ''),
+        });
+      }
+
+      if (cached?.code) return;
+      void apiService.getAccount(id).then((r) => {
+        const a = r.data as Account;
+        if (!a?.id) return;
+        accountCacheRef.current.set(String(a.id), a);
+        setLines((prev) => {
+          const next = prev.map((l) =>
+            l.accountId === id || (lineNo && l.lineNo === lineNo)
+              ? { ...l, accountId: a.id, accountCode: a.code || '', accountName: a.name || '' }
+              : l
+          );
+          linesRef.current = next;
+          return next;
+        });
+      });
+    },
+    [syncLine]
+  );
+
   const accountStore = useMemo(
     () =>
       new CustomStore({
         key: 'id',
         useDefaultSearch: false,
-        byKey: async (key: string) => (await apiService.getAccount(String(key))).data,
+        byKey: async (key: string) => {
+          const id = String(key || '').trim();
+          const cached = accountCacheRef.current.get(id);
+          if (cached) return cached;
+          const res = await apiService.getAccount(id);
+          if (res.data?.id) accountCacheRef.current.set(String(res.data.id), res.data);
+          return res.data;
+        },
         load: async (opts) => {
           const q = String(opts.searchValue ?? '').trim();
-          return (
+          const rows = (
             await apiService.searchAccounts(q, {
               limit: 40,
               postableOnly: true,
               scope: 'transact',
             })
           ).data;
+          rememberAccounts(rows || []);
+          return rows;
         },
       }),
-    []
+    [rememberAccounts]
   );
 
-  const accountDisplay = (a: Account | null | undefined) => (a ? `${a.code} — ${a.name}` : '');
+  const accountDisplay = useCallback(
+    (a: Account | string | null | undefined) => glAccountLookupDisplayExpr(a, accountCacheRef.current),
+    []
+  );
 
   const load = useCallback(async () => {
     try {
@@ -164,7 +247,9 @@ export function JournalsPage({
           status: 'draft',
           postedJournalId: null,
         });
-        setLines([blankLine(1)]);
+        const blank = [blankLine(1)];
+        linesRef.current = blank;
+        setLines(blank);
       }
     }
     void load();
@@ -191,7 +276,9 @@ export function JournalsPage({
       status: 'draft',
       postedJournalId: null,
     });
-    setLines([blankLine(1)]);
+    const blank = [blankLine(1)];
+    linesRef.current = blank;
+    setLines(blank);
     setMode('form');
   };
 
@@ -210,7 +297,18 @@ export function JournalsPage({
         status: j.status || 'draft',
         postedJournalId: j.postedJournalId || null,
       });
-      setLines((j.lines || []).length ? j.lines : [blankLine(1)]);
+      const nextLines = (j.lines || []).length ? j.lines : [blankLine(1)];
+      for (const l of nextLines) {
+        if (l?.accountId) {
+          accountCacheRef.current.set(String(l.accountId), {
+            id: String(l.accountId),
+            code: l.accountCode || '',
+            name: l.accountName || '',
+          } as Account);
+        }
+      }
+      linesRef.current = nextLines;
+      setLines(nextLines);
       setMode('form');
     } catch (e: any) {
       toast.error(e.message || 'Load failed');
@@ -243,7 +341,7 @@ export function JournalsPage({
         journalDate: header.journalDate,
         note: header.note || null,
         controlAccountId: header.controlAccountId || null,
-        lines: lines
+        lines: linesRef.current
           .filter((l) => l.accountId || l.accountCode)
           .map((l, i) => ({
             ...l,
@@ -291,9 +389,13 @@ export function JournalsPage({
   const sumC = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
 
   const appendLine = () => {
-    const next = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
-    setLines((prev) => [...prev, blankLine(next)]);
-    return lines.length;
+    const cur = linesRef.current;
+    const nextNo = Math.max(0, ...cur.map((l) => l.lineNo)) + 1;
+    const newIndex = cur.length;
+    const next = [...cur, blankLine(nextNo)];
+    linesRef.current = next;
+    setLines(next);
+    return newIndex;
   };
 
   const linesArrowOpts = {
@@ -405,10 +507,20 @@ export function JournalsPage({
               attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
             }}
             onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
-            onRowUpdated={(e) => setLines((prev) => prev.map((l) => (l.lineNo === e.data.lineNo ? e.data : l)))}
+            onRowUpdated={(e) => {
+              setLines((prev) => {
+                const next = prev.map((l) => (l.lineNo === e.data.lineNo ? e.data : l));
+                linesRef.current = next;
+                return next;
+              });
+            }}
             onRowInserted={(e) => {
-              const next = Math.max(0, ...lines.map((l) => l.lineNo)) + 1;
-              setLines((prev) => [...prev, { ...blankLine(next), ...e.data, lineNo: next }]);
+              const nextNo = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
+              setLines((prev) => {
+                const next = [...prev, { ...blankLine(nextNo), ...e.data, lineNo: nextNo }];
+                linesRef.current = next;
+                return next;
+              });
             }}
             onRowRemoving={(e) => {
               e.cancel = lineDeleteCancelFlag(isGlLineEmpty(e.data));
@@ -416,7 +528,9 @@ export function JournalsPage({
             onRowRemoved={(e) =>
               setLines((prev) => {
                 const next = prev.filter((l) => l.lineNo !== e.data.lineNo);
-                return next.length ? next : [blankLine(1)];
+                const out = next.length ? next : [blankLine(1)];
+                linesRef.current = out;
+                return out;
               })
             }
           >
@@ -431,11 +545,11 @@ export function JournalsPage({
               newRowPosition="last"
               selectTextOnEditStart={false}
             />
-            <Column dataField="accountCode" caption="Code" width={100} allowEditing={false} />
             <Column
               dataField="accountId"
               caption="Account"
-              minWidth={220}
+              minWidth={240}
+              calculateDisplayValue={glLineDisplayValue}
               selectedFilterOperation="contains"
               filterOperations={['contains', 'startswith', '=']}
               calculateFilterExpression={(filterValue: string, selectedFilterOperation?: string) => {
@@ -453,38 +567,22 @@ export function JournalsPage({
                   title: 'Add line',
                 })
               }
-              calculateDisplayValue={(r: any) =>
-                r.accountCode ? `${r.accountCode}${r.accountName ? ` — ${r.accountName}` : ''}` : ''
+              setCellValue={(rowData, value) =>
+                applyAccountToLine(rowData as Record<string, unknown>, value)
               }
-              editCellRender={(cell) => (
-                <SelectBox
-                  dataSource={accountStore}
-                  value={cell.data.accountId || null}
-                  valueExpr="id"
-                  displayExpr={accountDisplay}
-                  searchEnabled
-                  searchTimeout={200}
-                  height={24}
-                  stylingMode="outlined"
-                  onValueChanged={(e) => {
-                    void (async () => {
-                      const id = e.value || '';
-                      cell.setValue(id);
-                      if (!id) {
-                        cell.data.accountCode = '';
-                        cell.data.accountName = '';
-                        return;
-                      }
-                      const a = (await apiService.getAccount(String(id))).data;
-                      cell.data.accountId = a.id;
-                      cell.data.accountCode = a.code;
-                      cell.data.accountName = a.name;
-                      cell.component.cellValue(cell.rowIndex, 'accountCode', a.code);
-                    })();
-                  }}
-                />
-              )}
-            />
+            >
+              <Lookup
+                dataSource={accountStore}
+                valueExpr="id"
+                displayExpr={accountDisplay}
+                searchEnabled
+                searchExpr={['code', 'name']}
+                showClearButton
+                allowClearing
+              />
+            </Column>
+            <Column dataField="accountCode" caption="Code" visible={false} allowEditing={false} />
+            <Column dataField="accountName" caption="Name" visible={false} allowEditing={false} />
             {docType !== 'multi_credit' ? (
               <Column dataField="debit" caption="Debit" dataType="number" width={96} format="#,##0.00" />
             ) : null}
