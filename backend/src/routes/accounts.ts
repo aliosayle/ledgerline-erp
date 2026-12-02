@@ -135,71 +135,125 @@ router.get(
   })
 );
 
-router.get(
-  '/:id/statement.pdf',
-  requirePermission(
-    'reports:account_statement',
-    'account_movements:view_history',
-    'account_movements:view_list',
-    'accounts:view_balance'
-  ),
-  asyncHandler(async (req: AuthRequest, res: Response) => {
-    if (!req.access) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
-    }
-    const inScope = await assertEntityInScope(req.access, 'account', req.params.id);
-    if (!inScope) {
-      res.status(403).json({
-        success: false,
-        error: 'Account out of scope',
-        code: 'SCOPE_DENIED',
-      });
-      return;
-    }
-
-    try {
-      const result = await buildAccountStatementPdf({
-        accountId: req.params.id,
-        includeChildren:
-          req.query.includeChildren === '1' || req.query.includeChildren === 'true',
-        from: typeof req.query.from === 'string' ? req.query.from : null,
-        to: typeof req.query.to === 'string' ? req.query.to : null,
-        q: typeof req.query.q === 'string' ? req.query.q : null,
-        allowedAccountIds: await resolveAccountScopeIds(req.access),
-      });
-      await writeAuditLog({
-        userId: req.user?.id,
-        username: req.user?.username,
-        action: 'export',
-        actionCategory: 'accounts',
-        entityType: 'account',
-        entityId: req.params.id,
-        entityReference: result.accountCode,
-        page: 'accounts',
-        newValue: {
-          kind: 'account_statement_pdf',
-          from: req.query.from || null,
-          to: req.query.to || null,
-          includeChildren: req.query.includeChildren || null,
-        },
-      });
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${result.filename.replace(/"/g, '')}"`
-      );
-      res.send(result.buffer);
-    } catch (err: any) {
-      const status = Number(err?.status) || 500;
-      res.status(status).json({
-        success: false,
-        error: err?.message || 'Failed to generate statement',
-        code: err?.code,
-      });
-    }
-  })
+const statementPdfPerms = requirePermission(
+  'reports:account_statement',
+  'account_movements:view_history',
+  'account_movements:view_list',
+  'accounts:view_balance'
 );
+
+function parseIdsParam(raw: unknown): string[] | null {
+  if (Array.isArray(raw)) {
+    return raw.map((v) => String(v || '').trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw
+      .split(',')
+      .map((v) => v.trim())
+      .filter(Boolean);
+  }
+  return null;
+}
+
+async function handleStatementPdf(req: AuthRequest, res: Response) {
+  if (!req.access) {
+    res.status(401).json({ success: false, error: 'Authentication required' });
+    return;
+  }
+  const inScope = await assertEntityInScope(req.access, 'account', req.params.id);
+  if (!inScope) {
+    res.status(403).json({
+      success: false,
+      error: 'Account out of scope',
+      code: 'SCOPE_DENIED',
+    });
+    return;
+  }
+
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+    string,
+    unknown
+  >;
+  const includeChildren =
+    body.includeChildren === true ||
+    body.includeChildren === 1 ||
+    body.includeChildren === '1' ||
+    body.includeChildren === 'true' ||
+    req.query.includeChildren === '1' ||
+    req.query.includeChildren === 'true';
+  const from =
+    typeof body.from === 'string'
+      ? body.from
+      : typeof req.query.from === 'string'
+        ? req.query.from
+        : null;
+  const to =
+    typeof body.to === 'string'
+      ? body.to
+      : typeof req.query.to === 'string'
+        ? req.query.to
+        : null;
+  const q =
+    typeof body.q === 'string'
+      ? body.q
+      : typeof req.query.q === 'string'
+        ? req.query.q
+        : null;
+  const ids = parseIdsParam(body.ids) || parseIdsParam(req.query.ids);
+  const filterNote =
+    typeof body.filterNote === 'string'
+      ? body.filterNote
+      : typeof req.query.filterNote === 'string'
+        ? req.query.filterNote
+        : null;
+
+  try {
+    const result = await buildAccountStatementPdf({
+      accountId: req.params.id,
+      includeChildren,
+      from,
+      to,
+      q,
+      ids,
+      filterNote,
+      allowedAccountIds: await resolveAccountScopeIds(req.access),
+    });
+    await writeAuditLog({
+      userId: req.user?.id,
+      username: req.user?.username,
+      action: 'export',
+      actionCategory: 'accounts',
+      entityType: 'account',
+      entityId: req.params.id,
+      entityReference: result.accountCode,
+      page: 'accounts',
+      newValue: {
+        kind: 'account_statement_pdf',
+        from: from || null,
+        to: to || null,
+        includeChildren: includeChildren || null,
+        gridFiltered: Boolean(ids?.length),
+        idCount: ids?.length || 0,
+      },
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${result.filename.replace(/"/g, '')}"`
+    );
+    res.send(result.buffer);
+  } catch (err: any) {
+    const status = Number(err?.status) || 500;
+    res.status(status).json({
+      success: false,
+      error: err?.message || 'Failed to generate statement',
+      code: err?.code,
+    });
+  }
+}
+
+router.get('/:id/statement.pdf', statementPdfPerms, asyncHandler(handleStatementPdf));
+router.post('/:id/statement.pdf', statementPdfPerms, asyncHandler(handleStatementPdf));
 
 router.post(
   '/:id/deactivate',

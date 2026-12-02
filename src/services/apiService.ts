@@ -232,20 +232,42 @@ class ApiService {
       to?: string | null;
       includeChildren?: boolean;
       q?: string | null;
+      /** Movement ids from the grid-filtered set — uses POST when present. */
+      ids?: string[] | null;
+      filterNote?: string | null;
     }
   ) {
-    const params = new URLSearchParams();
-    if (opts?.from) params.set('from', opts.from);
-    if (opts?.to) params.set('to', opts.to);
-    if (opts?.includeChildren) params.set('includeChildren', '1');
-    if (opts?.q) params.set('q', opts.q);
-    const qs = params.toString();
     const headers: Record<string, string> = {};
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
-    const res = await fetch(
-      `${API_BASE}/accounts/${encodeURIComponent(accountId)}/statement.pdf${qs ? `?${qs}` : ''}`,
-      { headers }
-    );
+    const ids = Array.isArray(opts?.ids)
+      ? opts!.ids!.map((id) => String(id || '').trim()).filter(Boolean)
+      : [];
+    const urlBase = `${API_BASE}/accounts/${encodeURIComponent(accountId)}/statement.pdf`;
+    let res: Response;
+    if (ids.length) {
+      headers['Content-Type'] = 'application/json';
+      res = await fetch(urlBase, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          from: opts?.from || null,
+          to: opts?.to || null,
+          includeChildren: Boolean(opts?.includeChildren),
+          q: opts?.q || null,
+          ids,
+          filterNote: opts?.filterNote || null,
+        }),
+      });
+    } else {
+      const params = new URLSearchParams();
+      if (opts?.from) params.set('from', opts.from);
+      if (opts?.to) params.set('to', opts.to);
+      if (opts?.includeChildren) params.set('includeChildren', '1');
+      if (opts?.q) params.set('q', opts.q);
+      if (opts?.filterNote) params.set('filterNote', opts.filterNote);
+      const qs = params.toString();
+      res = await fetch(`${urlBase}${qs ? `?${qs}` : ''}`, { headers });
+    }
     if (!res.ok) {
       const json = await res.json().catch(() => ({}));
       throw new Error((json as any).error || `Statement failed (${res.status})`);

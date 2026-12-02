@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import DataGrid, {
   Column,
   LoadPanel,
@@ -9,9 +9,6 @@ import DataGrid, {
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import ArrayStore from 'devextreme/data/array_store';
-import { CheckBox } from 'devextreme-react/check-box';
-import DateBox from 'devextreme-react/date-box';
-import TextBox from 'devextreme-react/text-box';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, AccountMovement, AccountMovementSummary } from '../../types';
@@ -69,6 +66,34 @@ function withRunningBalance(rows: AccountMovement[]): AccountMovement[] {
   });
 }
 
+async function loadGridFilteredRows(
+  gridRef: RefObject<DataGridRef | null>,
+  allRows: AccountMovement[]
+): Promise<{ rows: AccountMovement[]; hasFilter: boolean }> {
+  const grid = gridRef.current?.instance?.();
+  if (!grid) return { rows: allRows.slice(), hasFilter: false };
+  let filter: unknown = null;
+  try {
+    filter = grid.getCombinedFilter?.(true) ?? null;
+  } catch {
+    filter = null;
+  }
+  if (!filter) return { rows: allRows.slice(), hasFilter: false };
+  try {
+    const store = grid.getDataSource()?.store?.();
+    if (!store?.load) return { rows: allRows.slice(), hasFilter: true };
+    const result = await store.load({ filter });
+    const rows = Array.isArray(result)
+      ? result
+      : Array.isArray((result as { data?: AccountMovement[] })?.data)
+        ? (result as { data: AccountMovement[] }).data
+        : [];
+    return { rows: rows as AccountMovement[], hasFilter: true };
+  } catch {
+    return { rows: allRows.slice(), hasFilter: true };
+  }
+}
+
 export function AccountMovementsPage({
   accountId,
   accountCode,
@@ -99,12 +124,8 @@ export function AccountMovementsPage({
       ? { code: accountCode || '', name: accountName || '', isHeader: false }
       : null
   );
+  /** From user Settings — no dedicated strip toggle on this page. */
   const [includeChildren, setIncludeChildren] = useState(false);
-  const [from, setFrom] = useState<Date | null>(null);
-  const [to, setTo] = useState<Date | null>(null);
-  /** Server-side text filter (note / ref / doc / trans) — same `q` as statement PDF. */
-  const [q, setQ] = useState('');
-  const [qDraft, setQDraft] = useState('');
   const [rowCount, setRowCount] = useState(0);
   const [summary, setSummary] = useState<AccountMovementSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -141,9 +162,6 @@ export function AccountMovementsPage({
     try {
       const res = await apiService.getAccountMovements(accountId, {
         includeChildren,
-        from: toYmd(from),
-        to: toYmd(to),
-        q: q.trim() || null,
         skip: 0,
         take: FULL_TAKE,
         sortField: 'entryDate',
@@ -152,7 +170,7 @@ export function AccountMovementsPage({
       if (seq !== loadSeq.current) return;
       if (res.totalCount > FULL_TAKE) {
         toast.warning(
-          `Loaded ${FULL_TAKE.toLocaleString()} of ${res.totalCount.toLocaleString()} lines — narrow the date range`
+          `Loaded ${FULL_TAKE.toLocaleString()} of ${res.totalCount.toLocaleString()} lines — narrow with grid filters`
         );
       }
       const next = withRunningBalance(res.rows || []);
@@ -168,7 +186,6 @@ export function AccountMovementsPage({
         });
       }
       if (seededRef.current) {
-        // Subsequent reloads: refresh without swapping dataSource (keeps search focus/state).
         requestAnimationFrame(() => {
           try {
             gridRef.current?.instance()?.refresh?.();
@@ -191,7 +208,7 @@ export function AccountMovementsPage({
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [accountId, includeChildren, from, to, q]);
+  }, [accountId, includeChildren]);
 
   useEffect(() => {
     if (includeSeededRef.current || !prefsReady) return;
@@ -200,58 +217,58 @@ export function AccountMovementsPage({
   }, [prefsReady, prefs.statement_include_children]);
 
   useEffect(() => {
-    const debounceMs = from || to || q ? 200 : 0;
-    const t = window.setTimeout(() => {
-      void loadAll();
-    }, debounceMs);
-    return () => window.clearTimeout(t);
-  }, [loadAll, from, to, q]);
+    if (!prefsReady || !includeSeededRef.current) return;
+    void loadAll();
+  }, [loadAll, prefsReady]);
 
-  const generatePdf = useCallback(async () => {
-    if (!canStatement) {
-      toast.error('Insufficient permissions for account statement');
-      return;
-    }
-    if (!accountId) {
-      toast.message('Select an account first');
-      return;
-    }
-    setPdfBusy(true);
-    try {
-      // Align PDF with the committed filter-bar value (Enter / blur), not only draft keystrokes.
-      const textQ = (q.trim() || qDraft.trim() || null) as string | null;
-      if (textQ && textQ !== q.trim()) {
-        setQ(textQ);
-        setQDraft(textQ);
+  const generatePdf = useCallback(
+    async (mode: 'default' | 'gridFilters') => {
+      if (!canStatement) {
+        toast.error('Insufficient permissions for account statement');
+        return;
       }
-      const { blob, filename } = await apiService.downloadAccountStatementPdf(accountId, {
-        from: toYmd(from),
-        to: toYmd(to),
-        includeChildren,
-        q: textQ,
-      });
-      const safeCode = String(account?.code || accountCode || 'account').replace(/[^\w.-]+/g, '_');
-      const fallbackName = `account-statement-${safeCode}-${toYmd(new Date()) || 'export'}.pdf`;
-      const useName =
-        filename && !filename.includes(accountId) ? filename : fallbackName;
-      downloadBlob(blob, useName);
-      toast.success(`Statement PDF ready — ${account?.code || accountCode || 'account'}`);
-    } catch (e: any) {
-      toast.error(e.message || 'Failed to generate statement');
-    } finally {
-      setPdfBusy(false);
-    }
-  }, [
-    canStatement,
-    accountId,
-    from,
-    to,
-    includeChildren,
-    q,
-    qDraft,
-    account?.code,
-    accountCode,
-  ]);
+      if (!accountId) {
+        toast.message('Select an account first');
+        return;
+      }
+      setPdfBusy(true);
+      try {
+        let ids: string[] | null = null;
+        let filterNote: string | null = null;
+        if (mode === 'gridFilters') {
+          const { rows, hasFilter } = await loadGridFilteredRows(gridRef, storeDataRef.current);
+          if (hasFilter) {
+            if (!rows.length) {
+              toast.message('No rows match the current grid filters');
+              return;
+            }
+            ids = rows.map((r) => String(r.id)).filter(Boolean);
+            filterNote = `Grid filters applied (${ids.length.toLocaleString()} lines)`;
+          }
+        }
+        const { blob, filename } = await apiService.downloadAccountStatementPdf(accountId, {
+          includeChildren,
+          ids,
+          filterNote,
+        });
+        const safeCode = String(account?.code || accountCode || 'account').replace(/[^\w.-]+/g, '_');
+        const fallbackName = `account-statement-${safeCode}-${toYmd(new Date()) || 'export'}.pdf`;
+        const useName =
+          filename && !filename.includes(accountId) ? filename : fallbackName;
+        downloadBlob(blob, useName);
+        toast.success(
+          mode === 'gridFilters' && ids
+            ? `Filtered statement PDF ready — ${account?.code || accountCode || 'account'}`
+            : `Statement PDF ready — ${account?.code || accountCode || 'account'}`
+        );
+      } catch (e: any) {
+        toast.error(e.message || 'Failed to generate statement');
+      } finally {
+        setPdfBusy(false);
+      }
+    },
+    [canStatement, accountId, includeChildren, account?.code, accountCode]
+  );
 
   const refreshToolbarOptions = useMemo(
     () => ({
@@ -267,16 +284,38 @@ export function AccountMovementsPage({
     () => ({
       icon: 'exportpdf',
       text: pdfBusy ? 'Generating…' : 'Generate PDF',
-      hint: 'Download account statement PDF with current filters',
+      hint: 'Account statement PDF',
       disabled: !canStatement || pdfBusy || loading,
-      onClick: () => void generatePdf(),
+      stylingMode: 'outlined',
+      // Split: main click = Generate (default); arrow opens both options.
+      splitButton: true,
+      displayExpr: 'text',
+      keyExpr: 'id',
+      items: [
+        {
+          id: 'default',
+          text: 'Generate',
+          hint: 'Default account statement (ignores grid column filters)',
+        },
+        {
+          id: 'gridFilters',
+          text: 'Generate with grid filters',
+          hint: 'Apply current DataGrid column filters to the PDF',
+        },
+      ],
+      dropDownOptions: { width: 260 },
+      onButtonClick: () => void generatePdf('default'),
+      onItemClick: (e: { itemData?: { id?: string } }) => {
+        const id = String(e.itemData?.id || '');
+        if (id === 'gridFilters') void generatePdf('gridFilters');
+        else void generatePdf('default');
+      },
     }),
     [canStatement, pdfBusy, loading, generatePdf]
   );
 
   const titleCode = account?.code || accountCode || '';
   const titleName = account?.name || accountName || '';
-  const isHeader = Boolean(account?.isHeader);
 
   if (!layoutReady) {
     return <div className="h-full erp-grid-host" />;
@@ -308,57 +347,6 @@ export function AccountMovementsPage({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <DateBox
-            value={from}
-            onValueChanged={(e) => setFrom(e.value ? new Date(e.value as Date) : null)}
-            type="date"
-            displayFormat={dateFmt}
-            placeholder="From"
-            width={128}
-            showClearButton
-            stylingMode="outlined"
-            disabled={pdfBusy}
-          />
-          <span className="text-xs text-slate-400">→</span>
-          <DateBox
-            value={to}
-            onValueChanged={(e) => setTo(e.value ? new Date(e.value as Date) : null)}
-            type="date"
-            displayFormat={dateFmt}
-            placeholder="To"
-            width={128}
-            showClearButton
-            stylingMode="outlined"
-            disabled={pdfBusy}
-          />
-          <TextBox
-            value={qDraft}
-            onValueChanged={(e) => {
-              const next = String(e.value ?? '');
-              setQDraft(next);
-              // Clear immediately so grid / PDF stay aligned when user hits X.
-              if (!next.trim() && q) setQ('');
-            }}
-            onEnterKey={() => setQ(qDraft.trim())}
-            onFocusOut={() => {
-              const next = qDraft.trim();
-              if (next !== q) setQ(next);
-            }}
-            placeholder="Text: note / ref / doc"
-            width={200}
-            showClearButton
-            stylingMode="outlined"
-            disabled={pdfBusy}
-          />
-          <CheckBox
-            text={isHeader ? 'Include child accounts' : 'Include sub-accounts'}
-            value={includeChildren}
-            onValueChanged={(e) => setIncludeChildren(Boolean(e.value))}
-            disabled={pdfBusy}
-          />
-        </div>
-
         <div className="flex min-w-[16rem] flex-wrap justify-end gap-x-4 gap-y-1 text-xs tabular-nums text-slate-700">
           <span>
             Debit{' '}
@@ -388,7 +376,7 @@ export function AccountMovementsPage({
             ref={gridRef}
             {...erpGridProps}
             dataSource={dataSource}
-            // Fully client-side — search / filter row / sort stay focused on the loaded set.
+            // Fully client-side — filter row / header filter / sort stay on the loaded set.
             remoteOperations={false}
             height="100%"
             repaintChangesOnly
@@ -407,18 +395,21 @@ export function AccountMovementsPage({
               storageKey={STORAGE_KEY}
               defaultPageSize={100}
               pageSizes={[50, 100, 200, 500, 1000]}
-              searchPlaceholder="Search trans no, note, user…"
+              searchPanelVisible={false}
               stateStoringProps={stateStoringProps}
             />
             <Toolbar>
-              <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshToolbarOptions} />
               {canStatement ? (
-                <GridItem widget="dxButton" location="after" options={pdfToolbarOptions} />
+                <GridItem
+                  widget="dxDropDownButton"
+                  location="after"
+                  options={pdfToolbarOptions}
+                />
               ) : null}
             </Toolbar>
 

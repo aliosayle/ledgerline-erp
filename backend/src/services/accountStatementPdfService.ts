@@ -11,6 +11,10 @@ export type AccountStatementFilters = {
   to?: string | null;
   includeChildren?: boolean;
   q?: string | null;
+  /** Restrict PDF lines to these movement ids (grid-filtered export). */
+  ids?: string[] | null;
+  /** Extra label printed under statement filters (e.g. "Grid filters applied"). */
+  filterNote?: string | null;
   allowedAccountIds?: Set<string> | null;
 };
 
@@ -495,8 +499,12 @@ function drawIdentityBlock(
 export async function buildAccountStatementPdf(
   filters: AccountStatementFilters
 ): Promise<{ buffer: Buffer; filename: string; accountCode: string }> {
-  const from = filters.from || null;
-  const to = filters.to || null;
+  const ids = Array.isArray(filters.ids)
+    ? filters.ids.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  const gridFiltered = ids.length > 0;
+  const from = gridFiltered ? null : filters.from || null;
+  const to = gridFiltered ? null : filters.to || null;
   const includeChildren = Boolean(filters.includeChildren);
   const stamp = todayStamp();
 
@@ -516,20 +524,22 @@ export async function buildAccountStatementPdf(
     }
   }
 
-  const [movements, opening, acctDetail] = await Promise.all([
+  const [movements, openingRaw, acctDetail] = await Promise.all([
     listAccountMovements({
       accountId: filters.accountId,
       includeChildren,
       from,
       to,
-      q: filters.q || null,
+      q: gridFiltered ? null : filters.q || null,
+      ids: gridFiltered ? ids : null,
       skip: 0,
       take: 50_000,
       sortField: 'entryDate',
       sortOrder: 'asc',
       allowedAccountIds: filters.allowedAccountIds ?? null,
     }),
-    openingBalanceBefore(accountIds, from),
+    // Grid-filtered exports recalculate on the filtered subset (opening = 0).
+    gridFiltered ? Promise.resolve(0) : openingBalanceBefore(accountIds, from),
     executeQuerySingle<{
       code: string;
       name: string;
@@ -561,6 +571,7 @@ export async function buildAccountStatementPdf(
     throw Object.assign(new Error('Account not found'), { status: 404 });
   }
 
+  const opening = Number(openingRaw) || 0;
   const rows = movements.rows || [];
   let running = opening;
   const lines = rows.map((r) => {
@@ -584,7 +595,14 @@ export async function buildAccountStatementPdf(
   const code = acctDetail?.code || movements.account.code;
   const name = acctDetail?.name || movements.account.name;
   const filename = `account-statement-${code}-${stamp.ymd}.pdf`;
-  const periodLabel = `Period ${ymd(from)} to ${ymd(to)}`;
+  const rowFrom = rows.length ? ymd(rows[0].entryDate) : ymd(from);
+  const rowTo = rows.length ? ymd(rows[rows.length - 1].entryDate) : ymd(to);
+  const periodLabel = gridFiltered
+    ? `Filtered lines ${rowFrom} to ${rowTo}`
+    : `Period ${ymd(from)} to ${ymd(to)}`;
+  const filterNote =
+    filters.filterNote ||
+    (gridFiltered ? `Grid filters applied (${rows.length.toLocaleString()} lines)` : null);
   const accountType = acctDetail?.is_header
     ? 'Main / header'
     : acctDetail?.control_type
@@ -724,7 +742,8 @@ export async function buildAccountStatementPdf(
     }
 
     // Filters
-    const filterH = filters.q ? 34 : 26;
+    const extraFilterLine = filterNote || filters.q || null;
+    const filterH = extraFilterLine ? 34 : 26;
     const filterY = doc.y;
     doc.rect(left, filterY, pageWidth, filterH).fillAndStroke(C.tint, C.ruleSoft);
     doc
@@ -738,22 +757,34 @@ export async function buildAccountStatementPdf(
       .fillColor(C.ink)
       .text(
         pdfSafe(
-          `From  ${ymd(from)}     To  ${ymd(to)}     |     Include children: ${
-            includeChildren ? 'Yes' : 'No'
-          }`
+          gridFiltered
+            ? `Grid-filtered export     |     Include children: ${includeChildren ? 'Yes' : 'No'}`
+            : `From  ${ymd(from)}     To  ${ymd(to)}     |     Include children: ${
+                includeChildren ? 'Yes' : 'No'
+              }`
         ),
         left + 6,
         filterY + 15,
         { width: pageWidth - 12, lineBreak: false }
       );
-    if (filters.q) {
+    if (extraFilterLine) {
       doc
         .fontSize(8)
         .fillColor(C.slate)
-        .text(fitText(doc, `Text filter: ${filters.q}`, pageWidth - 12, 8), left + 6, filterY + 24, {
-          width: pageWidth - 12,
-          lineBreak: false,
-        });
+        .text(
+          fitText(
+            doc,
+            filterNote || `Text filter: ${filters.q}`,
+            pageWidth - 12,
+            8
+          ),
+          left + 6,
+          filterY + 24,
+          {
+            width: pageWidth - 12,
+            lineBreak: false,
+          }
+        );
     }
     doc.y = filterY + filterH + 10;
 

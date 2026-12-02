@@ -408,6 +408,8 @@ export function ErpGridChrome({
   defaultPageSize,
   exportEnabled = true,
   searchPlaceholder = 'Search…',
+  /** When false, hide the toolbar search panel (grid filter row / header filters remain). */
+  searchPanelVisible = true,
   stateStoringProps,
   /** When false (e.g. virtual scroll ledger), pager is hidden and paging is off. */
   pagingEnabled = true,
@@ -417,6 +419,7 @@ export function ErpGridChrome({
   defaultPageSize?: number;
   exportEnabled?: boolean;
   searchPlaceholder?: string;
+  searchPanelVisible?: boolean;
   pagingEnabled?: boolean;
   stateStoringProps?: {
     enabled: boolean;
@@ -438,7 +441,7 @@ export function ErpGridChrome({
   return (
     <>
       <SearchPanel
-        visible
+        visible={searchPanelVisible}
         width={260}
         placeholder={searchPlaceholder}
         highlightSearchText

@@ -251,6 +251,8 @@ export type MovementQuery = {
   from?: string | null;
   to?: string | null;
   q?: string | null;
+  /** When set, restrict to these movement row ids (e.g. client grid-filtered export). */
+  ids?: string[] | null;
   skip?: number;
   take?: number;
   sortField?: string | null;
@@ -318,6 +320,21 @@ export async function listAccountMovements(opts: MovementQuery) {
   if (opts.to) {
     where.push('m.entry_date <= ?');
     params.push(opts.to);
+  }
+
+  const ids = Array.isArray(opts.ids)
+    ? opts.ids.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  if (ids.length) {
+    // Chunk IN lists to stay under typical packet / placeholder limits.
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += 800) chunks.push(ids.slice(i, i + 800));
+    const idOr = chunks.map((chunk) => {
+      const ph = chunk.map(() => '?').join(',');
+      params.push(...chunk);
+      return `m.id IN (${ph})`;
+    });
+    where.push(`(${idOr.join(' OR ')})`);
   }
 
   const q = (opts.q || '').trim();
