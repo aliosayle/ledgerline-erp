@@ -5,10 +5,10 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useActiveAccount } from '../../contexts/ActiveAccountContext';
 import { useSidebar } from '../../contexts/SidebarContext';
 import { useTabs } from '../../contexts/TabContext';
-import { settingsNavItem } from '../../lib/navRegistry';
 import { cn } from '../../lib/utils';
 import apiService from '../../services/apiService';
 import { AtlasMark, AtlasWordmark } from '../brand/AtlasMark';
+import { SettingsPage } from '../settings/SettingsPage';
 
 type SyncJob = {
   id: string;
@@ -149,9 +149,9 @@ export function Header() {
   const openSettings = () => {
     setMenuOpen(false);
     addTab({
-      title: settingsNavItem.label,
-      path: settingsNavItem.path,
-      component: settingsNavItem.component,
+      title: 'Settings',
+      path: '/settings',
+      component: <SettingsPage />,
       closable: true,
     });
   };

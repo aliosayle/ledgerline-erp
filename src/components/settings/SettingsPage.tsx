@@ -26,17 +26,19 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <label className="grid gap-1.5 sm:grid-cols-[minmax(12rem,22%)_minmax(0,1fr)] sm:items-start sm:gap-x-6">
+    <label className="grid w-full gap-1.5 sm:grid-cols-[minmax(11rem,18rem)_minmax(0,1fr)] sm:items-start sm:gap-x-6">
       <span className="pt-1.5">
         <span className="block text-sm font-medium text-slate-800">{label}</span>
-        {hint ? <span className="mt-0.5 block text-[11px] leading-snug text-slate-500">{hint}</span> : null}
+        {hint ? (
+          <span className="mt-0.5 block text-[11px] leading-snug text-slate-500">{hint}</span>
+        ) : null}
       </span>
       <span className="min-w-0 w-full">{children}</span>
     </label>
   );
 }
 
-function Card({
+function Section({
   title,
   children,
 }: {
@@ -44,11 +46,11 @@ function Card({
   children: React.ReactNode;
 }) {
   return (
-    <section className="min-w-0 border-b border-slate-200/90 bg-white px-3 py-4 last:border-b-0 xl:border-b-0 md:px-4 md:py-5">
+    <section className="w-full min-w-0 border-b border-slate-200/80 bg-white px-3 py-4 last:border-b-0 md:px-4">
       <h2 className="mb-4 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
         {title}
       </h2>
-      <div className="space-y-5">{children}</div>
+      <div className="w-full space-y-5">{children}</div>
     </section>
   );
 }
@@ -99,9 +101,12 @@ export function SettingsPage() {
   ];
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-auto bg-white">
-      <div className="grid w-full min-w-0 grid-cols-1 xl:grid-cols-2 xl:divide-x xl:divide-slate-200/90">
-        <Card title="Forms & documents">
+    <div
+      data-settings-page="1"
+      className="flex h-full min-h-0 w-full max-w-none flex-col overflow-auto bg-white"
+    >
+      <div className="flex w-full min-w-0 max-w-none flex-col">
+        <Section title="Forms & documents">
           <Row
             label="Default currency"
             hint="Preselects Curr 2 on Journal Entry and blank currency fields on vouchers, sales, and purchases."
@@ -147,9 +152,9 @@ export function SettingsPage() {
               }}
             />
           </Row>
-        </Card>
+        </Section>
 
-        <Card title="Statements & grids">
+        <Section title="Statements & grids">
           <Row
             label="Include sub-accounts"
             hint="Default for account statements and movements when opening a leaf account."
@@ -223,10 +228,10 @@ export function SettingsPage() {
               }}
             />
           </Row>
-        </Card>
+        </Section>
       </div>
 
-      <p className="mt-auto border-t border-slate-100 px-3 py-3 text-[11px] leading-relaxed text-slate-500 md:px-4">
+      <p className="mt-auto w-full border-t border-slate-100 px-3 py-3 text-[11px] leading-relaxed text-slate-500 md:px-4">
         Journal Entry column visibility stays on the JE form (Columns menu) — not duplicated here.
         Changes apply to new forms and freshly opened tabs.
       </p>
