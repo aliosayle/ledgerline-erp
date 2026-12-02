@@ -19,6 +19,7 @@ import DataGrid, {
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import { Item as FormItem, Label, RequiredRule } from 'devextreme-react/form';
+import SelectBox from 'devextreme/ui/select_box';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { StockItem } from '../../types';
@@ -71,6 +72,10 @@ export function StockItemsPage() {
   const [subcategories, setSubcategories] = useState<
     { id: string; categoryId: string; categoryName?: string | null; code?: string | null; name: string }[]
   >([]);
+  const itemCategoriesRef = useRef(itemCategories);
+  const subcategoriesRef = useRef(subcategories);
+  itemCategoriesRef.current = itemCategories;
+  subcategoriesRef.current = subcategories;
   const [tab, setTab] = useState<StockTab>('list');
   const [selected, setSelected] = useState<StockItem | null>(null);
   const [movements, setMovements] = useState<any[]>([]);
@@ -107,8 +112,19 @@ export function StockItemsPage() {
       ]);
       setItemCategories(cats.data || []);
       setSubcategories(subs.data || []);
+      return {
+        cats: (cats.data || []) as { id: string; code?: string | null; name: string }[],
+        subs: (subs.data || []) as {
+          id: string;
+          categoryId: string;
+          categoryName?: string | null;
+          code?: string | null;
+          name: string;
+        }[],
+      };
     } catch (e: any) {
       toast.error(e.message || 'Failed to load categories');
+      return { cats: itemCategoriesRef.current, subs: subcategoriesRef.current };
     }
   }, []);
 
@@ -150,27 +166,39 @@ export function StockItemsPage() {
   const categoryEditorOptions = useMemo(
     () => ({
       dataSource: itemCategories,
-      valueExpr: 'name',
+      valueExpr: 'id',
       displayExpr: 'name',
       searchEnabled: true,
       searchExpr: ['name', 'code'],
       showClearButton: true,
       placeholder: '',
+      onFocusIn: () => {
+        void loadCategoryMasters();
+      },
+      onOpened: () => {
+        void loadCategoryMasters();
+      },
     }),
-    [itemCategories]
+    [itemCategories, loadCategoryMasters]
   );
 
   const subcategoryEditorOptions = useMemo(
     () => ({
       dataSource: subcategories,
-      valueExpr: 'name',
+      valueExpr: 'id',
       displayExpr: 'name',
       searchEnabled: true,
       searchExpr: ['name', 'code', 'categoryName'],
       showClearButton: true,
       placeholder: '',
+      onFocusIn: () => {
+        void loadCategoryMasters();
+      },
+      onOpened: () => {
+        void loadCategoryMasters();
+      },
     }),
-    [subcategories]
+    [subcategories, loadCategoryMasters]
   );
 
   useEffect(
@@ -333,6 +361,9 @@ export function StockItemsPage() {
                 /* ignore */
               }
             }}
+            onEditingStart={() => {
+              void loadCategoryMasters();
+            }}
             onInitNewRow={(e) => {
               e.data.isActive = true;
               e.data.qty = 0;
@@ -341,24 +372,66 @@ export function StockItemsPage() {
               e.data.orderQty = 0;
               e.data.bQty = 0;
               e.data.pack = 1;
+              void loadCategoryMasters();
             }}
             onEditorPreparing={(e) => {
               if (e.parentType !== 'dataRow' && e.parentType !== 'form') return;
-              if (e.dataField === 'subcat1Name') {
-                const catName = String(e.row?.data?.categoryName || '').trim();
-                const filtered = catName
-                  ? subcategories.filter((s) => s.categoryName === catName)
-                  : subcategories;
+              if (e.dataField === 'categoryId') {
                 e.editorName = 'dxSelectBox';
                 e.editorOptions = {
                   ...e.editorOptions,
-                  dataSource: filtered,
-                  valueExpr: 'name',
+                  dataSource: itemCategoriesRef.current,
+                  valueExpr: 'id',
                   displayExpr: 'name',
                   searchEnabled: true,
                   searchExpr: ['name', 'code'],
                   showClearButton: true,
                   placeholder: '',
+                  onFocusIn: () => {
+                    void loadCategoryMasters();
+                  },
+                  onOpened: () => {
+                    void loadCategoryMasters().then((res) => {
+                      if (!e.editorElement || !res?.cats) return;
+                      const inst = SelectBox.getInstance(e.editorElement) as
+                        | { option: (n: string, v: unknown) => void }
+                        | undefined;
+                      inst?.option('dataSource', res.cats);
+                    });
+                  },
+                };
+              }
+              if (e.dataField === 'subcategoryId') {
+                const catId = String(e.row?.data?.categoryId || '').trim();
+                const filtered = catId
+                  ? subcategoriesRef.current.filter((s) => s.categoryId === catId)
+                  : subcategoriesRef.current;
+                e.editorName = 'dxSelectBox';
+                e.editorOptions = {
+                  ...e.editorOptions,
+                  dataSource: filtered,
+                  valueExpr: 'id',
+                  displayExpr: 'name',
+                  searchEnabled: true,
+                  searchExpr: ['name', 'code'],
+                  showClearButton: true,
+                  placeholder: '',
+                  onFocusIn: () => {
+                    void loadCategoryMasters();
+                  },
+                  onOpened: () => {
+                    void loadCategoryMasters().then((res) => {
+                      const parentId = String(e.row?.data?.categoryId || '').trim();
+                      const next = parentId
+                        ? (res?.subs || []).filter((s) => s.categoryId === parentId)
+                        : res?.subs || [];
+                      if (!e.editorElement) return;
+                      const inst = SelectBox.getInstance(e.editorElement) as
+                        | { option: (n: string, v: unknown) => void }
+                        | undefined;
+                      inst?.option('dataSource', next);
+                    });
+                  },
                 };
               }
             }}
@@ -444,14 +517,14 @@ export function StockItemsPage() {
                   <Label text="BQTY" />
                 </FormItem>
                 <FormItem
-                  dataField="categoryName"
+                  dataField="categoryId"
                   editorType="dxSelectBox"
                   editorOptions={categoryEditorOptions}
                 >
                   <Label text="CATEGORY" />
                 </FormItem>
                 <FormItem
-                  dataField="subcat1Name"
+                  dataField="subcategoryId"
                   editorType="dxSelectBox"
                   editorOptions={subcategoryEditorOptions}
                 >
@@ -487,19 +560,22 @@ export function StockItemsPage() {
             <Column dataField="bQty" caption="BQTY" dataType="number" width={100} format="#,##0.###" />
             <Column dataField="salesUnit" caption="SUNIT" width={70} />
             <Column
-              dataField="categoryName"
+              dataField="categoryId"
               caption="CATEGORY"
               width={110}
+              calculateDisplayValue={(row: StockItem) => row.categoryName || ''}
               setCellValue={(newData: any, value: string | null, currentRowData: any) => {
-                newData.categoryName = value || null;
-                const cat = itemCategories.find((c) => c.name === value);
+                newData.categoryId = value || null;
+                const cat = itemCategoriesRef.current.find((c) => c.id === value);
+                newData.categoryName = cat?.name || null;
                 newData.categoryCode = cat?.code || null;
-                const subName = currentRowData?.subcat1Name;
-                if (subName) {
-                  const ok = subcategories.some(
-                    (s) => s.categoryName === value && s.name === subName
+                const subId = currentRowData?.subcategoryId;
+                if (subId) {
+                  const ok = subcategoriesRef.current.some(
+                    (s) => s.id === subId && s.categoryId === value
                   );
                   if (!ok) {
+                    newData.subcategoryId = null;
                     newData.subcat1Name = null;
                     newData.subcat1 = null;
                   }
@@ -508,24 +584,26 @@ export function StockItemsPage() {
             >
               <Lookup
                 dataSource={itemCategories}
-                valueExpr="name"
+                valueExpr="id"
                 displayExpr="name"
                 allowClearing
               />
             </Column>
             <Column
-              dataField="subcat1Name"
+              dataField="subcategoryId"
               caption="SUBCAT1"
               width={100}
+              calculateDisplayValue={(row: StockItem) => row.subcat1Name || ''}
               setCellValue={(newData: any, value: string | null) => {
-                newData.subcat1Name = value || null;
-                const sub = subcategories.find((s) => s.name === value);
+                newData.subcategoryId = value || null;
+                const sub = subcategoriesRef.current.find((s) => s.id === value);
+                newData.subcat1Name = sub?.name || null;
                 newData.subcat1 = sub?.code || null;
               }}
             >
               <Lookup
                 dataSource={subcategories}
-                valueExpr="name"
+                valueExpr="id"
                 displayExpr="name"
                 allowClearing
               />

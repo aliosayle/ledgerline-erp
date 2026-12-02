@@ -114,6 +114,7 @@ export async function ensureCategoryMastersSchema() {
 
   ensured = true;
   await seedCategoriesFromExistingText();
+  await repairStockCategoryForeignKeys();
 }
 
 /** Idempotent: insert missing masters from distinct free-text values already in use. */
@@ -136,15 +137,24 @@ async function seedCategoriesFromExistingText() {
   for (const row of itemCats) {
     const name = String(row.category_name || '').trim();
     if (!name) continue;
-    const existing = await executeQuerySingle<{ id: string }>(
+    const code = nzCode(row.category_code);
+    const existingByName = await executeQuerySingle<{ id: string }>(
       `SELECT id FROM categories WHERE kind = 'item' AND name = ? LIMIT 1`,
       [name]
     );
-    if (existing) continue;
+    if (existingByName) continue;
+    // Do not re-seed a renamed category from leftover stock text when code already exists.
+    if (code) {
+      const existingByCode = await executeQuerySingle<{ id: string; name: string }>(
+        `SELECT id, name FROM categories WHERE kind = 'item' AND code = ? LIMIT 1`,
+        [code]
+      );
+      if (existingByCode) continue;
+    }
     await executeQuery(
       `INSERT INTO categories (id, code, name, kind, is_active)
        VALUES (?, ?, ?, 'item', 1)`,
-      [uuidv4(), nzCode(row.category_code), name]
+      [uuidv4(), code, name]
     );
   }
 
@@ -173,12 +183,25 @@ async function seedCategoriesFromExistingText() {
       [catName]
     );
     if (!parent) {
-      const id = uuidv4();
-      await executeQuery(
-        `INSERT INTO categories (id, code, name, kind, is_active) VALUES (?, NULL, ?, 'item', 1)`,
-        [id, catName]
-      );
-      parent = { id };
+      // Prefer parent matched by stock category_code (survives rename) over inserting a ghost.
+      const byCodeRows = await executeQuery<{ category_code: string | null }>(
+        `SELECT NULLIF(TRIM(category_code), '') AS category_code
+         FROM stock_items
+         WHERE TRIM(category_name) = ?
+         LIMIT 1`,
+        [catName]
+      ).catch(() => [] as any[]);
+      const parentCode = nzCode(byCodeRows[0]?.category_code);
+      if (parentCode) {
+        parent = await executeQuerySingle<{ id: string }>(
+          `SELECT id FROM categories WHERE kind = 'item' AND code = ? ORDER BY updated_at DESC LIMIT 1`,
+          [parentCode]
+        );
+      }
+    }
+    if (!parent) {
+      // Skip inserting a new parent from stale text — repair / rename cascade owns linkage.
+      continue;
     }
     const existing = await executeQuerySingle<{ id: string }>(
       `SELECT id FROM subcategories WHERE category_id = ? AND name = ? LIMIT 1`,
@@ -319,6 +342,9 @@ export async function updateCategory(id: string, data: any): Promise<CategoryRow
   const existing = await getCategoryById(id);
   if (!existing) throw Object.assign(new Error('Not found'), { status: 404 });
 
+  const oldName = existing.name;
+  const oldCode = existing.code;
+
   const name =
     data.name !== undefined ? String(data.name || '').trim() : existing.name;
   if (!name) throw Object.assign(new Error('Name is required'), { status: 400 });
@@ -340,6 +366,7 @@ export async function updateCategory(id: string, data: any): Promise<CategoryRow
       : existing.isActive;
 
   try {
+    // In-place UPDATE only — never delete+recreate (keeps stable id for FKs).
     await executeQuery(
       `UPDATE categories
        SET code = ?, name = ?, kind = ?, notes = ?, is_active = ?
@@ -352,9 +379,72 @@ export async function updateCategory(id: string, data: any): Promise<CategoryRow
     }
     throw err;
   }
+
+  if (name !== oldName || code !== oldCode) {
+    await cascadeCategoryLabelChange(existing.kind, id, {
+      oldName,
+      oldCode,
+      name,
+      code,
+    });
+  }
+
   const row = await getCategoryById(id);
   if (!row) throw Object.assign(new Error('Update failed'), { status: 500 });
   return row;
+}
+
+/** Keep denormalized labels / soft FKs in sync after an in-place category rename. */
+async function cascadeCategoryLabelChange(
+  kind: CategoryKind,
+  categoryId: string,
+  labels: {
+    oldName: string;
+    oldCode: string | null;
+    name: string;
+    code: string | null;
+  }
+) {
+  const { oldName, oldCode, name, code } = labels;
+  if (kind === 'item') {
+    await executeQuery(
+      `UPDATE stock_items
+       SET category_id = ?,
+           category_name = ?,
+           category_code = COALESCE(?, category_code)
+       WHERE category_id = ?
+          OR (
+            (category_id IS NULL OR TRIM(IFNULL(category_id, '')) = '')
+            AND (
+              category_name = ?
+              OR (? IS NOT NULL AND category_code IS NOT NULL AND category_code = ?)
+            )
+          )`,
+      [categoryId, name, code, categoryId, oldName, oldCode, oldCode]
+    ).catch(() => undefined);
+
+    // Subcategory denormalized parent name is derived via JOIN; stock rows also store sub names.
+    return;
+  }
+
+  if (kind === 'account') {
+    await executeQuery(`UPDATE accounts SET category = ? WHERE category = ?`, [
+      name,
+      oldName,
+    ]).catch(() => undefined);
+    return;
+  }
+
+  if (kind === 'price') {
+    await executeQuery(`UPDATE accounts SET price_category = ? WHERE price_category = ?`, [
+      name,
+      oldName,
+    ]).catch(() => undefined);
+    await executeQuery(
+      `UPDATE sales_orders SET price_category = ? WHERE price_category = ?`,
+      [name, oldName]
+    ).catch(() => undefined);
+  }
 }
 
 export async function deleteCategory(id: string) {
@@ -446,6 +536,10 @@ export async function updateSubcategory(id: string, data: any): Promise<Subcateg
   const existing = await getSubcategoryById(id);
   if (!existing) throw Object.assign(new Error('Not found'), { status: 404 });
 
+  const oldName = existing.name;
+  const oldCode = existing.code;
+  const oldParentId = existing.categoryId;
+
   let categoryId = existing.categoryId;
   if (data.categoryId !== undefined) {
     categoryId = String(data.categoryId || '').trim();
@@ -482,6 +576,33 @@ export async function updateSubcategory(id: string, data: any): Promise<Subcateg
     }
     throw err;
   }
+
+  if (name !== oldName || code !== oldCode || categoryId !== oldParentId) {
+    await executeQuery(
+      `UPDATE stock_items
+       SET subcategory_id = ?,
+           subcat1_name = ?,
+           subcat1 = COALESCE(?, subcat1),
+           category_id = COALESCE(?, category_id)
+       WHERE subcategory_id = ?`,
+      [id, name, code, categoryId, id]
+    ).catch(() => undefined);
+
+    await executeQuery(
+      `UPDATE stock_items
+       SET subcategory_id = ?,
+           subcat1_name = ?,
+           subcat1 = COALESCE(?, subcat1)
+       WHERE (subcategory_id IS NULL OR TRIM(IFNULL(subcategory_id, '')) = '')
+         AND (
+           subcat1_name = ?
+           OR (? IS NOT NULL AND subcat1 IS NOT NULL AND subcat1 = ?)
+         )
+         AND (category_id = ? OR category_id = ?)`,
+      [id, name, code, oldName, oldCode, oldCode, oldParentId, categoryId]
+    ).catch(() => undefined);
+  }
+
   const row = await getSubcategoryById(id);
   if (!row) throw Object.assign(new Error('Update failed'), { status: 500 });
   return row;
@@ -492,41 +613,220 @@ export async function deleteSubcategory(id: string) {
   await executeQuery(`DELETE FROM subcategories WHERE id = ?`, [id]);
 }
 
-/** Resolve stock item category/subcat codes from master names when saving. */
+/** Resolve stock item category/subcat ids + denormalized labels when saving. */
 export async function resolveItemCategoryCodes(data: {
+  categoryId?: string | null;
+  subcategoryId?: string | null;
   categoryName?: string | null;
   categoryCode?: string | null;
   subcat1Name?: string | null;
   subcat1?: string | null;
 }) {
   await ensureCategoryMastersSchema();
+  let categoryId = data.categoryId ? String(data.categoryId).trim() || null : null;
+  let subcategoryId = data.subcategoryId
+    ? String(data.subcategoryId).trim() || null
+    : null;
   let categoryCode = data.categoryCode ?? null;
   let categoryName = data.categoryName ?? null;
   let subcat1 = data.subcat1 ?? null;
   let subcat1Name = data.subcat1Name ?? null;
 
-  if (categoryName) {
-    const cat = await findCategoryByName('item', categoryName);
-    if (cat) {
-      categoryName = cat.name;
-      if (!categoryCode) categoryCode = cat.code;
-    }
+  let cat: CategoryRow | null = null;
+  if (categoryId) {
+    cat = await getCategoryById(categoryId);
+  }
+  if (!cat && categoryName) {
+    cat = await findCategoryByName('item', categoryName);
+  }
+  if (!cat && categoryCode) {
+    const row = await executeQuerySingle(
+      `SELECT * FROM categories WHERE kind = 'item' AND code = ? LIMIT 1`,
+      [String(categoryCode).trim()]
+    );
+    cat = row ? mapCategory(row) : null;
+  }
+  if (cat) {
+    categoryId = cat.id;
+    categoryName = cat.name;
+    categoryCode = cat.code ?? categoryCode;
+  } else if (!categoryName && !categoryCode) {
+    categoryId = null;
   }
 
-  if (subcat1Name && categoryName) {
-    const cat = await findCategoryByName('item', categoryName);
-    if (cat) {
-      const sub = await executeQuerySingle<{ code: string | null; name: string }>(
-        `SELECT code, name FROM subcategories
-         WHERE category_id = ? AND name = ? LIMIT 1`,
-        [cat.id, String(subcat1Name).trim()]
+  let sub: SubcategoryRow | null = null;
+  if (subcategoryId) {
+    sub = await getSubcategoryById(subcategoryId);
+  }
+  if (!sub && subcat1Name && categoryId) {
+    const row = await executeQuerySingle(
+      `SELECT s.*, c.name AS category_name, c.code AS category_code
+       FROM subcategories s
+       JOIN categories c ON c.id = s.category_id
+       WHERE s.category_id = ? AND s.name = ? LIMIT 1`,
+      [categoryId, String(subcat1Name).trim()]
+    );
+    sub = row ? mapSubcategory(row) : null;
+  }
+  if (!sub && subcat1 && categoryId) {
+    const row = await executeQuerySingle(
+      `SELECT s.*, c.name AS category_name, c.code AS category_code
+       FROM subcategories s
+       JOIN categories c ON c.id = s.category_id
+       WHERE s.category_id = ? AND s.code = ? LIMIT 1`,
+      [categoryId, String(subcat1).trim()]
+    );
+    sub = row ? mapSubcategory(row) : null;
+  }
+  if (sub) {
+    subcategoryId = sub.id;
+    subcat1Name = sub.name;
+    subcat1 = sub.code ?? subcat1;
+    if (!categoryId) categoryId = sub.categoryId;
+  } else if (!subcat1Name && !subcat1) {
+    subcategoryId = null;
+  }
+
+  return {
+    categoryId,
+    subcategoryId,
+    categoryCode,
+    categoryName,
+    subcat1,
+    subcat1Name,
+  };
+}
+
+/** Collapse duplicate item categories that share a code (rename + re-seed ghosts). */
+async function dedupeItemCategoriesByCode() {
+  const dupCodes = await executeQuery<{ code: string; n: number }>(
+    `SELECT code, COUNT(*) AS n
+     FROM categories
+     WHERE kind = 'item' AND code IS NOT NULL AND TRIM(code) <> ''
+     GROUP BY code
+     HAVING COUNT(*) > 1`
+  ).catch(() => [] as any[]);
+
+  for (const row of dupCodes) {
+    const code = String(row.code || '').trim();
+    if (!code) continue;
+    // Prefer the label least used on stock for this code (rename target), not the
+    // ghost re-seeded from stale stock text after an in-place rename.
+    const dups = await executeQuery<{ id: string; name: string }>(
+      `SELECT c.id, c.name,
+              (SELECT COUNT(*) FROM stock_items si
+               WHERE si.category_code COLLATE utf8mb4_unicode_ci = c.code COLLATE utf8mb4_unicode_ci
+                 AND si.category_name COLLATE utf8mb4_unicode_ci = c.name COLLATE utf8mb4_unicode_ci
+              ) AS name_hits
+       FROM categories c
+       WHERE c.kind = 'item' AND c.code = ?
+       ORDER BY name_hits ASC, c.updated_at DESC, c.name DESC`,
+      [code]
+    );
+    if (dups.length < 2) continue;
+    const keep = dups[0];
+    for (const loser of dups.slice(1)) {
+      // Move subcategories onto the kept parent (skip name collisions).
+      const subs = await executeQuery<{ id: string; name: string }>(
+        `SELECT id, name FROM subcategories WHERE category_id = ?`,
+        [loser.id]
       );
-      if (sub) {
-        subcat1Name = sub.name;
-        if (!subcat1) subcat1 = sub.code;
+      for (const sub of subs) {
+        const clash = await executeQuerySingle<{ id: string }>(
+          `SELECT id FROM subcategories WHERE category_id = ? AND name = ? LIMIT 1`,
+          [keep.id, sub.name]
+        );
+        if (clash) {
+          await executeQuery(`UPDATE stock_items SET subcategory_id = ? WHERE subcategory_id = ?`, [
+            clash.id,
+            sub.id,
+          ]).catch(() => undefined);
+          await executeQuery(`DELETE FROM subcategories WHERE id = ?`, [sub.id]).catch(
+            () => undefined
+          );
+        } else {
+          await executeQuery(`UPDATE subcategories SET category_id = ? WHERE id = ?`, [
+            keep.id,
+            sub.id,
+          ]).catch(() => undefined);
+        }
       }
+      await executeQuery(
+        `UPDATE stock_items
+         SET category_id = ?, category_name = ?, category_code = ?
+         WHERE category_id = ? OR category_name = ?`,
+        [keep.id, keep.name, code, loser.id, loser.name]
+      ).catch(() => undefined);
+      await executeQuery(`DELETE FROM categories WHERE id = ?`, [loser.id]).catch(() => undefined);
     }
   }
+}
 
-  return { categoryCode, categoryName, subcat1, subcat1Name };
+/** Backfill stock_items.category_id / subcategory_id from name or code (repair orphans). */
+export async function repairStockCategoryForeignKeys() {
+  await executeQuery(`
+    ALTER TABLE stock_items
+      ADD COLUMN IF NOT EXISTS category_id CHAR(36) NULL,
+      ADD COLUMN IF NOT EXISTS subcategory_id CHAR(36) NULL
+  `).catch(() => undefined);
+
+  await dedupeItemCategoriesByCode();
+
+  // Prefer newest category per code (survives rename + accidental re-seed).
+  await executeQuery(`
+    UPDATE stock_items si
+    INNER JOIN (
+      SELECT c1.*
+      FROM categories c1
+      INNER JOIN (
+        SELECT code, MAX(updated_at) AS max_u
+        FROM categories
+        WHERE kind = 'item' AND code IS NOT NULL AND TRIM(code) <> ''
+        GROUP BY code
+      ) latest
+        ON latest.code = c1.code AND latest.max_u = c1.updated_at
+      WHERE c1.kind = 'item'
+    ) c
+      ON si.category_code IS NOT NULL
+     AND c.code COLLATE utf8mb4_unicode_ci = si.category_code COLLATE utf8mb4_unicode_ci
+    SET si.category_id = c.id,
+        si.category_name = c.name
+  `).catch(() => undefined);
+
+  await executeQuery(`
+    UPDATE stock_items si
+    INNER JOIN categories c
+      ON c.kind = 'item'
+     AND si.category_name IS NOT NULL
+     AND TRIM(si.category_name) <> ''
+     AND c.name COLLATE utf8mb4_unicode_ci = si.category_name COLLATE utf8mb4_unicode_ci
+    SET si.category_id = c.id,
+        si.category_code = COALESCE(si.category_code, c.code)
+    WHERE si.category_id IS NULL OR TRIM(IFNULL(si.category_id, '')) = ''
+  `).catch(() => undefined);
+
+  await executeQuery(`
+    UPDATE stock_items si
+    INNER JOIN subcategories s
+      ON si.category_id = s.category_id
+     AND s.code IS NOT NULL
+     AND si.subcat1 IS NOT NULL
+     AND s.code COLLATE utf8mb4_unicode_ci = si.subcat1 COLLATE utf8mb4_unicode_ci
+    SET si.subcategory_id = s.id,
+        si.subcat1_name = s.name
+    WHERE si.subcategory_id IS NULL OR TRIM(IFNULL(si.subcategory_id, '')) = ''
+       OR si.subcat1_name COLLATE utf8mb4_unicode_ci <> s.name COLLATE utf8mb4_unicode_ci
+  `).catch(() => undefined);
+
+  await executeQuery(`
+    UPDATE stock_items si
+    INNER JOIN subcategories s
+      ON si.category_id = s.category_id
+     AND si.subcat1_name IS NOT NULL
+     AND TRIM(si.subcat1_name) <> ''
+     AND s.name COLLATE utf8mb4_unicode_ci = si.subcat1_name COLLATE utf8mb4_unicode_ci
+    SET si.subcategory_id = s.id,
+        si.subcat1 = COALESCE(si.subcat1, s.code)
+    WHERE si.subcategory_id IS NULL OR TRIM(IFNULL(si.subcategory_id, '')) = ''
+  `).catch(() => undefined);
 }

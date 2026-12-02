@@ -220,6 +220,19 @@ export function AccountsPage() {
     resetToolbarOptions,
   } = useErpGridLayout(STORAGE_KEY, gridRef, true, { forceVisibleFields: FORCE_VISIBLE });
 
+  const loadCategoryMasters = useCallback(async () => {
+    try {
+      const [acctCats, priceCats] = await Promise.all([
+        apiService.getCategories({ kind: 'account', activeOnly: true }),
+        apiService.getCategories({ kind: 'price', activeOnly: true }),
+      ]);
+      setAccountCategories(acctCats.data || []);
+      setPriceCategories(priceCats.data || []);
+    } catch {
+      /* keep prior lists */
+    }
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const [a, c, acctCats, priceCats] = await Promise.all([
@@ -426,8 +439,14 @@ export function AccountsPage() {
       searchExpr: ['name', 'code'],
       showClearButton: true,
       placeholder: '',
+      onFocusIn: () => {
+        void loadCategoryMasters();
+      },
+      onOpened: () => {
+        void loadCategoryMasters();
+      },
     }),
-    [accountCategories]
+    [accountCategories, loadCategoryMasters]
   );
 
   const priceCategoryEditorOptions = useMemo(
@@ -439,8 +458,14 @@ export function AccountsPage() {
       searchExpr: ['name', 'code'],
       showClearButton: true,
       placeholder: '',
+      onFocusIn: () => {
+        void loadCategoryMasters();
+      },
+      onOpened: () => {
+        void loadCategoryMasters();
+      },
     }),
-    [priceCategories]
+    [priceCategories, loadCategoryMasters]
   );
 
   const movementsLabel = selectedAccount
@@ -557,6 +582,7 @@ export function AccountsPage() {
             }}
             onEditingStart={(e) => {
               editingRowIdRef.current = (e.data as Account | undefined)?.id ?? null;
+              void loadCategoryMasters();
             }}
             onInitNewRow={(e) => {
               editingRowIdRef.current = null;
@@ -568,6 +594,7 @@ export function AccountsPage() {
               e.data.jobObligatory = false;
               e.data.departObligatory = false;
               e.data.contactObligatory = false;
+              void loadCategoryMasters();
             }}
             onEditCanceled={() => {
               editingRowIdRef.current = null;

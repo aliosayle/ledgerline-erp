@@ -141,7 +141,8 @@ export function CategoriesPage() {
           }}
           onRowUpdating={async (e) => {
             try {
-              await apiService.updateCategory(e.key, e.newData);
+              // Keep stable id (e.key); merge so rename is an in-place UPDATE, never delete+create.
+              await apiService.updateCategory(e.key, { ...e.oldData, ...e.newData, id: e.key });
               toast.success('Category updated');
               await load();
             } catch (err: any) {
@@ -250,7 +251,7 @@ export function CategoriesPage() {
           }}
           onRowUpdating={async (e) => {
             try {
-              await apiService.updateSubcategory(e.key, e.newData);
+              await apiService.updateSubcategory(e.key, { ...e.oldData, ...e.newData, id: e.key });
               toast.success('Subcategory updated');
               await load();
             } catch (err: any) {

@@ -32,8 +32,10 @@ function map(row: any) {
     salesUnit: row.sales_unit || null,
     categoryCode: row.category_code || null,
     categoryName: row.category_name || null,
+    categoryId: row.category_id || null,
     subcat1: row.subcat1 || null,
     subcat1Name: row.subcat1_name || null,
+    subcategoryId: row.subcategory_id || null,
     subcat2: row.subcat2 || null,
     supplierCode: row.supplier_code || null,
     supplierName: row.supplier_name || null,
@@ -68,8 +70,10 @@ export type StockItemWrite = {
   salesUnit?: string | null;
   categoryCode?: string | null;
   categoryName?: string | null;
+  categoryId?: string | null;
   subcat1?: string | null;
   subcat1Name?: string | null;
+  subcategoryId?: string | null;
   subcat2?: string | null;
   supplierCode?: string | null;
   supplierName?: string | null;
@@ -101,8 +105,10 @@ const COLS = [
   'sales_unit',
   'category_code',
   'category_name',
+  'category_id',
   'subcat1',
   'subcat1_name',
+  'subcategory_id',
   'subcat2',
   'supplier_code',
   'supplier_name',
@@ -134,8 +140,10 @@ const FIELD_MAP: Record<string, string> = {
   salesUnit: 'sales_unit',
   categoryCode: 'category_code',
   categoryName: 'category_name',
+  categoryId: 'category_id',
   subcat1: 'subcat1',
   subcat1Name: 'subcat1_name',
+  subcategoryId: 'subcategory_id',
   subcat2: 'subcat2',
   supplierCode: 'supplier_code',
   supplierName: 'supplier_name',
@@ -222,6 +230,13 @@ export async function ensureStockItemsSchema() {
       [pid]
     );
   }
+
+  await executeQuery(`
+    ALTER TABLE stock_items
+      ADD COLUMN IF NOT EXISTS category_id CHAR(36) NULL AFTER category_name,
+      ADD COLUMN IF NOT EXISTS subcategory_id CHAR(36) NULL AFTER subcat1_name
+  `).catch(() => undefined);
+
   ensured = true;
 }
 
@@ -246,8 +261,10 @@ function valuesFromWrite(data: StockItemWrite) {
     nz(data.salesUnit, 64),
     nz(data.categoryCode, 64),
     nz(data.categoryName, 255),
+    nz(data.categoryId, 36),
     nz(data.subcat1, 64),
     nz(data.subcat1Name, 255),
+    nz(data.subcategoryId, 36),
     nz(data.subcat2, 64),
     nz(data.supplierCode, 64),
     nz(data.supplierName, 255),
@@ -362,6 +379,8 @@ export async function createStockItem(data: StockItemWrite) {
   }
   const id = uuidv4();
   const resolved = await resolveItemCategoryCodes({
+    categoryId: data.categoryId,
+    subcategoryId: data.subcategoryId,
     categoryCode: data.categoryCode,
     categoryName: data.categoryName,
     subcat1: data.subcat1,
@@ -407,8 +426,11 @@ export async function updateStockItem(id: string, data: Partial<StockItemWrite>)
     salesUnit: data.salesUnit !== undefined ? data.salesUnit : existing.salesUnit,
     categoryCode: data.categoryCode !== undefined ? data.categoryCode : existing.categoryCode,
     categoryName: data.categoryName !== undefined ? data.categoryName : existing.categoryName,
+    categoryId: data.categoryId !== undefined ? data.categoryId : (existing as any).categoryId,
     subcat1: data.subcat1 !== undefined ? data.subcat1 : existing.subcat1,
     subcat1Name: data.subcat1Name !== undefined ? data.subcat1Name : existing.subcat1Name,
+    subcategoryId:
+      data.subcategoryId !== undefined ? data.subcategoryId : (existing as any).subcategoryId,
     subcat2: data.subcat2 !== undefined ? data.subcat2 : existing.subcat2,
     supplierCode: data.supplierCode !== undefined ? data.supplierCode : existing.supplierCode,
     supplierName: data.supplierName !== undefined ? data.supplierName : existing.supplierName,
@@ -425,6 +447,8 @@ export async function updateStockItem(id: string, data: Partial<StockItemWrite>)
   };
 
   const resolved = await resolveItemCategoryCodes({
+    categoryId: merged.categoryId,
+    subcategoryId: merged.subcategoryId,
     categoryCode: merged.categoryCode,
     categoryName: merged.categoryName,
     subcat1: merged.subcat1,

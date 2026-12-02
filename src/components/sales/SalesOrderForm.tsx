@@ -305,13 +305,19 @@ export function SalesOrderForm({
   const accountDisplay = (a: Account | null | undefined) =>
     a ? `${a.code} — ${a.name}` : '';
 
+  const loadPriceCategories = useCallback(async () => {
+    try {
+      const r = await apiService.getCategories({ kind: 'price', activeOnly: true });
+      setPriceCategories(r.data || []);
+    } catch {
+      /* keep prior */
+    }
+  }, []);
+
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
-    void apiService
-      .getCategories({ kind: 'price', activeOnly: true })
-      .then((r) => setPriceCategories(r.data || []))
-      .catch(() => setPriceCategories([]));
-  }, []);
+    void loadPriceCategories();
+  }, [loadPriceCategories]);
 
   useEffect(() => {
     if (!needsSourceLink) {
@@ -701,6 +707,12 @@ export function SalesOrderForm({
               showClearButton
               height={24}
               stylingMode="outlined"
+              onFocusIn={() => {
+                void loadPriceCategories();
+              }}
+              onOpened={() => {
+                void loadPriceCategories();
+              }}
               onValueChanged={(e) => setField('priceCategory', e.value || '')}
             />
           )}

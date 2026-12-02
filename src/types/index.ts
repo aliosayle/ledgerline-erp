@@ -194,8 +194,10 @@ export interface StockItem {
   salesUnit?: string | null;
   categoryCode?: string | null;
   categoryName?: string | null;
+  categoryId?: string | null;
   subcat1?: string | null;
   subcat1Name?: string | null;
+  subcategoryId?: string | null;
   subcat2?: string | null;
   supplierCode?: string | null;
   supplierName?: string | null;
