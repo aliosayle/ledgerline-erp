@@ -667,34 +667,88 @@ body {
   max-height: 28px !important;
   flex: 0 0 auto;
   align-self: center;
+  box-sizing: border-box;
 }
 .atlas-je-utilities-btn.dx-dropdownbutton .dx-button,
 .atlas-je-utilities-btn .dx-button {
   height: 28px !important;
   min-height: 28px !important;
   max-height: 28px !important;
+  box-sizing: border-box;
 }
 .atlas-je-utilities-btn .dx-button-content {
-  padding: 2px 10px !important;
+  padding: 0 10px !important;
   font-size: 12px !important;
   font-weight: 600;
-  line-height: 1.2 !important;
+  line-height: 26px !important;
 }
 .atlas-so-footer-note .atlas-so-footer-note-field {
   align-items: center;
+}
+.atlas-so-footer-note .atlas-so-footer-note-field .atlas-so-footer-note-label {
+  padding-top: 0 !important;
+  line-height: 28px;
 }
 .atlas-so-footer-note .atlas-so-footer-note-field .dx-textarea,
 .atlas-so-footer-note .atlas-so-footer-note-field .dx-texteditor {
   height: 28px !important;
   min-height: 28px !important;
+  max-height: 28px !important;
+  box-sizing: border-box;
 }
 .atlas-so-footer-note .atlas-so-footer-note-field .dx-textarea .dx-texteditor-input,
 .atlas-so-footer-note .atlas-so-footer-note-field textarea {
   min-height: 26px !important;
   height: 26px !important;
-  padding-top: 3px !important;
-  padding-bottom: 3px !important;
-  line-height: 1.2 !important;
+  max-height: 26px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  line-height: 26px !important;
+}
+/* JE form action cluster: Cancel / Acc Window / Save — identical 28px pills */
+.atlas-je-footer-actions.atlas-so-footer-buttons {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap;
+  align-items: center !important;
+  gap: 6px;
+}
+.atlas-je-footer-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-height: 28px;
+  max-height: 28px;
+  padding: 0 12px;
+  margin: 0;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.atlas-je-footer-btn-ghost {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #141820;
+}
+.atlas-je-footer-btn-ghost:hover {
+  background: #f8fafc;
+}
+.atlas-je-footer-btn-primary {
+  border: 1px solid transparent;
+  background: #141820;
+  color: #ffffff;
+}
+.atlas-je-footer-btn-primary:hover:not(:disabled) {
+  background: #3d5a73;
+}
+.atlas-je-footer-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .atlas-je-header.atlas-so-header {
   padding-top: 4px;

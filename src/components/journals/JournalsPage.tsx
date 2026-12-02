@@ -1533,7 +1533,7 @@ export function JournalsPage({
                 }}
               />
               <label className="atlas-so-footer-note-field min-w-0 flex-1">
-                <span className="atlas-so-footer-note-label !pt-1.5">Note:</span>
+                <span className="atlas-so-footer-note-label">Note:</span>
                 <TextArea
                   value={header.note}
                   height={28}
@@ -1556,21 +1556,21 @@ export function JournalsPage({
               <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
             </div>
             <div className="atlas-so-footer-cluster">
-              <div className="atlas-so-footer-buttons !flex-row !items-center gap-1.5">
+              <div className="atlas-so-footer-buttons atlas-je-footer-actions">
                 <button
                   type="button"
                   onClick={() => {
                     setMode('list');
                     setEditingId(null);
                   }}
-                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                  className="atlas-je-footer-btn atlas-je-footer-btn-ghost"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={openAccWindow}
-                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                  className="atlas-je-footer-btn atlas-je-footer-btn-ghost"
                   title="Account window"
                 >
                   Acc Window
@@ -1584,7 +1584,7 @@ export function JournalsPage({
                       type="button"
                       disabled={saving || posting || posted || !canSave}
                       onClick={() => void save()}
-                      className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                      className="atlas-je-footer-btn atlas-je-footer-btn-primary"
                       title="Save and post to account statement"
                     >
                       {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
