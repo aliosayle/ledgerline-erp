@@ -52,6 +52,7 @@ import { showAtlasConfirm } from '../../lib/atlasConfirm';
 import { setTabCloseGuard } from '../../lib/tabCloseGuard';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 
 type JournalDocType = 'journal_entry' | 'opening_entry' | 'multi_credit' | 'multi_debit';
 
@@ -233,6 +234,8 @@ export function JournalsPage({
   documentId?: string | null;
 }) {
   const { hasAnyPermission } = useAuth();
+  const { prefs } = useUserPreferences();
+  const dateFmt = prefs.date_display_format;
   const canCreate = hasAnyPermission(['journals:create'] as any);
   const canEdit = hasAnyPermission(['journals:edit'] as any);
   const canDelete = hasAnyPermission(['journals:delete'] as any);
@@ -274,8 +277,8 @@ export function JournalsPage({
     controlAccountCode: controlAccountCode || '',
     controlAccountName: controlAccountName || '',
     job: '',
-    transactionType: 'ALL',
-    currency2Id: '',
+    transactionType: prefs.default_transaction_type || 'ALL',
+    currency2Id: prefs.default_currency_id || '',
     autoExchange: true,
     currRate: null as number | null,
     rate2: null as number | null,
@@ -360,7 +363,8 @@ export function JournalsPage({
   const applyCurrencyFromAccount = useCallback(
     (rowData: Record<string, unknown>, account: Account | undefined) => {
       if (!account) return;
-      const curId = account.currencyId || '';
+      const preferredId = prefs.default_currency_id || '';
+      const curId = account.currencyId || preferredId || '';
       const cur = currencies.find((c) => c.id === curId);
       const rate = cur?.exchangeRate != null ? Number(cur.exchangeRate) : headerRef.current.currRate;
       const rate2 =
@@ -380,7 +384,7 @@ export function JournalsPage({
         rowData.department = account.defaultDepartment;
       }
     },
-    [currencies]
+    [currencies, prefs.default_currency_id]
   );
 
   const applyAccountToLine = useCallback(
@@ -556,8 +560,8 @@ export function JournalsPage({
           controlAccountCode: controlAccountCode || '',
           controlAccountName: controlAccountName || '',
           job: '',
-          transactionType: 'ALL',
-          currency2Id: '',
+          transactionType: prefs.default_transaction_type || 'ALL',
+          currency2Id: prefs.default_currency_id || '',
           autoExchange: true,
           currRate: null,
           rate2: null,
@@ -571,34 +575,52 @@ export function JournalsPage({
       }
     }
     void load();
-  }, [load, docType, controlAccountId, controlAccountCode, controlAccountName, startNew, documentId]);
+  }, [
+    load,
+    docType,
+    controlAccountId,
+    controlAccountCode,
+    controlAccountName,
+    startNew,
+    documentId,
+    prefs.default_transaction_type,
+    prefs.default_currency_id,
+  ]);
 
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
   }, [pinned, applyPinToGrid, rows, mode]);
 
-  // Seed header Curr2 / rates from base + secondary currency masters.
+  // Seed header Curr2 / rates from user default, else secondary / base masters.
   useEffect(() => {
     if (!currencies.length) return;
     setHeader((h) => {
       if (h.currency2Id) return h;
-      const secondary = currencies.find((c) => !c.isBase && c.isActive) || currencies.find((c) => c.isActive);
+      const preferred =
+        (prefs.default_currency_id &&
+          currencies.find((c) => c.id === prefs.default_currency_id && c.isActive !== false)) ||
+        null;
+      const secondary =
+        preferred ||
+        currencies.find((c) => !c.isBase && c.isActive) ||
+        currencies.find((c) => c.isActive);
       const base = currencies.find((c) => c.isBase) || secondary;
       if (!secondary && !base) return h;
+      const seed = secondary || base;
       return {
         ...h,
-        currency2Id: h.currency2Id || secondary?.id || base?.id || '',
-        currRate: h.currRate ?? (secondary?.exchangeRate != null ? Number(secondary.exchangeRate) : null),
+        currency2Id: h.currency2Id || seed?.id || '',
+        currRate: h.currRate ?? (seed?.exchangeRate != null ? Number(seed.exchangeRate) : null),
         rate2:
           h.rate2 ??
-          (secondary?.secondaryRate != null
-            ? Number(secondary.secondaryRate)
-            : secondary?.exchangeRate != null
-              ? Number(secondary.exchangeRate)
+          (seed?.secondaryRate != null
+            ? Number(seed.secondaryRate)
+            : seed?.exchangeRate != null
+              ? Number(seed.exchangeRate)
               : null),
       };
     });
-  }, [currencies]);
+  }, [currencies, prefs.default_currency_id]);
 
   const pinToolbarOptions = useMemo(
     () => pinActionsToolbarOptions(pinned, togglePinned),
@@ -615,8 +637,8 @@ export function JournalsPage({
       controlAccountCode: controlAccountCode || '',
       controlAccountName: controlAccountName || '',
       job: '',
-      transactionType: 'ALL',
-      currency2Id: '',
+      transactionType: prefs.default_transaction_type || 'ALL',
+      currency2Id: prefs.default_currency_id || '',
       autoExchange: true,
       currRate: null,
       rate2: null,
@@ -1096,7 +1118,7 @@ export function JournalsPage({
                   <DateBox
                     value={header.journalDate}
                     height={H}
-                    displayFormat="dd/MM/yyyy"
+                    displayFormat={dateFmt}
                     stylingMode="outlined"
                     openOnFieldClick
                     onValueChanged={(e) => setField('journalDate', e.value ? todayFrom(e.value) : '')}
@@ -1512,7 +1534,7 @@ export function JournalsPage({
                 caption="Due"
                 dataType="date"
                 width={100}
-                format="dd/MM/yyyy"
+                format={dateFmt}
                 visible={colOn('dueDate')}
               />
               <Column
@@ -1558,7 +1580,7 @@ export function JournalsPage({
                 caption="Date"
                 dataType="date"
                 width={100}
-                format="dd/MM/yyyy"
+                format={dateFmt}
                 visible={colOn('lineDate')}
               />
               <Column

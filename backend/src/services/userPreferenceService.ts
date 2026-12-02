@@ -12,6 +12,16 @@ export const ALLOWED_PREF_KEYS = new Set([
    * Value shape: { visible: Record<string, boolean> }
    */
   'je_line_columns',
+  /** Currency id preselected on JE Curr 2 and blank document currency fields. */
+  'default_currency_id',
+  /** Account statement / movements: include child/sub-accounts by default. */
+  'statement_include_children',
+  /** Journal Entry header transaction type default (e.g. ALL / NOM / master id). */
+  'default_transaction_type',
+  /** Default DataGrid page size across ErpGridChrome grids. */
+  'default_page_size',
+  /** DateBox / date column display format (DevExtreme). */
+  'date_display_format',
 ]);
 
 /** Defaults when no row exists for the user. */
@@ -39,7 +49,54 @@ export const PREF_DEFAULTS: Record<string, unknown> = {
       amount2: false,
     },
   },
+  default_currency_id: null,
+  statement_include_children: false,
+  default_transaction_type: 'ALL',
+  default_page_size: 25,
+  date_display_format: 'dd/MM/yyyy',
 };
+
+const PAGE_SIZE_ALLOWED = new Set([25, 50, 100, 200, 500]);
+const DATE_FORMAT_ALLOWED = new Set(['dd/MM/yyyy', 'yyyy-MM-dd', 'MM/dd/yyyy']);
+
+/** Normalize / validate preference values before persist. */
+export function normalizePrefValue(prefKey: string, value: unknown): unknown {
+  switch (prefKey) {
+    case 'coa_hide_main_accounts':
+    case 'statement_include_children':
+      return Boolean(value);
+    case 'default_currency_id': {
+      if (value == null || value === '') return null;
+      return String(value).slice(0, 36);
+    }
+    case 'default_transaction_type': {
+      const s = String(value ?? 'ALL').trim().slice(0, 64);
+      return s || 'ALL';
+    }
+    case 'default_page_size': {
+      const n = Number(value);
+      if (PAGE_SIZE_ALLOWED.has(n)) return n;
+      return 25;
+    }
+    case 'date_display_format': {
+      const s = String(value ?? 'dd/MM/yyyy');
+      return DATE_FORMAT_ALLOWED.has(s) ? s : 'dd/MM/yyyy';
+    }
+    default:
+      return value;
+  }
+}
+
+export async function listUserPreferences(
+  userId: string
+): Promise<Array<{ key: string; value: unknown; isDefault: boolean }>> {
+  const keys = [...ALLOWED_PREF_KEYS];
+  const out: Array<{ key: string; value: unknown; isDefault: boolean }> = [];
+  for (const key of keys) {
+    out.push(await getUserPreference(userId, key));
+  }
+  return out;
+}
 
 export async function ensureUserPreferencesTable(): Promise<void> {
   if (ensured) return;
@@ -101,11 +158,12 @@ export async function setUserPreference(
   value: unknown
 ): Promise<{ key: string; value: unknown; isDefault: boolean }> {
   await ensureUserPreferencesTable();
+  const normalized = normalizePrefValue(prefKey, value);
   const existing = await executeQuerySingle<{ id: string }>(
     `SELECT id FROM user_preferences WHERE user_id = ? AND pref_key = ? LIMIT 1`,
     [userId, prefKey]
   );
-  const json = JSON.stringify(value);
+  const json = JSON.stringify(normalized);
   if (existing?.id) {
     await executeQuery(
       `UPDATE user_preferences SET pref_value = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -117,5 +175,5 @@ export async function setUserPreference(
       [uuidv4(), userId, prefKey, json]
     );
   }
-  return { key: prefKey, value, isDefault: false };
+  return { key: prefKey, value: normalized, isDefault: false };
 }

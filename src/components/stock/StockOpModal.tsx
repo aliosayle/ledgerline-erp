@@ -22,6 +22,7 @@ import {
 } from '../../lib/atlasSoForm';
 import { setStockOpCloseGuard } from '../../lib/stockOpBus';
 import { cn, newClientId } from '../../lib/utils';
+import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import type { StockDocType } from './StockDocumentsPage';
 
 const LABELS: Record<StockDocType, string> = {
@@ -188,6 +189,8 @@ function Field({
 }
 
 export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
+  const { prefs } = useUserPreferences();
+  const dateFmt = prefs.date_display_format;
   const [header, setHeader] = useState<Header>(emptyHeader);
   const [siteTo, setSiteTo] = useState('');
   const [lines, setLines] = useState<Line[]>([blankLine(1)]);
@@ -538,7 +541,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
                 value={header.docDate}
                 width={editorWidth}
                 height={editorH}
-                displayFormat="dd/MM/yyyy"
+                displayFormat={dateFmt}
                 stylingMode="outlined"
                 openOnFieldClick
                 onValueChanged={(e) => setH('docDate', (e.value as Date) || new Date())}

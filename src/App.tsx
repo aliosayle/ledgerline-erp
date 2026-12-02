@@ -5,6 +5,7 @@ import { Toaster } from 'sonner';
 import { AuthProvider } from './contexts/AuthContext';
 import { TabProvider } from './contexts/TabContext';
 import { ActiveAccountProvider } from './contexts/ActiveAccountContext';
+import { UserPreferencesProvider } from './contexts/UserPreferencesContext';
 import { AuthGuard } from './components/auth/AuthGuard';
 import { LoginPage } from './components/auth/LoginPage';
 import Index from './pages/Index';
@@ -23,26 +24,28 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <TabProvider>
-          <ActiveAccountProvider>
-            <BrowserRouter>
-              <Routes>
-                <Route path="/login" element={<LoginPage />} />
-                <Route path="/404" element={<NotFound />} />
-                <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                <Route
-                  path="/*"
-                  element={
-                    <AuthGuard>
-                      <Index />
-                    </AuthGuard>
-                  }
-                />
-              </Routes>
-            </BrowserRouter>
-            <Toaster richColors position="top-right" />
-          </ActiveAccountProvider>
-        </TabProvider>
+        <UserPreferencesProvider>
+          <TabProvider>
+            <ActiveAccountProvider>
+              <BrowserRouter>
+                <Routes>
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route path="/404" element={<NotFound />} />
+                  <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                  <Route
+                    path="/*"
+                    element={
+                      <AuthGuard>
+                        <Index />
+                      </AuthGuard>
+                    }
+                  />
+                </Routes>
+              </BrowserRouter>
+              <Toaster richColors position="top-right" />
+            </ActiveAccountProvider>
+          </TabProvider>
+        </UserPreferencesProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

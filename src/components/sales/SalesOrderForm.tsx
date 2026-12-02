@@ -29,6 +29,7 @@ import { syncLineDiscount } from '../../lib/lineDiscount';
 import { salesVerbPerms } from '../../lib/formPermissions';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 
 function todayIso() {
   const d = new Date();
@@ -110,6 +111,9 @@ export function SalesOrderForm({
   onCancel,
 }: SalesOrderFormProps) {
   const { hasAnyPermission } = useAuth();
+  const { prefs } = useUserPreferences();
+  const dateFmt = prefs.date_display_format;
+  const defaultCurrencyId = prefs.default_currency_id || '';
   const docLabel = SALES_DOC_LABELS[docType];
   const [loading, setLoading] = useState(Boolean(orderId));
   const [saving, setSaving] = useState(false);
@@ -126,7 +130,7 @@ export function SalesOrderForm({
     customerAccountId: customerAccountId || '',
     customerCode: customerCode || '',
     customerName: customerName || '',
-    currencyId: '' as string,
+    currencyId: (prefs.default_currency_id || '') as string,
     currRate: null as number | null,
     rate2: null as number | null,
     job: '',
@@ -320,6 +324,11 @@ export function SalesOrderForm({
   }, [loadPriceCategories]);
 
   useEffect(() => {
+    if (orderId || !defaultCurrencyId) return;
+    setHeader((h) => (h.currencyId ? h : { ...h, currencyId: defaultCurrencyId }));
+  }, [orderId, defaultCurrencyId]);
+
+  useEffect(() => {
     if (!needsSourceLink) {
       setSourceOrders([]);
       return;
@@ -407,12 +416,12 @@ export function SalesOrderForm({
         phone: h.phone || a.phone || '',
         address: h.address || a.address || '',
         priceCategory: h.priceCategory || a.priceCategory || '',
-        currencyId: h.currencyId || a.currencyId || '',
+        currencyId: h.currencyId || a.currencyId || defaultCurrencyId || '',
       }));
     } catch {
       setHeader((h) => ({ ...h, customerAccountId: id }));
     }
-  }, []);
+  }, [defaultCurrencyId]);
 
   /** Save + post to statement in one action (no separate Post button). */
   const save = async () => {
@@ -599,7 +608,7 @@ export function SalesOrderForm({
             'Date',
             <DateBox
               value={header.orderDate}
-              displayFormat="dd/MM/yyyy"
+              displayFormat={dateFmt}
               height={24}
               stylingMode="outlined"
               openOnFieldClick
@@ -610,7 +619,7 @@ export function SalesOrderForm({
             'Due Date',
             <DateBox
               value={header.dueDate}
-              displayFormat="dd/MM/yyyy"
+              displayFormat={dateFmt}
               height={24}
               stylingMode="outlined"
               openOnFieldClick

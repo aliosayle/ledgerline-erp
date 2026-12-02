@@ -23,6 +23,7 @@ import {
   journalDocumentComponent,
   journalDocumentTabMeta,
 } from '../../lib/openJournalDocument';
+import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 
 const STORAGE_KEY = 'ledgerline-journals-list-grid-v2';
 const FORCE_VISIBLE = ['entryDate', 'transNo', 'accountCode', 'accountName', 'net'];
@@ -57,6 +58,8 @@ function daysAgo(n: number) {
 }
 
 export function JournalsListPage() {
+  const { prefs } = useUserPreferences();
+  const dateFmt = prefs.date_display_format;
   const { addTab } = useTabs();
   const [from, setFrom] = useState<Date | null>(() => daysAgo(30));
   const [to, setTo] = useState<Date | null>(() => new Date());
@@ -215,7 +218,7 @@ export function JournalsListPage() {
           value={from}
           onValueChanged={(e) => setFrom(e.value ? new Date(e.value as Date) : null)}
           type="date"
-          displayFormat="yyyy-MM-dd"
+          displayFormat={dateFmt}
           placeholder="From"
           width={128}
           showClearButton
@@ -226,7 +229,7 @@ export function JournalsListPage() {
           value={to}
           onValueChanged={(e) => setTo(e.value ? new Date(e.value as Date) : null)}
           type="date"
-          displayFormat="yyyy-MM-dd"
+          displayFormat={dateFmt}
           placeholder="To"
           width={128}
           showClearButton
@@ -308,7 +311,7 @@ export function JournalsListPage() {
               dataField="entryDate"
               caption="Date"
               dataType="date"
-              format="yyyy-MM-dd"
+              format={dateFmt}
               width={100}
               sortOrder="desc"
               allowHiding={false}
@@ -317,7 +320,7 @@ export function JournalsListPage() {
               dataField="valueDate"
               caption="Due"
               dataType="date"
-              format="yyyy-MM-dd"
+              format={dateFmt}
               width={100}
             />
             <Column dataField="transNo" caption="No" width={120} allowHiding={false} />
@@ -364,7 +367,7 @@ export function JournalsListPage() {
               dataField="closingDate"
               caption="Closing Date"
               dataType="date"
-              format="yyyy-MM-dd"
+              format={dateFmt}
               width={110}
             />
             <Column dataField="postedBy" caption="User" width={100} />

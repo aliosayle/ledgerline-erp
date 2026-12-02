@@ -24,6 +24,7 @@ import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import { toast } from 'sonner';
 import apiService from '../services/apiService';
+import { useUserPreferencesOptional } from '../contexts/UserPreferencesContext';
 
 /** Shared ERP DataGrid behavior — reorder, resize, chooser, pager, export, local state. */
 export const erpGridProps = {
@@ -404,7 +405,7 @@ export function ErpActionsColumn({
 export function ErpGridChrome({
   storageKey: _storageKey,
   pageSizes = [25, 50, 100],
-  defaultPageSize = 25,
+  defaultPageSize,
   exportEnabled = true,
   searchPlaceholder = 'Search…',
   stateStoringProps,
@@ -425,6 +426,15 @@ export function ErpGridChrome({
     customSave: (state: unknown) => void;
   };
 }) {
+  const userPrefs = useUserPreferencesOptional();
+  const pageSize =
+    defaultPageSize ??
+    userPrefs?.prefs.default_page_size ??
+    25;
+  const sizes = pageSizes.includes(pageSize)
+    ? pageSizes
+    : [...pageSizes, pageSize].sort((a, b) => a - b);
+
   return (
     <>
       <SearchPanel
@@ -451,11 +461,11 @@ export function ErpGridChrome({
         />
         <ColumnChooserSelection allowSelectAll selectByClick />
       </ColumnChooser>
-      <Paging enabled={pagingEnabled} defaultPageSize={defaultPageSize} />
+      <Paging enabled={pagingEnabled} defaultPageSize={pageSize} />
       <Pager
         visible={pagingEnabled}
         showPageSizeSelector
-        allowedPageSizes={pageSizes}
+        allowedPageSizes={sizes}
         showInfo
         showNavigationButtons
       />

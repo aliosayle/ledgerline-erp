@@ -43,6 +43,7 @@ import { syncLineDiscount } from '../../lib/lineDiscount';
 import { purchaseVerbPerms } from '../../lib/formPermissions';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 
 type PurchaseDocType = 'purchase_order' | 'purchase_invoice' | 'purchase_return';
 
@@ -126,6 +127,9 @@ export function PurchasesPage({
   documentId?: string | null;
 }) {
   const { hasAnyPermission } = useAuth();
+  const { prefs } = useUserPreferences();
+  const dateFmt = prefs.date_display_format;
+  const defaultCurrencyId = prefs.default_currency_id || '';
   const canCreate = hasAnyPermission(purchaseVerbPerms(docType, 'create') as any);
   const canEdit = hasAnyPermission(purchaseVerbPerms(docType, 'edit') as any);
   const canDelete = hasAnyPermission(purchaseVerbPerms(docType, 'delete') as any);
@@ -149,7 +153,7 @@ export function PurchasesPage({
     supplierAccountId,
     supplierCode: supplierCode || '',
     supplierName: supplierName || '',
-    currencyId: '',
+    currencyId: prefs.default_currency_id || '',
     currRate: null as number | null,
     warehouse: '',
     invAccountId: '',
@@ -207,7 +211,7 @@ export function PurchasesPage({
           supplierAccountId: supplierAccountId || '',
           supplierCode: supplierCode || '',
           supplierName: supplierName || '',
-          currencyId: '',
+          currencyId: defaultCurrencyId,
           currRate: null,
           warehouse: '',
           invAccountId: '',
@@ -223,7 +227,16 @@ export function PurchasesPage({
       }
     }
     void load();
-  }, [load, docType, supplierAccountId, supplierCode, supplierName, startNew, documentId]);
+  }, [
+    load,
+    docType,
+    supplierAccountId,
+    supplierCode,
+    supplierName,
+    startNew,
+    documentId,
+    defaultCurrencyId,
+  ]);
 
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
@@ -401,7 +414,7 @@ export function PurchasesPage({
       supplierAccountId,
       supplierCode: supplierCode || '',
       supplierName: supplierName || '',
-      currencyId: '',
+      currencyId: defaultCurrencyId,
       currRate: null,
       warehouse: '',
       invAccountId: '',
@@ -638,7 +651,7 @@ export function PurchasesPage({
               'Date',
               <DateBox
                 value={header.orderDate}
-                displayFormat="dd/MM/yyyy"
+                displayFormat={dateFmt}
                 height={24}
                 stylingMode="outlined"
                 openOnFieldClick
@@ -649,7 +662,7 @@ export function PurchasesPage({
               'Due Date',
               <DateBox
                 value={header.dueDate}
-                displayFormat="dd/MM/yyyy"
+                displayFormat={dateFmt}
                 height={24}
                 stylingMode="outlined"
                 openOnFieldClick

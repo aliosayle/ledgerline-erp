@@ -23,6 +23,7 @@ import {
 } from '../../lib/erpDataGrid';
 import { useTabWeight } from '../../contexts/TabPanelContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 
 const STORAGE_KEY = 'ledgerline-account-movements-grid-v1';
 const FORCE_VISIBLE = ['entryDate', 'debit', 'credit'];
@@ -81,6 +82,9 @@ export function AccountMovementsPage({
   embedded?: boolean;
 }) {
   const { hasAnyPermission, isAdmin } = useAuth();
+  const { prefs, ready: prefsReady } = useUserPreferences();
+  const dateFmt = prefs.date_display_format;
+  const includeSeededRef = useRef(false);
   const canStatement =
     isAdmin() ||
     hasAnyPermission([
@@ -188,6 +192,12 @@ export function AccountMovementsPage({
       if (seq === loadSeq.current) setLoading(false);
     }
   }, [accountId, includeChildren, from, to, q]);
+
+  useEffect(() => {
+    if (includeSeededRef.current || !prefsReady) return;
+    includeSeededRef.current = true;
+    setIncludeChildren(Boolean(prefs.statement_include_children));
+  }, [prefsReady, prefs.statement_include_children]);
 
   useEffect(() => {
     const debounceMs = from || to || q ? 200 : 0;
@@ -303,7 +313,7 @@ export function AccountMovementsPage({
             value={from}
             onValueChanged={(e) => setFrom(e.value ? new Date(e.value as Date) : null)}
             type="date"
-            displayFormat="yyyy-MM-dd"
+            displayFormat={dateFmt}
             placeholder="From"
             width={128}
             showClearButton
@@ -315,7 +325,7 @@ export function AccountMovementsPage({
             value={to}
             onValueChanged={(e) => setTo(e.value ? new Date(e.value as Date) : null)}
             type="date"
-            displayFormat="yyyy-MM-dd"
+            displayFormat={dateFmt}
             placeholder="To"
             width={128}
             showClearButton
@@ -416,7 +426,7 @@ export function AccountMovementsPage({
               dataField="entryDate"
               caption="Date"
               dataType="date"
-              format="yyyy-MM-dd"
+              format={dateFmt}
               width={110}
               sortOrder="asc"
               allowHiding={false}

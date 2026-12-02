@@ -23,6 +23,7 @@ import {
   MinusCircle,
   CircleDot,
   UserCog,
+  Settings,
 } from 'lucide-react';
 import { Dashboard } from '../components/dashboard/Dashboard';
 import { UsersPage } from '../components/users/UsersPage';
@@ -40,6 +41,7 @@ import {
   TransactionScopesPage,
 } from '../components/masters/VoucherMasterPage';
 import { CategoriesPage } from '../components/masters/CategoriesPage';
+import { SettingsPage } from '../components/settings/SettingsPage';
 import { ACCOUNT_OP_GROUPS, type AccountOpId } from './accountOperations';
 import { accountOpComponent, accountOpPath } from './accountOpNav';
 import type { Permission } from '../types';
@@ -150,6 +152,12 @@ export const mainNavItems: NavItem[] = [
     icon: LayoutDashboard,
     label: 'Dashboard',
     component: <Dashboard />,
+  },
+  {
+    path: '/settings',
+    icon: Settings,
+    label: 'Settings',
+    component: <SettingsPage />,
   },
   {
     path: '/currencies',

@@ -325,6 +325,13 @@ class ApiService {
     );
   }
 
+  getUserPreferences() {
+    return this.request<{
+      success: boolean;
+      data: Array<{ key: string; value: unknown; isDefault: boolean }>;
+    }>(`/user-preferences`);
+  }
+
   getUserPreference(prefKey: string) {
     return this.request<{
       success: boolean;

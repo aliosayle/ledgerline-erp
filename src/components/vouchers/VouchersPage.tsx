@@ -37,6 +37,7 @@ import {
 import { JournalsPage } from '../journals/JournalsPage';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import type { ReactNode } from 'react';
 
 const H = 22;
@@ -137,7 +138,8 @@ function emptyForm(
   docType: VoucherDocType,
   partyAccountId: string | null | undefined,
   partyCode: string | null | undefined,
-  partyName: string | null | undefined
+  partyName: string | null | undefined,
+  currencyId: string | null | undefined = ''
 ) {
   return {
     docNo: '',
@@ -149,7 +151,7 @@ function emptyForm(
     partyDisplayName: partyName || '',
     cashAccountId: '',
     cashAccount2Id: '',
-    currencyId: '',
+    currencyId: currencyId || '',
     currRate: null as number | null,
     rate2: null as number | null,
     currValue: null as number | null,
@@ -191,6 +193,9 @@ export function VouchersPage({
   documentId?: string | null;
 }) {
   const { hasAnyPermission } = useAuth();
+  const { prefs } = useUserPreferences();
+  const dateFmt = prefs.date_display_format;
+  const defaultCurrencyId = prefs.default_currency_id || '';
   const canCreate = hasAnyPermission(['vouchers:create'] as any);
   const canEdit = hasAnyPermission(['vouchers:edit'] as any);
   const canDelete = hasAnyPermission(['vouchers:delete'] as any);
@@ -217,7 +222,9 @@ export function VouchersPage({
   const [partyBalance, setPartyBalance] = useState<number | null>(null);
   const [lines, setLines] = useState<AllocLine[]>([blankLine(1)]);
   const gridRef = useRef<DataGridRef>(null);
-  const [form, setForm] = useState(() => emptyForm(docType, partyAccountId, partyCode, partyName));
+  const [form, setForm] = useState(() =>
+    emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId)
+  );
   const jobStore = useMemo(() => lookupStore('jobs'), []);
   const contactStore = useMemo(() => lookupStore('contacts'), []);
   const departStore = useMemo(() => lookupStore('departments'), []);
@@ -316,17 +323,40 @@ export function VouchersPage({
       setMode(startNew ? 'form' : 'list');
       setEditingId(null);
       if (startNew) {
-        setForm(emptyForm(docType, partyAccountId, partyCode, partyName));
+        setForm(emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId));
         setLines([blankLine(1)]);
         void refreshPartyBalance(partyAccountId);
       }
     }
     void load();
-  }, [load, docType, partyAccountId, partyCode, partyName, startNew, refreshPartyBalance, documentId]);
+  }, [
+    load,
+    docType,
+    partyAccountId,
+    partyCode,
+    partyName,
+    startNew,
+    refreshPartyBalance,
+    documentId,
+    defaultCurrencyId,
+  ]);
 
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
   }, []);
+
+  // Seed blank currency from user default once currencies are known (rates optional).
+  useEffect(() => {
+    if (!defaultCurrencyId || !currencies.length) return;
+    setForm((f) => {
+      if (f.currencyId) return f;
+      const cur = currencies.find((c) => c.id === defaultCurrencyId);
+      if (!cur) return f;
+      const rate = cur.exchangeRate != null ? Number(cur.exchangeRate) : null;
+      const rate2 = cur.secondaryRate != null ? Number(cur.secondaryRate) : rate;
+      return { ...f, currencyId: defaultCurrencyId, currRate: rate, rate2 };
+    });
+  }, [currencies, defaultCurrencyId]);
 
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
@@ -339,7 +369,7 @@ export function VouchersPage({
 
   const openNew = () => {
     setEditingId(null);
-    setForm(emptyForm(docType, partyAccountId, partyCode, partyName));
+    setForm(emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId));
     setLines([blankLine(1)]);
     void refreshPartyBalance(partyAccountId);
     setMode('form');
@@ -703,7 +733,7 @@ export function VouchersPage({
                   <DateBox
                     value={form.voucherDate}
                     height={H}
-                    displayFormat="dd/MM/yyyy"
+                    displayFormat={dateFmt}
                     stylingMode="outlined"
                     openOnFieldClick
                     disabled={posted}
@@ -1027,7 +1057,7 @@ export function VouchersPage({
                 <DateBox
                   value={form.dueDate || form.chequeDueDate || null}
                   height={H}
-                  displayFormat="dd/MM/yyyy"
+                  displayFormat={dateFmt}
                   stylingMode="outlined"
                   openOnFieldClick
                   showClearButton

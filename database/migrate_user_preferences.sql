@@ -17,4 +17,10 @@ CREATE TABLE IF NOT EXISTS user_preferences (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Known keys (documented):
---   coa_hide_main_accounts  boolean  default true (Minerva-like: hide header/parent accounts)
+--   coa_hide_main_accounts       boolean  default true (Minerva-like: hide header/parent accounts)
+--   je_line_columns              object   JE optional column visibility map
+--   default_currency_id          string|null  Curr 2 / document currency default
+--   statement_include_children   boolean  default false — statements include sub-accounts
+--   default_transaction_type     string   default 'ALL' — JE header Transaction
+--   default_page_size            number   25|50|100|200|500 — ErpGridChrome default
+--   date_display_format          string   dd/MM/yyyy|yyyy-MM-dd|MM/dd/yyyy

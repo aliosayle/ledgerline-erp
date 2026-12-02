@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import {
   ALLOWED_PREF_KEYS,
   getUserPreference,
+  listUserPreferences,
   setUserPreference,
 } from '../services/userPreferenceService';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
@@ -15,6 +16,19 @@ function normalizeKey(raw: string): string {
     .trim()
     .slice(0, 120);
 }
+
+/** All allow-listed prefs for the logged-in user (defaults filled when unset). */
+router.get(
+  '/',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (!req.user?.id) {
+      res.status(401).json({ success: false, error: 'Unauthorized' });
+      return;
+    }
+    const data = await listUserPreferences(req.user.id);
+    res.json({ success: true, data });
+  })
+);
 
 router.get(
   '/:prefKey',

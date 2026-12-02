@@ -32,12 +32,11 @@ import {
 import { cn } from '../../lib/utils';
 import { useActiveAccount } from '../../contexts/ActiveAccountContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 
 type AccountsView = 'accounts' | 'movements';
 
 const STORAGE_KEY = 'ledgerline-accounts-grid-v8';
-/** DB-backed user preference key — default true (Minerva-like: hide header/parent accounts). */
-const PREF_HIDE_MAIN_ACCOUNTS = 'coa_hide_main_accounts';
 const FORCE_VISIBLE = [
   'code',
   'name',
@@ -88,6 +87,8 @@ function downloadBlob(blob: Blob, filename: string) {
 
 export function AccountsPage() {
   const { hasAnyPermission, isAdmin } = useAuth();
+  const { prefs, setPref } = useUserPreferences();
+  const dateFmt = prefs.date_display_format;
   const canEditAccount =
     isAdmin() || hasAnyPermission(['accounts:edit', 'accounts:write', 'accounts:create', 'accounts:delete']);
   const canDeleteAccount =
@@ -107,8 +108,8 @@ export function AccountsPage() {
   const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
   const [view, setView] = useState<AccountsView>('accounts');
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
-  /** Default hide mains (Minerva-like) until preference loads. */
-  const [hideMainAccounts, setHideMainAccounts] = useState(true);
+  /** Prefer shared prefs context (Settings page + CoA toolbar). */
+  const hideMainAccounts = prefs.coa_hide_main_accounts;
   const [statementAccount, setStatementAccount] = useState<Account | null>(null);
   const [statementFrom, setStatementFrom] = useState<Date | null>(null);
   const [statementTo, setStatementTo] = useState<Date | null>(null);
@@ -163,10 +164,11 @@ export function AccountsPage() {
       setStatementAccount(row);
       setStatementFrom(start);
       setStatementTo(now);
-      setStatementIncludeChildren(Boolean(row.isHeader) || parentIds.has(row.id));
+      const isMain = Boolean(row.isHeader) || parentIds.has(row.id);
+      setStatementIncludeChildren(isMain || prefs.statement_include_children);
       setStatementQ('');
     },
-    [canStatement, parentIds]
+    [canStatement, parentIds, prefs.statement_include_children]
   );
 
   const generateStatementPdf = useCallback(async () => {
@@ -304,37 +306,18 @@ export function AccountsPage() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await apiService.getUserPreference(PREF_HIDE_MAIN_ACCOUNTS);
-        if (cancelled) return;
-        setHideMainAccounts(Boolean(res.data?.value));
-      } catch {
-        // Keep Minerva-like default (hide mains) if preference API is unavailable.
-        if (!cancelled) setHideMainAccounts(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const toggleHideMainAccounts = useCallback(async () => {
     const next = !hideMainAccounts;
-    setHideMainAccounts(next);
     if (next && selectedAccount && isMainAccount(selectedAccount, parentIds)) {
       setSelectedAccount(null);
       clearActiveAccount();
     }
     try {
-      await apiService.setUserPreference(PREF_HIDE_MAIN_ACCOUNTS, next);
+      await setPref('coa_hide_main_accounts', next);
     } catch (e: any) {
-      setHideMainAccounts(!next);
       toast.error(e.message || 'Failed to save preference');
     }
-  }, [hideMainAccounts, selectedAccount, parentIds, clearActiveAccount]);
+  }, [hideMainAccounts, selectedAccount, parentIds, clearActiveAccount, setPref]);
 
   useEffect(() => {
     if (view !== 'accounts') return;
@@ -734,7 +717,7 @@ export function AccountsPage() {
                     dataField="startDate"
                     editorType="dxDateBox"
                     editorOptions={{
-                      displayFormat: 'dd/MM/yyyy',
+                      displayFormat: dateFmt,
                       openOnFieldClick: true,
                       showClearButton: true,
                       width: '100%',
@@ -747,7 +730,7 @@ export function AccountsPage() {
                     dataField="endDate"
                     editorType="dxDateBox"
                     editorOptions={{
-                      displayFormat: 'dd/MM/yyyy',
+                      displayFormat: dateFmt,
                       openOnFieldClick: true,
                       showClearButton: true,
                       width: '100%',
@@ -836,7 +819,7 @@ export function AccountsPage() {
                       dataField="autoBillingStartDate"
                       editorType="dxDateBox"
                       editorOptions={{
-                        displayFormat: 'dd/MM/yyyy',
+                        displayFormat: dateFmt,
                         openOnFieldClick: true,
                         showClearButton: true,
                         width: '100%',
@@ -1135,7 +1118,7 @@ export function AccountsPage() {
               <DateBox
                 value={statementFrom}
                 onValueChanged={(e) => setStatementFrom(e.value ?? null)}
-                displayFormat="dd/MM/yyyy"
+                displayFormat={dateFmt}
                 openOnFieldClick
                 showClearButton
                 width="100%"
@@ -1149,7 +1132,7 @@ export function AccountsPage() {
               <DateBox
                 value={statementTo}
                 onValueChanged={(e) => setStatementTo(e.value ?? null)}
-                displayFormat="dd/MM/yyyy"
+                displayFormat={dateFmt}
                 openOnFieldClick
                 showClearButton
                 width="100%"
