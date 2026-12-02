@@ -22,7 +22,6 @@ import TextArea from 'devextreme-react/text-area';
 import NumberBox from 'devextreme-react/number-box';
 import DateBox from 'devextreme-react/date-box';
 import SelectBox from 'devextreme-react/select-box';
-import CheckBox from 'devextreme-react/check-box';
 import DropDownButton from 'devextreme-react/drop-down-button';
 import DxPopup from 'devextreme-react/popup';
 import CustomStore from 'devextreme/data/custom_store';
