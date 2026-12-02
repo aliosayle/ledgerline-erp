@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import DataGrid, {
   Column,
+  ColumnChooser,
   Editing,
   Lookup,
   Selection,
@@ -11,12 +12,16 @@ import DataGrid, {
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import TextBox from 'devextreme-react/text-box';
 import TextArea from 'devextreme-react/text-area';
+import NumberBox from 'devextreme-react/number-box';
 import DateBox from 'devextreme-react/date-box';
 import SelectBox from 'devextreme-react/select-box';
+import CheckBox from 'devextreme-react/check-box';
+import DropDownButton from 'devextreme-react/drop-down-button';
+import DxPopup from 'devextreme-react/popup';
 import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
-import type { Account } from '../../types';
+import type { Account, Currency } from '../../types';
 import {
   AtlasSoLinesFilter,
   atlasSoAddLineHeader,
@@ -39,6 +44,8 @@ import {
 } from '../../lib/erpDataGrid';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
+import { useTabs } from '../../contexts/TabContext';
+import { AccountsPage } from '../accounts/AccountsPage';
 
 type JournalDocType = 'journal_entry' | 'opening_entry' | 'multi_credit' | 'multi_debit';
 
@@ -47,6 +54,55 @@ const LABELS: Record<JournalDocType, string> = {
   opening_entry: 'Opening Entry',
   multi_credit: 'Multi Credit',
   multi_debit: 'Multi Debit',
+};
+
+const PREF_JE_COLUMNS = 'je_line_columns';
+const H = 24;
+
+const DEFAULT_COL_VISIBLE: Record<string, boolean> = {
+  accountId: true,
+  currencyCode: true,
+  note: true,
+  refNo: false,
+  debit: true,
+  credit: true,
+  debitLc: true,
+  creditLc: true,
+  debit2: false,
+  credit2: false,
+  job: false,
+  department: false,
+  contact: false,
+  dueDate: false,
+  currRate: false,
+  rate2: false,
+  lineDate: false,
+  amount2: false,
+};
+
+type JeLine = {
+  lineNo: number;
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+  currencyId: string;
+  currencyCode: string;
+  currRate: number | null;
+  rate2: number | null;
+  debit: number;
+  credit: number;
+  debitLc: number;
+  creditLc: number;
+  debit2: number;
+  credit2: number;
+  amount2: number;
+  refNo: string;
+  note: string;
+  job: string;
+  contact: string;
+  department: string;
+  dueDate: string;
+  lineDate: string;
 };
 
 function today() {
@@ -60,9 +116,106 @@ function todayFrom(v: Date | string) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function blankLine(n: number) {
-  return { lineNo: n, accountId: '', accountCode: '', accountName: '', debit: 0, credit: 0, note: '' };
+function lookupStore(kind: 'jobs' | 'contacts' | 'departments' | 'transaction_types') {
+  return new CustomStore({
+    key: 'id',
+    useDefaultSearch: false,
+    byKey: async (key: string) => ({ id: String(key), name: String(key) }),
+    load: async (opts) => {
+      const q = String(opts.searchValue ?? '').trim();
+      return (await apiService.getLookups(kind, q || undefined)).data || [];
+    },
+  });
 }
+
+function blankLine(n: number, defaults?: Partial<JeLine>): JeLine {
+  const d = today();
+  return {
+    lineNo: n,
+    accountId: '',
+    accountCode: '',
+    accountName: '',
+    currencyId: '',
+    currencyCode: '',
+    currRate: defaults?.currRate ?? null,
+    rate2: defaults?.rate2 ?? null,
+    debit: 0,
+    credit: 0,
+    debitLc: 0,
+    creditLc: 0,
+    debit2: 0,
+    credit2: 0,
+    amount2: 0,
+    refNo: '',
+    note: '',
+    job: defaults?.job ?? '',
+    contact: '',
+    department: '',
+    dueDate: d,
+    lineDate: d,
+  };
+}
+
+function isJeLineEmpty(row: JeLine) {
+  return (
+    isGlLineEmpty(row) &&
+    !String(row.refNo || '').trim() &&
+    !String(row.currencyId || '').trim() &&
+    !(Number(row.debit) || 0) &&
+    !(Number(row.credit) || 0)
+  );
+}
+
+function recomputeLine(
+  line: JeLine,
+  patch: Partial<JeLine>,
+  autoExchange: boolean
+): JeLine {
+  const next = { ...line, ...patch };
+  const debit = Number(next.debit) || 0;
+  const credit = Number(next.credit) || 0;
+  const rate =
+    next.currRate != null && Number(next.currRate) > 0
+      ? Number(next.currRate)
+      : next.rate2 != null && Number(next.rate2) > 0
+        ? Number(next.rate2)
+        : 1;
+  const rate2 =
+    next.rate2 != null && Number(next.rate2) > 0 ? Number(next.rate2) : rate;
+  if (autoExchange) {
+    next.debitLc = Math.round(debit * rate * 10000) / 10000;
+    next.creditLc = Math.round(credit * rate * 10000) / 10000;
+    const fx2 = rate2 > 0 ? rate / rate2 : 1;
+    next.debit2 = Math.round(debit * fx2 * 10000) / 10000;
+    next.credit2 = Math.round(credit * fx2 * 10000) / 10000;
+    next.amount2 = Math.round((next.debit2 - next.credit2) * 10000) / 10000;
+  } else if (patch.amount2 == null) {
+    next.amount2 = Math.round(((Number(next.debit2) || 0) - (Number(next.credit2) || 0)) * 10000) / 10000;
+  }
+  return next;
+}
+
+const UTILITIES = [
+  { id: 'delete_all', text: 'Delete All Records' },
+  { id: 'insert_other', text: 'Insert From Other Journal Entry' },
+  { id: 'sep_closing', text: '— Closing —', disabled: true },
+  { id: 'closing', text: 'Insert Closing Accounts', disabled: true },
+  { id: 'sep_exch', text: '— Exchange —', disabled: true },
+  { id: 'exch', text: 'Insert Exchange Voucher', disabled: true },
+  { id: 'exch_range', text: 'Insert Exchange Voucher (date range)', disabled: true },
+  { id: 'exch_curr2', text: 'Insert Exchange Voucher (currency 2)', disabled: true },
+  { id: 'sep_ops', text: '— Operations —', disabled: true },
+  { id: 'stock_var', text: 'Insert Stock Variation', disabled: true },
+  { id: 'salary', text: 'Insert Salary From Employee', disabled: true },
+  { id: 'depr', text: 'Insert Depr.% For Assets', disabled: true },
+  { id: 'sep_pay', text: '— Pay / Freight —', disabled: true },
+  { id: 'pay_import', text: 'Insert Pay Info From Importation', disabled: true },
+  { id: 'pay_due', text: 'Insert From Pay Info By Due Date', disabled: true },
+  { id: 'freight', text: 'Pay Freight By Due Date', disabled: true },
+  { id: 'sep_import', text: '— Import —', disabled: true },
+  { id: 'opening', text: 'Insert Opening From Old Year', disabled: true },
+  { id: 'omega', text: 'Insert From Omega', disabled: true },
+] as const;
 
 export function JournalsPage({
   docType,
@@ -82,6 +235,7 @@ export function JournalsPage({
   documentId?: string | null;
 }) {
   const { hasAnyPermission } = useAuth();
+  const { addTab } = useTabs();
   const canCreate = hasAnyPermission(['journals:create'] as any);
   const canEdit = hasAnyPermission(['journals:edit'] as any);
   const canDelete = hasAnyPermission(['journals:delete'] as any);
@@ -96,7 +250,20 @@ export function JournalsPage({
   const [editingId, setEditingId] = useState<string | null>(documentId || null);
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
+  const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const [colVisible, setColVisible] = useState<Record<string, boolean>>({ ...DEFAULT_COL_VISIBLE });
+  const [colsReady, setColsReady] = useState(false);
+  const [accInfo, setAccInfo] = useState<{
+    code: string;
+    name: string;
+    currency: string;
+    balance: number | null;
+    defaultBank: string;
+  } | null>(null);
+  const [insertOpen, setInsertOpen] = useState(false);
+  const [insertSourceId, setInsertSourceId] = useState<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
+  const linesGridRef = useRef<DataGridRef>(null);
   const [header, setHeader] = useState({
     docNo: '',
     journalDate: today(),
@@ -104,13 +271,27 @@ export function JournalsPage({
     controlAccountId: controlAccountId || '',
     controlAccountCode: controlAccountCode || '',
     controlAccountName: controlAccountName || '',
+    job: '',
+    transactionType: 'ALL',
+    currency2Id: '',
+    autoExchange: true,
+    currRate: null as number | null,
+    rate2: null as number | null,
     status: 'draft',
     postedJournalId: null as string | null,
   });
-  const [lines, setLines] = useState([blankLine(1)]);
+  const [lines, setLines] = useState<JeLine[]>([blankLine(1)]);
   const linesRef = useRef(lines);
   linesRef.current = lines;
+  const headerRef = useRef(header);
+  headerRef.current = header;
   const accountCacheRef = useRef(new Map<string, Account>());
+  const colSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const jobStore = useMemo(() => lookupStore('jobs'), []);
+  const contactStore = useMemo(() => lookupStore('contacts'), []);
+  const departStore = useMemo(() => lookupStore('departments'), []);
+  const txnStore = useMemo(() => lookupStore('transaction_types'), []);
 
   const {
     layoutReady,
@@ -122,19 +303,83 @@ export function JournalsPage({
     resetToolbarOptions,
   } = useErpGridLayout(storageKey, gridRef, true);
 
-  const rememberAccounts = useCallback((rows: Account[]) => {
-    for (const a of rows) {
+  const rememberAccounts = useCallback((list: Account[]) => {
+    for (const a of list) {
       if (a?.id) accountCacheRef.current.set(String(a.id), a);
     }
   }, []);
 
-  const syncLine = useCallback((lineNo: number, patch: Partial<ReturnType<typeof blankLine>>) => {
+  const syncLine = useCallback((lineNo: number, patch: Partial<JeLine>) => {
     setLines((prev) => {
-      const next = prev.map((l) => (l.lineNo === lineNo ? { ...l, ...patch } : l));
+      const next = prev.map((l) =>
+        l.lineNo === lineNo ? recomputeLine(l, patch, headerRef.current.autoExchange) : l
+      );
       linesRef.current = next;
       return next;
     });
   }, []);
+
+  const refreshAccInfo = useCallback(async (account: Account | null | undefined) => {
+    if (!account?.id) {
+      setAccInfo(null);
+      return;
+    }
+    setAccInfo({
+      code: account.code || '',
+      name: account.name || '',
+      currency: account.currencyCode || '',
+      balance: account.balance ?? null,
+      defaultBank: account.defaultBank || account.bankInfo || '',
+    });
+    try {
+      const res = await apiService.getAccount(String(account.id));
+      const a = res.data as Account;
+      if (!a?.id) return;
+      accountCacheRef.current.set(String(a.id), a);
+      let balance = a.balance ?? null;
+      try {
+        const mov = await apiService.getAccountMovements(String(a.id), { take: 1 });
+        if (mov.summary?.balance != null) balance = Number(mov.summary.balance);
+      } catch {
+        /* keep CoA balance */
+      }
+      setAccInfo({
+        code: a.code || '',
+        name: a.name || '',
+        currency: a.currencyCode || '',
+        balance,
+        defaultBank: a.defaultBank || a.bankInfo || '',
+      });
+    } catch {
+      /* keep stub */
+    }
+  }, []);
+
+  const applyCurrencyFromAccount = useCallback(
+    (rowData: Record<string, unknown>, account: Account | undefined) => {
+      if (!account) return;
+      const curId = account.currencyId || '';
+      const cur = currencies.find((c) => c.id === curId);
+      const rate = cur?.exchangeRate != null ? Number(cur.exchangeRate) : headerRef.current.currRate;
+      const rate2 =
+        cur?.secondaryRate != null
+          ? Number(cur.secondaryRate)
+          : headerRef.current.rate2 != null
+            ? headerRef.current.rate2
+            : rate;
+      rowData.currencyId = curId;
+      rowData.currencyCode = cur?.code || account.currencyCode || '';
+      rowData.currRate = rate ?? null;
+      rowData.rate2 = rate2 ?? null;
+      if (!rowData.job && (account.defaultJob || headerRef.current.job)) {
+        rowData.job = account.defaultJob || headerRef.current.job;
+      }
+      if (!rowData.department && account.defaultDepartment) {
+        rowData.department = account.defaultDepartment;
+      }
+    },
+    [currencies]
+  );
 
   const applyAccountToLine = useCallback(
     (rowData: Record<string, unknown>, accountValue: unknown) => {
@@ -144,7 +389,10 @@ export function JournalsPage({
       if (!id) {
         rowData.accountCode = '';
         rowData.accountName = '';
-        if (lineNo) syncLine(lineNo, { accountId: '', accountCode: '', accountName: '' });
+        rowData.currencyId = '';
+        rowData.currencyCode = '';
+        if (lineNo) syncLine(lineNo, { accountId: '', accountCode: '', accountName: '', currencyId: '', currencyCode: '' });
+        void refreshAccInfo(null);
         return;
       }
 
@@ -157,33 +405,57 @@ export function JournalsPage({
         rowData.accountCode = cached.code || '';
         rowData.accountName = cached.name || '';
         if (cached.id) accountCacheRef.current.set(String(cached.id), cached);
+        applyCurrencyFromAccount(rowData, cached);
+        void refreshAccInfo(cached);
       }
 
-      if (lineNo) {
-        syncLine(lineNo, {
-          accountId: id,
-          accountCode: String(rowData.accountCode || ''),
-          accountName: String(rowData.accountName || ''),
-        });
-      }
+      const patch: Partial<JeLine> = {
+        accountId: id,
+        accountCode: String(rowData.accountCode || ''),
+        accountName: String(rowData.accountName || ''),
+        currencyId: String(rowData.currencyId || ''),
+        currencyCode: String(rowData.currencyCode || ''),
+        currRate: (rowData.currRate as number | null) ?? null,
+        rate2: (rowData.rate2 as number | null) ?? null,
+        job: String(rowData.job || ''),
+        department: String(rowData.department || ''),
+      };
+      if (lineNo) syncLine(lineNo, patch);
 
-      if (cached?.code) return;
+      if (cached?.code && cached.currencyId) return;
       void apiService.getAccount(id).then((r) => {
         const a = r.data as Account;
         if (!a?.id) return;
         accountCacheRef.current.set(String(a.id), a);
+        const extras: Record<string, unknown> = {};
+        applyCurrencyFromAccount(extras, a);
         setLines((prev) => {
           const next = prev.map((l) =>
             l.accountId === id || (lineNo && l.lineNo === lineNo)
-              ? { ...l, accountId: a.id, accountCode: a.code || '', accountName: a.name || '' }
+              ? recomputeLine(
+                  l,
+                  {
+                    accountId: a.id,
+                    accountCode: a.code || '',
+                    accountName: a.name || '',
+                    currencyId: String(extras.currencyId || l.currencyId || ''),
+                    currencyCode: String(extras.currencyCode || l.currencyCode || ''),
+                    currRate: (extras.currRate as number | null) ?? l.currRate,
+                    rate2: (extras.rate2 as number | null) ?? l.rate2,
+                    job: String(extras.job || l.job || ''),
+                    department: String(extras.department || l.department || ''),
+                  },
+                  headerRef.current.autoExchange
+                )
               : l
           );
           linesRef.current = next;
           return next;
         });
+        void refreshAccInfo(a);
       });
     },
-    [syncLine]
+    [applyCurrencyFromAccount, refreshAccInfo, syncLine]
   );
 
   const accountStore = useMemo(
@@ -201,15 +473,15 @@ export function JournalsPage({
         },
         load: async (opts) => {
           const q = String(opts.searchValue ?? '').trim();
-          const rows = (
+          const list = (
             await apiService.searchAccounts(q, {
               limit: 40,
               postableOnly: true,
               scope: 'transact',
             })
           ).data;
-          rememberAccounts(rows || []);
-          return rows;
+          rememberAccounts(list || []);
+          return list;
         },
       }),
     [rememberAccounts]
@@ -229,6 +501,43 @@ export function JournalsPage({
     }
   }, [docType]);
 
+  const loadCurrencies = useCallback(async () => {
+    try {
+      const res = await apiService.getCurrencies();
+      setCurrencies(res.data || []);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const loadColumnPrefs = useCallback(async () => {
+    try {
+      const res = await apiService.getUserPreference(PREF_JE_COLUMNS);
+      const visible = (res.data?.value as any)?.visible;
+      if (visible && typeof visible === 'object') {
+        setColVisible({ ...DEFAULT_COL_VISIBLE, ...visible });
+      }
+    } catch {
+      /* defaults */
+    } finally {
+      setColsReady(true);
+    }
+  }, []);
+
+  const persistColumnPrefs = useCallback((next: Record<string, boolean>) => {
+    if (colSaveTimer.current) clearTimeout(colSaveTimer.current);
+    colSaveTimer.current = setTimeout(() => {
+      void apiService.setUserPreference(PREF_JE_COLUMNS, { visible: next }).catch(() => {
+        /* non-blocking */
+      });
+    }, 400);
+  }, []);
+
+  useEffect(() => {
+    void loadCurrencies();
+    void loadColumnPrefs();
+  }, [loadCurrencies, loadColumnPrefs]);
+
   useEffect(() => {
     if (documentId) {
       setEditingId(documentId);
@@ -244,12 +553,19 @@ export function JournalsPage({
           controlAccountId: controlAccountId || '',
           controlAccountCode: controlAccountCode || '',
           controlAccountName: controlAccountName || '',
+          job: '',
+          transactionType: 'ALL',
+          currency2Id: '',
+          autoExchange: true,
+          currRate: null,
+          rate2: null,
           status: 'draft',
           postedJournalId: null,
         });
         const blank = [blankLine(1)];
         linesRef.current = blank;
         setLines(blank);
+        setAccInfo(null);
       }
     }
     void load();
@@ -258,6 +574,29 @@ export function JournalsPage({
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
   }, [pinned, applyPinToGrid, rows, mode]);
+
+  // Seed header Curr2 / rates from base + secondary currency masters.
+  useEffect(() => {
+    if (!currencies.length) return;
+    setHeader((h) => {
+      if (h.currency2Id) return h;
+      const secondary = currencies.find((c) => !c.isBase && c.isActive) || currencies.find((c) => c.isActive);
+      const base = currencies.find((c) => c.isBase) || secondary;
+      if (!secondary && !base) return h;
+      return {
+        ...h,
+        currency2Id: h.currency2Id || secondary?.id || base?.id || '',
+        currRate: h.currRate ?? (secondary?.exchangeRate != null ? Number(secondary.exchangeRate) : null),
+        rate2:
+          h.rate2 ??
+          (secondary?.secondaryRate != null
+            ? Number(secondary.secondaryRate)
+            : secondary?.exchangeRate != null
+              ? Number(secondary.exchangeRate)
+              : null),
+      };
+    });
+  }, [currencies]);
 
   const pinToolbarOptions = useMemo(
     () => pinActionsToolbarOptions(pinned, togglePinned),
@@ -273,12 +612,19 @@ export function JournalsPage({
       controlAccountId: controlAccountId || '',
       controlAccountCode: controlAccountCode || '',
       controlAccountName: controlAccountName || '',
+      job: '',
+      transactionType: 'ALL',
+      currency2Id: '',
+      autoExchange: true,
+      currRate: null,
+      rate2: null,
       status: 'draft',
       postedJournalId: null,
     });
     const blank = [blankLine(1)];
     linesRef.current = blank;
     setLines(blank);
+    setAccInfo(null);
     setMode('form');
   };
 
@@ -294,10 +640,41 @@ export function JournalsPage({
         controlAccountId: j.controlAccountId || controlAccountId || '',
         controlAccountCode: j.controlAccountCode || controlAccountCode || '',
         controlAccountName: j.controlAccountName || controlAccountName || '',
+        job: j.job || '',
+        transactionType: j.transactionType || 'ALL',
+        currency2Id: j.currency2Id || '',
+        autoExchange: j.autoExchange != null ? Boolean(j.autoExchange) : true,
+        currRate: j.currRate ?? null,
+        rate2: j.rate2 ?? null,
         status: j.status || 'draft',
         postedJournalId: j.postedJournalId || null,
       });
-      const nextLines = (j.lines || []).length ? j.lines : [blankLine(1)];
+      const nextLines: JeLine[] = (j.lines || []).length
+        ? (j.lines as any[]).map((l, i) => ({
+            lineNo: l.lineNo || i + 1,
+            accountId: l.accountId || '',
+            accountCode: l.accountCode || '',
+            accountName: l.accountName || '',
+            currencyId: l.currencyId || '',
+            currencyCode: l.currencyCode || '',
+            currRate: l.currRate ?? null,
+            rate2: l.rate2 ?? null,
+            debit: Number(l.debit) || 0,
+            credit: Number(l.credit) || 0,
+            debitLc: Number(l.debitLc) || 0,
+            creditLc: Number(l.creditLc) || 0,
+            debit2: Number(l.debit2) || 0,
+            credit2: Number(l.credit2) || 0,
+            amount2: Number(l.amount2) || 0,
+            refNo: l.refNo || '',
+            note: l.note || '',
+            job: l.job || '',
+            contact: l.contact || '',
+            department: l.department || '',
+            dueDate: l.dueDate || j.journalDate || today(),
+            lineDate: l.lineDate || j.journalDate || today(),
+          }))
+        : [blankLine(1)];
       for (const l of nextLines) {
         if (l?.accountId) {
           accountCacheRef.current.set(String(l.accountId), {
@@ -310,6 +687,11 @@ export function JournalsPage({
       linesRef.current = nextLines;
       setLines(nextLines);
       setMode('form');
+      if (nextLines[0]?.accountId) {
+        void refreshAccInfo(accountCacheRef.current.get(String(nextLines[0].accountId)));
+      } else {
+        setAccInfo(null);
+      }
     } catch (e: any) {
       toast.error(e.message || 'Load failed');
     }
@@ -341,6 +723,12 @@ export function JournalsPage({
         journalDate: header.journalDate,
         note: header.note || null,
         controlAccountId: header.controlAccountId || null,
+        job: header.job || null,
+        transactionType: header.transactionType || 'ALL',
+        currency2Id: header.currency2Id || null,
+        autoExchange: header.autoExchange,
+        currRate: header.currRate,
+        rate2: header.rate2,
         lines: linesRef.current
           .filter((l) => l.accountId || l.accountCode)
           .map((l, i) => ({
@@ -387,12 +775,32 @@ export function JournalsPage({
   const posted = Boolean(header.postedJournalId);
   const sumD = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
   const sumC = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
+  const sumDLc = lines.reduce((s, l) => s + (Number(l.debitLc) || 0), 0);
+  const sumCLc = lines.reduce((s, l) => s + (Number(l.creditLc) || 0), 0);
 
   const appendLine = () => {
     const cur = linesRef.current;
     const nextNo = Math.max(0, ...cur.map((l) => l.lineNo)) + 1;
     const newIndex = cur.length;
-    const next = [...cur, blankLine(nextNo)];
+    const next = [
+      ...cur,
+      blankLine(nextNo, {
+        job: headerRef.current.job,
+        currRate: headerRef.current.currRate,
+        rate2: headerRef.current.rate2,
+        lineDate: headerRef.current.journalDate,
+        dueDate: headerRef.current.journalDate,
+      } as Partial<JeLine>),
+    ];
+    // stamp header defaults onto the new blank line
+    next[newIndex] = {
+      ...next[newIndex],
+      job: headerRef.current.job || '',
+      currRate: headerRef.current.currRate,
+      rate2: headerRef.current.rate2,
+      lineDate: headerRef.current.journalDate || today(),
+      dueDate: headerRef.current.journalDate || today(),
+    };
     linesRef.current = next;
     setLines(next);
     return newIndex;
@@ -404,272 +812,810 @@ export function JournalsPage({
     onAppend: appendLine,
   };
 
+  const colOn = (key: string) => colVisible[key] !== false;
+
+  const onLinesOptionChanged = (e: any) => {
+    if (e?.fullName?.startsWith?.('columns[') && e.name === 'columns' && e.value != null) {
+      /* DX column visibility changes also fire via columnOption */
+    }
+    if (typeof e?.fullName === 'string' && e.fullName.includes('visible') && e.name === 'columns') {
+      const grid = linesGridRef.current?.instance();
+      if (!grid) return;
+      const next = { ...colVisible };
+      for (const key of Object.keys(DEFAULT_COL_VISIBLE)) {
+        try {
+          const vis = grid.columnOption(key, 'visible');
+          if (typeof vis === 'boolean') next[key] = vis;
+        } catch {
+          /* skip */
+        }
+      }
+      setColVisible(next);
+      persistColumnPrefs(next);
+    }
+  };
+
+  const runUtility = async (id: string) => {
+    if (posted) {
+      toast.message('Posted journals are locked');
+      return;
+    }
+    if (id === 'delete_all') {
+      if (!window.confirm('Delete all lines on this journal entry?')) return;
+      const blank = [
+        blankLine(1, {
+          job: header.job,
+          currRate: header.currRate,
+          rate2: header.rate2,
+        } as Partial<JeLine>),
+      ];
+      blank[0].job = header.job || '';
+      blank[0].currRate = header.currRate;
+      blank[0].rate2 = header.rate2;
+      blank[0].lineDate = header.journalDate || today();
+      blank[0].dueDate = header.journalDate || today();
+      linesRef.current = blank;
+      setLines(blank);
+      setAccInfo(null);
+      toast.success('All lines cleared');
+      return;
+    }
+    if (id === 'insert_other') {
+      setInsertSourceId(null);
+      setInsertOpen(true);
+      return;
+    }
+    toast.message('Deferred — see docs (Omega / closing / exchange / import helpers)');
+  };
+
+  const confirmInsertFromOther = async () => {
+    if (!insertSourceId) {
+      toast.message('Pick a journal entry');
+      return;
+    }
+    try {
+      const res = await apiService.getJournal(insertSourceId);
+      const srcLines = (res.data?.lines || []) as any[];
+      if (!srcLines.length) {
+        toast.message('Source journal has no lines');
+        return;
+      }
+      const start = Math.max(0, ...linesRef.current.map((l) => l.lineNo));
+      const mapped: JeLine[] = srcLines.map((l, i) => ({
+        lineNo: start + i + 1,
+        accountId: l.accountId || '',
+        accountCode: l.accountCode || '',
+        accountName: l.accountName || '',
+        currencyId: l.currencyId || '',
+        currencyCode: l.currencyCode || '',
+        currRate: l.currRate ?? header.currRate,
+        rate2: l.rate2 ?? header.rate2,
+        debit: Number(l.debit) || 0,
+        credit: Number(l.credit) || 0,
+        debitLc: Number(l.debitLc) || 0,
+        creditLc: Number(l.creditLc) || 0,
+        debit2: Number(l.debit2) || 0,
+        credit2: Number(l.credit2) || 0,
+        amount2: Number(l.amount2) || 0,
+        refNo: l.refNo || '',
+        note: l.note || '',
+        job: l.job || header.job || '',
+        contact: l.contact || '',
+        department: l.department || '',
+        dueDate: l.dueDate || header.journalDate || today(),
+        lineDate: header.journalDate || today(),
+      }));
+      for (const l of mapped) {
+        if (l.accountId) {
+          accountCacheRef.current.set(String(l.accountId), {
+            id: String(l.accountId),
+            code: l.accountCode,
+            name: l.accountName,
+          } as Account);
+        }
+      }
+      const keep = linesRef.current.filter((l) => !isJeLineEmpty(l));
+      const next = [...keep, ...mapped];
+      linesRef.current = next;
+      setLines(next);
+      setInsertOpen(false);
+      toast.success(`Inserted ${mapped.length} line(s)`);
+    } catch (e: any) {
+      toast.error(e.message || 'Insert failed');
+    }
+  };
+
+  const openAccWindow = () => {
+    const code = accInfo?.code;
+    addTab({
+      title: code ? `Accounts · ${code}` : 'Accounts',
+      path: '/accounts',
+      component: <AccountsPage />,
+      closable: true,
+    });
+  };
+
+  const infoRow = (k: string, v: ReactNode) => (
+    <div className="flex items-baseline gap-2 text-[11px] leading-tight">
+      <span className="w-16 shrink-0 text-slate-500">{k}</span>
+      <span className="min-w-0 truncate font-medium text-brand-ink">{v || '—'}</span>
+    </div>
+  );
+
   if (mode === 'form') {
     return (
       <div className="atlas-so-host">
-      <div className="atlas-so-form">
-        <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
-          <div className="flex flex-col gap-0.5">
-            <div className="atlas-so-section-label">Document</div>
-            {isMulti
-              ? field(
-                  'Control',
-                  <SelectBox
-                    dataSource={accountStore}
-                    value={header.controlAccountId || null}
-                    valueExpr="id"
-                    displayExpr={accountDisplay}
-                    searchEnabled
-                    searchTimeout={200}
-                    showClearButton
-                    placeholder="Select control account…"
-                    stylingMode="outlined"
-                    height={24}
+        <div className="atlas-so-form">
+          <div className="atlas-so-header grid grid-cols-12 gap-x-3 gap-y-1 border-b border-slate-200 px-3 py-2">
+            <div className="col-span-3 flex flex-col gap-0.5">
+              <div className="atlas-so-section-label">Document</div>
+              {isMulti
+                ? field(
+                    'Control',
+                    <SelectBox
+                      dataSource={accountStore}
+                      value={header.controlAccountId || null}
+                      valueExpr="id"
+                      displayExpr={accountDisplay}
+                      searchEnabled
+                      searchTimeout={200}
+                      showClearButton
+                      placeholder="Select control account…"
+                      stylingMode="outlined"
+                      height={H}
+                      onValueChanged={(e) => {
+                        const id = e.value || '';
+                        setField('controlAccountId', id);
+                        if (!id) {
+                          setField('controlAccountCode', '');
+                          setField('controlAccountName', '');
+                          return;
+                        }
+                        void apiService.getAccount(String(id)).then((r) => {
+                          setHeader((h) => ({
+                            ...h,
+                            controlAccountId: r.data.id,
+                            controlAccountCode: r.data.code,
+                            controlAccountName: r.data.name,
+                          }));
+                        });
+                      }}
+                    />
+                  )
+                : null}
+              {field(
+                'Date',
+                <DateBox
+                  value={header.journalDate}
+                  height={H}
+                  displayFormat="dd/MM/yyyy"
+                  stylingMode="outlined"
+                  openOnFieldClick
+                  onValueChanged={(e) => setField('journalDate', e.value ? todayFrom(e.value) : '')}
+                />
+              )}
+              {field('Type', <TextBox value={label} height={H} stylingMode="outlined" readOnly />)}
+              {field(
+                'No',
+                <TextBox
+                  value={header.docNo}
+                  height={H}
+                  stylingMode="outlined"
+                  onValueChanged={(e) => setField('docNo', e.value || '')}
+                />
+              )}
+              {field(
+                'Job',
+                <SelectBox
+                  dataSource={jobStore}
+                  value={header.job || null}
+                  valueExpr="id"
+                  displayExpr={(r: any) => (r?.name ? `${r.id} — ${r.name}` : r?.id || '')}
+                  searchEnabled
+                  showClearButton
+                  stylingMode="outlined"
+                  height={H}
+                  onValueChanged={(e) => setField('job', e.value || '')}
+                />
+              )}
+              {field(
+                'Transaction',
+                <SelectBox
+                  dataSource={txnStore}
+                  value={header.transactionType || 'ALL'}
+                  valueExpr="id"
+                  displayExpr={(r: any) => r?.name || r?.id || ''}
+                  searchEnabled
+                  stylingMode="outlined"
+                  height={H}
+                  onValueChanged={(e) => setField('transactionType', e.value || 'ALL')}
+                />
+              )}
+              {field(
+                'Curr 2',
+                <SelectBox
+                  dataSource={currencies}
+                  value={header.currency2Id || null}
+                  valueExpr="id"
+                  displayExpr={(c: Currency) =>
+                    c ? `${c.code}${c.exchangeRate != null ? ` · ${c.exchangeRate}` : ''}` : ''
+                  }
+                  searchEnabled
+                  showClearButton
+                  stylingMode="outlined"
+                  height={H}
+                  onValueChanged={(e) => {
+                    const id = e.value || '';
+                    const cur = currencies.find((c) => c.id === id);
+                    setHeader((h) => ({
+                      ...h,
+                      currency2Id: id,
+                      currRate: cur?.exchangeRate != null ? Number(cur.exchangeRate) : h.currRate,
+                      rate2:
+                        cur?.secondaryRate != null
+                          ? Number(cur.secondaryRate)
+                          : cur?.exchangeRate != null
+                            ? Number(cur.exchangeRate)
+                            : h.rate2,
+                    }));
+                  }}
+                />
+              )}
+            </div>
+
+            <div className="col-span-5 flex flex-col gap-1 pt-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1.5 text-[12px] font-semibold text-rose-700">
+                  <CheckBox
+                    value={header.autoExchange}
                     onValueChanged={(e) => {
-                      const id = e.value || '';
-                      setField('controlAccountId', id);
-                      if (!id) {
-                        setField('controlAccountCode', '');
-                        setField('controlAccountName', '');
-                        return;
+                      const on = Boolean(e.value);
+                      setField('autoExchange', on);
+                      if (on) {
+                        setLines((prev) => {
+                          const next = prev.map((l) => recomputeLine(l, {}, true));
+                          linesRef.current = next;
+                          return next;
+                        });
                       }
-                      void apiService.getAccount(String(id)).then((r) => {
-                        setHeader((h) => ({
-                          ...h,
-                          controlAccountId: r.data.id,
-                          controlAccountCode: r.data.code,
-                          controlAccountName: r.data.name,
-                        }));
-                      });
                     }}
                   />
+                  Auto Exchange
+                </label>
+                <div
+                  className={cn(
+                    'min-h-[28px] min-w-[160px] flex-1 rounded border px-2 py-1 text-[12px] font-semibold',
+                    posted
+                      ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
+                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                  )}
+                >
+                  {posted ? 'Posted to statement' : header.status || 'draft'}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {field(
+                  'Rate',
+                  <NumberBox
+                    value={header.currRate ?? undefined}
+                    height={H}
+                    stylingMode="outlined"
+                    format="#,##0.####"
+                    onValueChanged={(e) => setField('currRate', e.value ?? null)}
+                  />
+                )}
+                {field(
+                  'Rate 2',
+                  <NumberBox
+                    value={header.rate2 ?? undefined}
+                    height={H}
+                    stylingMode="outlined"
+                    format="#,##0.####"
+                    onValueChanged={(e) => setField('rate2', e.value ?? null)}
+                  />
+                )}
+              </div>
+              {isMulti ? (
+                field(
+                  'Control name',
+                  <TextBox
+                    value={
+                      header.controlAccountCode
+                        ? `${header.controlAccountCode}${
+                            header.controlAccountName ? ` — ${header.controlAccountName}` : ''
+                          }`
+                        : ''
+                    }
+                    height={H}
+                    stylingMode="outlined"
+                    readOnly
+                  />
                 )
-              : null}
-            {field(
-              'No',
-              <TextBox
-                value={header.docNo}
-                height={24}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('docNo', e.value || '')}
-              />
-            )}
-            {field(
-              'Date',
-              <DateBox
-                value={header.journalDate}
-                height={24}
-                displayFormat="dd/MM/yyyy"
-                stylingMode="outlined"
-                openOnFieldClick
-                onValueChanged={(e) => setField('journalDate', e.value ? todayFrom(e.value) : '')}
-              />
-            )}
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <div className="atlas-so-section-label">{isMulti ? 'Control party' : 'Ledger'}</div>
-            {isMulti ? (
-              field(
-                'Name',
-                <TextBox
-                  value={
-                    header.controlAccountCode
-                      ? `${header.controlAccountCode}${header.controlAccountName ? ` — ${header.controlAccountName}` : ''}`
-                      : ''
-                  }
-                  height={24}
-                  stylingMode="outlined"
-                  readOnly
-                />
-              )
-            ) : (
-              field(
-                'Type',
-                <TextBox value="General ledger" height={24} stylingMode="outlined" readOnly />
-              )
-            )}
-          </div>
-          <div />
-        </div>
+              ) : null}
+            </div>
 
-        <div className="atlas-so-body">
-          <DataGrid
-            dataSource={lines}
-            keyExpr="lineNo"
-            height="100%"
-            width="100%"
-            showBorders
-            columnAutoWidth={false}
-            repaintChangesOnly
-            keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'column' }}
-            onEditorPreparing={(e) => {
-              prepareLinesFilterEditors(e);
-              attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
-            }}
-            onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
-            onRowUpdated={(e) => {
-              setLines((prev) => {
-                const next = prev.map((l) => (l.lineNo === e.data.lineNo ? e.data : l));
-                linesRef.current = next;
-                return next;
-              });
-            }}
-            onRowInserted={(e) => {
-              const nextNo = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
-              setLines((prev) => {
-                const next = [...prev, { ...blankLine(nextNo), ...e.data, lineNo: nextNo }];
-                linesRef.current = next;
-                return next;
-              });
-            }}
-            onRowRemoving={(e) => {
-              e.cancel = lineDeleteCancelFlag(isGlLineEmpty(e.data));
-            }}
-            onRowRemoved={(e) =>
-              setLines((prev) => {
-                const next = prev.filter((l) => l.lineNo !== e.data.lineNo);
-                const out = next.length ? next : [blankLine(1)];
-                linesRef.current = out;
-                return out;
-              })
-            }
-          >
-            <AtlasSoLinesFilter />
-            <Editing
-              mode="cell"
-              allowUpdating={!posted}
-              allowAdding={false}
-              allowDeleting={!posted}
-              useIcons
-              confirmDelete={false}
-              newRowPosition="last"
-              selectTextOnEditStart={false}
-            />
-            <Column
-              dataField="accountId"
-              caption="Account"
-              minWidth={240}
-              calculateDisplayValue={glLineDisplayValue}
-              selectedFilterOperation="contains"
-              filterOperations={['contains', 'startswith', '=']}
-              calculateFilterExpression={(filterValue: string, selectedFilterOperation?: string) => {
-                if (filterValue == null || filterValue === '') return null;
-                const op = selectedFilterOperation || 'contains';
-                return [
-                  ['accountCode', op, filterValue],
-                  'or',
-                  ['accountName', op, filterValue],
-                ];
+            <div className="col-span-4 rounded border border-slate-200 bg-slate-50/80 px-2.5 py-1.5">
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Acc Info
+              </div>
+              {infoRow('Acc #', accInfo?.code)}
+              {infoRow('Account', accInfo?.name)}
+              {infoRow('Currency', accInfo?.currency)}
+              {infoRow(
+                'Balance',
+                accInfo?.balance != null ? accInfo.balance.toLocaleString(undefined, { maximumFractionDigits: 2 }) : null
+              )}
+              {infoRow('Default bank', accInfo?.defaultBank)}
+            </div>
+          </div>
+
+          <div className="atlas-so-body">
+            {colsReady ? (
+            <DataGrid
+              ref={linesGridRef}
+              dataSource={lines}
+              keyExpr="lineNo"
+              height="100%"
+              width="100%"
+              showBorders
+              columnAutoWidth={false}
+              repaintChangesOnly
+              focusedRowEnabled
+              keyboardNavigation={{
+                editOnKeyPress: true,
+                enterKeyAction: 'moveFocus',
+                enterKeyDirection: 'column',
               }}
-              headerCellRender={() =>
-                atlasSoAddLineHeader('Account', () => void appendLine(), {
-                  disabled: posted,
-                  title: 'Add line',
+              onEditorPreparing={(e) => {
+                prepareLinesFilterEditors(e);
+                attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+              }}
+              onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
+              onFocusedRowChanged={(e) => {
+                const row = e.row?.data as JeLine | undefined;
+                if (row?.accountId) {
+                  void refreshAccInfo(accountCacheRef.current.get(String(row.accountId)));
+                }
+              }}
+              onOptionChanged={onLinesOptionChanged}
+              onRowUpdated={(e) => {
+                setLines((prev) => {
+                  const next = prev.map((l) =>
+                    l.lineNo === e.data.lineNo
+                      ? recomputeLine(e.data as JeLine, {}, headerRef.current.autoExchange)
+                      : l
+                  );
+                  linesRef.current = next;
+                  return next;
+                });
+              }}
+              onRowInserted={(e) => {
+                const nextNo = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
+                setLines((prev) => {
+                  const next = [
+                    ...prev,
+                    recomputeLine(
+                      { ...blankLine(nextNo), ...(e.data as JeLine), lineNo: nextNo },
+                      {},
+                      headerRef.current.autoExchange
+                    ),
+                  ];
+                  linesRef.current = next;
+                  return next;
+                });
+              }}
+              onRowRemoving={(e) => {
+                e.cancel = lineDeleteCancelFlag(isJeLineEmpty(e.data as JeLine));
+              }}
+              onRowRemoved={(e) =>
+                setLines((prev) => {
+                  const next = prev.filter((l) => l.lineNo !== e.data.lineNo);
+                  const out = next.length
+                    ? next
+                    : [
+                        blankLine(1, {
+                          job: headerRef.current.job,
+                          currRate: headerRef.current.currRate,
+                          rate2: headerRef.current.rate2,
+                        } as Partial<JeLine>),
+                      ];
+                  if (out.length === 1 && isJeLineEmpty(out[0])) {
+                    out[0].job = headerRef.current.job || '';
+                    out[0].currRate = headerRef.current.currRate;
+                    out[0].rate2 = headerRef.current.rate2;
+                  }
+                  linesRef.current = out;
+                  return out;
                 })
               }
-              setCellValue={(rowData, value) =>
-                applyAccountToLine(rowData as Record<string, unknown>, value)
-              }
             >
-              <Lookup
-                dataSource={accountStore}
-                valueExpr="id"
-                displayExpr={accountDisplay}
-                searchEnabled
-                searchExpr={['code', 'name']}
-                showClearButton
-                allowClearing
+              <Toolbar>
+                <GridItem name="columnChooserButton" location="after" />
+              </Toolbar>
+              <ColumnChooser enabled mode="select" height={360} title="Columns" />
+              <AtlasSoLinesFilter />
+              <Editing
+                mode="cell"
+                allowUpdating={!posted}
+                allowAdding={false}
+                allowDeleting={!posted}
+                useIcons
+                confirmDelete={false}
+                newRowPosition="last"
+                selectTextOnEditStart={false}
               />
-            </Column>
-            <Column dataField="accountCode" caption="Code" visible={false} allowEditing={false} />
-            <Column dataField="accountName" caption="Name" visible={false} allowEditing={false} />
-            {docType !== 'multi_credit' ? (
-              <Column dataField="debit" caption="Debit" dataType="number" width={96} format="#,##0.00" />
-            ) : null}
-            {docType !== 'multi_debit' ? (
-              <Column dataField="credit" caption="Credit" dataType="number" width={96} format="#,##0.00" />
-            ) : null}
-            <Column dataField="note" caption="Note" minWidth={140} />
-          </DataGrid>
+              <Column
+                dataField="accountId"
+                caption="Acc #"
+                minWidth={200}
+                visible={colOn('accountId')}
+                calculateDisplayValue={glLineDisplayValue}
+                selectedFilterOperation="contains"
+                filterOperations={['contains', 'startswith', '=']}
+                calculateFilterExpression={(filterValue: string, selectedFilterOperation?: string) => {
+                  if (filterValue == null || filterValue === '') return null;
+                  const op = selectedFilterOperation || 'contains';
+                  return [
+                    ['accountCode', op, filterValue],
+                    'or',
+                    ['accountName', op, filterValue],
+                  ];
+                }}
+                headerCellRender={() =>
+                  atlasSoAddLineHeader('Acc #', () => void appendLine(), {
+                    disabled: posted,
+                    title: 'Add line',
+                  })
+                }
+                setCellValue={(rowData, value) =>
+                  applyAccountToLine(rowData as Record<string, unknown>, value)
+                }
+              >
+                <Lookup
+                  dataSource={accountStore}
+                  valueExpr="id"
+                  displayExpr={accountDisplay}
+                  searchEnabled
+                  searchExpr={['code', 'name']}
+                  showClearButton
+                  allowClearing
+                />
+              </Column>
+              <Column dataField="accountCode" caption="Code" visible={false} allowEditing={false} />
+              <Column
+                dataField="accountName"
+                caption="Name"
+                minWidth={140}
+                allowEditing={false}
+                visible={colOn('accountId')}
+              />
+              <Column dataField="currencyId" caption="Currency Id" visible={false} />
+              <Column dataField="currencyCode" caption="Cur" width={70} visible={colOn('currencyCode')}>
+                <Lookup
+                  dataSource={currencies}
+                  valueExpr="code"
+                  displayExpr="code"
+                  allowClearing
+                />
+              </Column>
+              <Column dataField="note" caption="Note" minWidth={140} visible={colOn('note')} />
+              <Column dataField="refNo" caption="REF" width={90} visible={colOn('refNo')} />
+              {docType !== 'multi_credit' ? (
+                <Column
+                  dataField="debit"
+                  caption="Debit"
+                  dataType="number"
+                  width={96}
+                  format="#,##0.00"
+                  visible={colOn('debit')}
+                  setCellValue={(rowData, value) => {
+                    const rd = rowData as JeLine;
+                    Object.assign(
+                      rd,
+                      recomputeLine(
+                        rd,
+                        { debit: Number(value) || 0 },
+                        headerRef.current.autoExchange
+                      )
+                    );
+                  }}
+                />
+              ) : null}
+              {docType !== 'multi_debit' ? (
+                <Column
+                  dataField="credit"
+                  caption="Credit"
+                  dataType="number"
+                  width={96}
+                  format="#,##0.00"
+                  visible={colOn('credit')}
+                  setCellValue={(rowData, value) => {
+                    const rd = rowData as JeLine;
+                    Object.assign(
+                      rd,
+                      recomputeLine(
+                        rd,
+                        { credit: Number(value) || 0 },
+                        headerRef.current.autoExchange
+                      )
+                    );
+                  }}
+                />
+              ) : null}
+              <Column
+                dataField="debitLc"
+                caption="Debit LC"
+                dataType="number"
+                width={100}
+                format="#,##0.00"
+                allowEditing={!header.autoExchange}
+                visible={colOn('debitLc')}
+              />
+              <Column
+                dataField="creditLc"
+                caption="Credit LC"
+                dataType="number"
+                width={100}
+                format="#,##0.00"
+                allowEditing={!header.autoExchange}
+                visible={colOn('creditLc')}
+              />
+              <Column
+                dataField="debit2"
+                caption="Debit 2"
+                dataType="number"
+                width={96}
+                format="#,##0.00"
+                allowEditing={!header.autoExchange}
+                visible={colOn('debit2')}
+              />
+              <Column
+                dataField="credit2"
+                caption="Credit 2"
+                dataType="number"
+                width={96}
+                format="#,##0.00"
+                allowEditing={!header.autoExchange}
+                visible={colOn('credit2')}
+              />
+              <Column dataField="job" caption="Job" width={100} visible={colOn('job')}>
+                <Lookup
+                  dataSource={jobStore}
+                  valueExpr="id"
+                  displayExpr={(r: any) => r?.id || ''}
+                  allowClearing
+                />
+              </Column>
+              <Column dataField="department" caption="Depart" width={100} visible={colOn('department')}>
+                <Lookup
+                  dataSource={departStore}
+                  valueExpr="id"
+                  displayExpr={(r: any) => r?.id || ''}
+                  allowClearing
+                />
+              </Column>
+              <Column dataField="contact" caption="Contact" width={110} visible={colOn('contact')}>
+                <Lookup
+                  dataSource={contactStore}
+                  valueExpr="id"
+                  displayExpr={(r: any) => r?.id || ''}
+                  allowClearing
+                />
+              </Column>
+              <Column
+                dataField="dueDate"
+                caption="Due"
+                dataType="date"
+                width={100}
+                format="dd/MM/yyyy"
+                visible={colOn('dueDate')}
+              />
+              <Column
+                dataField="currRate"
+                caption="Rate"
+                dataType="number"
+                width={80}
+                format="#,##0.####"
+                visible={colOn('currRate')}
+                setCellValue={(rowData, value) => {
+                  const rd = rowData as JeLine;
+                  Object.assign(
+                    rd,
+                    recomputeLine(
+                      rd,
+                      { currRate: value == null ? null : Number(value) },
+                      headerRef.current.autoExchange
+                    )
+                  );
+                }}
+              />
+              <Column
+                dataField="rate2"
+                caption="Rate2"
+                dataType="number"
+                width={80}
+                format="#,##0.####"
+                visible={colOn('rate2')}
+                setCellValue={(rowData, value) => {
+                  const rd = rowData as JeLine;
+                  Object.assign(
+                    rd,
+                    recomputeLine(
+                      rd,
+                      { rate2: value == null ? null : Number(value) },
+                      headerRef.current.autoExchange
+                    )
+                  );
+                }}
+              />
+              <Column
+                dataField="lineDate"
+                caption="Date"
+                dataType="date"
+                width={100}
+                format="dd/MM/yyyy"
+                visible={colOn('lineDate')}
+              />
+              <Column
+                dataField="amount2"
+                caption="Amount 2"
+                dataType="number"
+                width={100}
+                format="#,##0.00"
+                allowEditing={!header.autoExchange}
+                visible={colOn('amount2')}
+              />
+            </DataGrid>
+            ) : (
+              <div className="flex h-full items-center justify-center text-xs text-slate-500">
+                Loading columns…
+              </div>
+            )}
+          </div>
+
+          <div className="atlas-so-footer atlas-so-footer-dense">
+            <div className="atlas-so-footer-note flex flex-col gap-1">
+              <DropDownButton
+                text="Utilities"
+                icon="preferences"
+                stylingMode="outlined"
+                dropDownOptions={{ width: 280 }}
+                items={[...UTILITIES]}
+                keyExpr="id"
+                displayExpr="text"
+                onItemClick={(e) => {
+                  const id = String(e.itemData?.id || '');
+                  if (e.itemData?.disabled) {
+                    toast.message('Deferred — see docs');
+                    return;
+                  }
+                  void runUtility(id);
+                }}
+              />
+              <label className="atlas-so-footer-note-field">
+                <span className="atlas-so-footer-note-label">Note:</span>
+                <TextArea
+                  value={header.note}
+                  height={40}
+                  minHeight={40}
+                  stylingMode="outlined"
+                  autoResizeEnabled={false}
+                  onValueChanged={(e) => setField('note', e.value || '')}
+                />
+              </label>
+            </div>
+            <div className="atlas-so-footer-mid">
+              <span
+                className={cn(
+                  'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                  posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
+                )}
+              >
+                {posted ? 'Posted' : header.status || 'draft'}
+              </span>
+              <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
+            </div>
+            <div className="atlas-so-footer-cluster">
+              <div className="atlas-so-footer-buttons">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('list');
+                    setEditingId(null);
+                  }}
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={openAccWindow}
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                  title="Open Accounts"
+                >
+                  Acc Window
+                </button>
+                {(() => {
+                  const isNew = !editingId;
+                  const canSave = !posted && (isNew ? canCreate : canEdit) && canPost;
+                  if (!canSave && !posted) return null;
+                  return (
+                    <button
+                      type="button"
+                      disabled={saving || posting || posted || !canSave}
+                      onClick={() => void save()}
+                      className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                      title="Save and post to account statement"
+                    >
+                      {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
+                    </button>
+                  );
+                })()}
+              </div>
+              <div className="atlas-so-totals atlas-so-totals-table">
+                <span className="k">Debit</span>
+                <span className="tabular-nums v">{sumD.toFixed(3)}</span>
+                <span className="k">Credit</span>
+                <span className="tabular-nums v">{sumC.toFixed(3)}</span>
+                <span className="k">Debit LC</span>
+                <span className="tabular-nums v">{sumDLc.toFixed(3)}</span>
+                <span className="k">Credit LC</span>
+                <span className="tabular-nums v">{sumCLc.toFixed(3)}</span>
+                <span className="k net">Diff</span>
+                <span
+                  className={cn(
+                    'tabular-nums v net',
+                    Math.abs(sumD - sumC) > 0.001 && !isMulti ? 'text-red-600' : ''
+                  )}
+                >
+                  {(sumD - sumC).toFixed(3)}
+                  {isMulti ? ' +c' : ''}
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="atlas-so-footer atlas-so-footer-dense">
-          <div className="atlas-so-footer-note">
-            <label className="atlas-so-footer-note-field">
-              <span className="atlas-so-footer-note-label">Note:</span>
-              <TextArea
-                value={header.note}
-                height={44}
-                minHeight={44}
-                stylingMode="outlined"
-                autoResizeEnabled={false}
-                onValueChanged={(e) => setField('note', e.value || '')}
-              />
-            </label>
-          </div>
-          <div className="atlas-so-footer-mid">
-            <span
-              className={cn(
-                'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-                posted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'
-              )}
-            >
-              {posted ? 'Posted' : header.status || 'draft'}
-            </span>
-            <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
-            {header.controlAccountCode ? (
-              <span className="max-w-[140px] truncate text-[11px] text-slate-600">{header.controlAccountCode}</span>
-            ) : null}
-          </div>
-          <div className="atlas-so-footer-cluster">
-            <div className="atlas-so-footer-buttons">
+        <DxPopup
+          visible={insertOpen}
+          onHiding={() => setInsertOpen(false)}
+          showTitle
+          title="Insert From Other Journal Entry"
+          width={420}
+          height="auto"
+          dragEnabled
+        >
+          <div className="flex flex-col gap-3 p-3">
+            <SelectBox
+              dataSource={rows.filter((r) => r.id !== editingId)}
+              value={insertSourceId}
+              valueExpr="id"
+              displayExpr={(r: any) =>
+                r ? `${r.docNo || r.id.slice(0, 8)} · ${r.journalDate || ''} · ${r.note || ''}`.trim() : ''
+              }
+              searchEnabled
+              stylingMode="outlined"
+              placeholder="Select journal…"
+              onValueChanged={(e) => setInsertSourceId(e.value || null)}
+            />
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setMode('list');
-                  setEditingId(null);
-                }}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
+                onClick={() => setInsertOpen(false)}
               >
                 Cancel
               </button>
-              {(() => {
-                const isNew = !editingId;
-                const canSave =
-                  !posted && (isNew ? canCreate : canEdit) && canPost;
-                if (!canSave && !posted) return null;
-                return (
-                  <button
-                    type="button"
-                    disabled={saving || posting || posted || !canSave}
-                    onClick={() => void save()}
-                    className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
-                    title="Save and post to account statement"
-                  >
-                    {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
-                  </button>
-                );
-              })()}
-            </div>
-            <div className="atlas-so-totals atlas-so-totals-table">
-              <span className="k">Debit</span>
-              <span className="tabular-nums v">{sumD.toFixed(3)}</span>
-              <span className="k">Credit</span>
-              <span className="tabular-nums v">{sumC.toFixed(3)}</span>
-              <span className="k net">Diff</span>
-              <span
-                className={cn(
-                  'tabular-nums v net',
-                  Math.abs(sumD - sumC) > 0.001 && !isMulti ? 'text-red-600' : ''
-                )}
+              <button
+                type="button"
+                className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white"
+                onClick={() => void confirmInsertFromOther()}
               >
-                {(sumD - sumC).toFixed(3)}
-                {isMulti ? ' +c' : ''}
-              </span>
+                Insert lines
+              </button>
             </div>
           </div>
-        </div>
-      </div>
+        </DxPopup>
       </div>
     );
   }
@@ -717,6 +1663,8 @@ export function JournalsPage({
             <Column dataField="docNo" caption="No" width={120} />
             <Column dataField="journalDate" caption="Date" dataType="date" width={100} />
             <Column dataField="status" caption="Status" width={90} />
+            <Column dataField="job" caption="Job" width={90} />
+            <Column dataField="transactionType" caption="Txn" width={70} />
             <Column dataField="controlAccountCode" caption="Control" width={110} />
             <Column dataField="note" caption="Note" />
             <Column type="buttons" width={88} fixed={pinned} fixedPosition="right" caption="Actions">

@@ -20,6 +20,24 @@ function n(v: unknown, f = 0) {
 function round4(x: number) {
   return Math.round(x * 10000) / 10000;
 }
+function round6(x: number) {
+  return Math.round(x * 1000000) / 1000000;
+}
+function strOrNull(v: unknown) {
+  const s = String(v ?? '').trim();
+  return s || null;
+}
+
+async function ensureColumn(table: string, column: string, ddlFragment: string) {
+  const row = await executeQuerySingle<{ c: number }>(
+    `SELECT COUNT(*) AS c FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column]
+  );
+  if (!row || Number(row.c) === 0) {
+    await executeQuery(`ALTER TABLE \`${table}\` ADD COLUMN ${ddlFragment}`);
+  }
+}
 
 function mapLine(row: any) {
   return {
@@ -28,9 +46,24 @@ function mapLine(row: any) {
     accountId: row.account_id,
     accountCode: row.account_code,
     accountName: row.account_name || null,
+    currencyId: row.currency_id || null,
+    currencyCode: row.currency_code || null,
+    currRate: row.curr_rate != null ? n(row.curr_rate) : null,
+    rate2: row.rate2 != null ? n(row.rate2) : null,
     debit: n(row.debit),
     credit: n(row.credit),
+    debitLc: row.debit_lc != null ? n(row.debit_lc) : null,
+    creditLc: row.credit_lc != null ? n(row.credit_lc) : null,
+    debit2: row.debit2 != null ? n(row.debit2) : null,
+    credit2: row.credit2 != null ? n(row.credit2) : null,
+    amount2: row.amount2 != null ? n(row.amount2) : null,
+    refNo: row.ref_no || null,
     note: row.note || null,
+    job: row.job || null,
+    contact: row.contact || null,
+    department: row.department || null,
+    dueDate: row.due_date || null,
+    lineDate: row.line_date || null,
   };
 }
 
@@ -44,7 +77,15 @@ function mapHeader(row: any, lines?: any[]) {
     journalDate: row.journal_date || null,
     controlAccountId: row.control_account_id || null,
     controlAccountCode: row.control_account_code || null,
+    controlAccountName: row.control_account_name || null,
     note: row.note || null,
+    job: row.job || null,
+    transactionType: row.transaction_type || 'ALL',
+    currency2Id: row.currency2_id || null,
+    currency2Code: row.currency2_code || null,
+    autoExchange: row.auto_exchange == null ? true : Boolean(Number(row.auto_exchange)),
+    currRate: row.curr_rate != null ? n(row.curr_rate) : null,
+    rate2: row.rate2 != null ? n(row.rate2) : null,
     postedJournalId: row.posted_journal_id != null ? String(row.posted_journal_id) : null,
     postedAt: row.posted_at || null,
     postedBy: row.posted_by || null,
@@ -87,6 +128,64 @@ export async function ensureJournalsSchema() {
       INDEX idx_gjl_j (journal_id, line_no)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  // Header: Minerva JOURNAL-ish + form chrome (Job / YESNO / Curr2 / Auto Exchange / rates).
+  await ensureColumn('gl_journals', 'job', 'job VARCHAR(64) NULL AFTER note');
+  await ensureColumn(
+    'gl_journals',
+    'transaction_type',
+    "transaction_type VARCHAR(16) NULL DEFAULT 'ALL' AFTER job"
+  );
+  await ensureColumn(
+    'gl_journals',
+    'currency2_id',
+    'currency2_id VARCHAR(36) NULL AFTER transaction_type'
+  );
+  await ensureColumn(
+    'gl_journals',
+    'auto_exchange',
+    'auto_exchange TINYINT(1) NOT NULL DEFAULT 1 AFTER currency2_id'
+  );
+  await ensureColumn('gl_journals', 'curr_rate', 'curr_rate DECIMAL(18, 8) NULL AFTER auto_exchange');
+  await ensureColumn('gl_journals', 'rate2', 'rate2 DECIMAL(18, 8) NULL AFTER curr_rate');
+
+  // Lines: Minerva SACCOUNT ATYPE 11 fields used on the JE grid.
+  await ensureColumn('gl_journal_lines', 'ref_no', 'ref_no VARCHAR(64) NULL AFTER note');
+  await ensureColumn(
+    'gl_journal_lines',
+    'currency_id',
+    'currency_id VARCHAR(36) NULL AFTER ref_no'
+  );
+  await ensureColumn(
+    'gl_journal_lines',
+    'currency_code',
+    'currency_code VARCHAR(16) NULL AFTER currency_id'
+  );
+  await ensureColumn(
+    'gl_journal_lines',
+    'curr_rate',
+    'curr_rate DECIMAL(18, 8) NULL AFTER currency_code'
+  );
+  await ensureColumn('gl_journal_lines', 'rate2', 'rate2 DECIMAL(18, 8) NULL AFTER curr_rate');
+  await ensureColumn('gl_journal_lines', 'debit_lc', 'debit_lc DECIMAL(18, 4) NULL AFTER rate2');
+  await ensureColumn(
+    'gl_journal_lines',
+    'credit_lc',
+    'credit_lc DECIMAL(18, 4) NULL AFTER debit_lc'
+  );
+  await ensureColumn('gl_journal_lines', 'debit2', 'debit2 DECIMAL(18, 4) NULL AFTER credit_lc');
+  await ensureColumn('gl_journal_lines', 'credit2', 'credit2 DECIMAL(18, 4) NULL AFTER debit2');
+  await ensureColumn('gl_journal_lines', 'amount2', 'amount2 DECIMAL(18, 4) NULL AFTER credit2');
+  await ensureColumn('gl_journal_lines', 'job', 'job VARCHAR(64) NULL AFTER amount2');
+  await ensureColumn('gl_journal_lines', 'contact', 'contact VARCHAR(255) NULL AFTER job');
+  await ensureColumn(
+    'gl_journal_lines',
+    'department',
+    'department VARCHAR(100) NULL AFTER contact'
+  );
+  await ensureColumn('gl_journal_lines', 'due_date', 'due_date DATE NULL AFTER department');
+  await ensureColumn('gl_journal_lines', 'line_date', 'line_date DATE NULL AFTER due_date');
+
   for (const [name, description] of [
     ['journals:read', 'View journals'],
     ['journals:write', 'Create/edit journals'],
@@ -112,9 +211,13 @@ export async function ensureJournalsSchema() {
 }
 
 const SELECT = `
-  SELECT j.*, ctrl.code AS control_account_code
+  SELECT j.*,
+         ctrl.code AS control_account_code,
+         ctrl.name AS control_account_name,
+         c2.code AS currency2_code
   FROM gl_journals j
   LEFT JOIN accounts ctrl ON ctrl.id = j.control_account_id
+  LEFT JOIN currencies c2 ON c2.id = j.currency2_id
 `;
 
 export async function listJournals(opts: { docType?: string | null; limit?: number }) {
@@ -147,7 +250,56 @@ export async function getJournalById(id: string) {
   return mapHeader(rows[0], lines);
 }
 
-async function replaceLines(journalId: string, lines: any[]) {
+function recomputeLineAmounts(line: any, autoExchange: boolean) {
+  const debit = round4(n(line.debit));
+  const credit = round4(n(line.credit));
+  const rate =
+    line.currRate != null && n(line.currRate) > 0
+      ? n(line.currRate)
+      : line.rate2 != null && n(line.rate2) > 0
+        ? n(line.rate2)
+        : 1;
+  const rate2 = line.rate2 != null && n(line.rate2) > 0 ? n(line.rate2) : rate;
+  let debitLc =
+    line.debitLc != null && Number.isFinite(Number(line.debitLc))
+      ? round4(n(line.debitLc))
+      : null;
+  let creditLc =
+    line.creditLc != null && Number.isFinite(Number(line.creditLc))
+      ? round4(n(line.creditLc))
+      : null;
+  let debit2 =
+    line.debit2 != null && Number.isFinite(Number(line.debit2)) ? round4(n(line.debit2)) : null;
+  let credit2 =
+    line.credit2 != null && Number.isFinite(Number(line.credit2)) ? round4(n(line.credit2)) : null;
+  if (autoExchange) {
+    debitLc = round4(debit * rate);
+    creditLc = round4(credit * rate);
+    // Secondary amounts: FC × (rate / rate2) when rate2 present, else FC.
+    const fx2 = rate2 > 0 ? rate / rate2 : 1;
+    debit2 = round4(debit * fx2);
+    credit2 = round4(credit * fx2);
+  } else {
+    if (debitLc == null) debitLc = round4(debit * rate);
+    if (creditLc == null) creditLc = round4(credit * rate);
+    if (debit2 == null) debit2 = debit;
+    if (credit2 == null) credit2 = credit;
+  }
+  const amount2 = round4(n(line.amount2) || debit2 - credit2);
+  return {
+    debit,
+    credit,
+    currRate: round6(rate),
+    rate2: round6(rate2),
+    debitLc,
+    creditLc,
+    debit2,
+    credit2,
+    amount2,
+  };
+}
+
+async function replaceLines(journalId: string, lines: any[], autoExchange: boolean) {
   await executeQuery(`DELETE FROM gl_journal_lines WHERE journal_id = ?`, [journalId]);
   let i = 0;
   for (const line of lines || []) {
@@ -157,18 +309,38 @@ async function replaceLines(journalId: string, lines: any[]) {
       label: 'Line account',
     });
     i += 1;
+    const amounts = recomputeLineAmounts(line, autoExchange);
     await executeQuery(
-      `INSERT INTO gl_journal_lines (id, journal_id, line_no, account_id, account_code, debit, credit, note)
-       VALUES (?,?,?,?,?,?,?,?)`,
+      `INSERT INTO gl_journal_lines (
+        id, journal_id, line_no, account_id, account_code,
+        debit, credit, note, ref_no, currency_id, currency_code,
+        curr_rate, rate2, debit_lc, credit_lc, debit2, credit2, amount2,
+        job, contact, department, due_date, line_date
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         line.id || uuidv4(),
         journalId,
         line.lineNo ?? i,
         acct.id,
         acct.code,
-        round4(n(line.debit)),
-        round4(n(line.credit)),
-        line.note || null,
+        amounts.debit,
+        amounts.credit,
+        strOrNull(line.note),
+        strOrNull(line.refNo),
+        strOrNull(line.currencyId),
+        strOrNull(line.currencyCode),
+        amounts.currRate,
+        amounts.rate2,
+        amounts.debitLc,
+        amounts.creditLc,
+        amounts.debit2,
+        amounts.credit2,
+        amounts.amount2,
+        strOrNull(line.job),
+        strOrNull(line.contact),
+        strOrNull(line.department),
+        toMysqlDate(line.dueDate) || null,
+        toMysqlDate(line.lineDate) || null,
       ]
     );
   }
@@ -190,9 +362,12 @@ export async function createJournal(data: any, createdBy?: string | null) {
         )?.m
       ) || 100000) + 1
     );
+  const autoExchange = data.autoExchange == null ? true : Boolean(data.autoExchange);
   await executeQuery(
-    `INSERT INTO gl_journals (id, doc_type, entry_mode, status, doc_no, journal_date, control_account_id, note, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO gl_journals (
+      id, doc_type, entry_mode, status, doc_no, journal_date, control_account_id, note,
+      job, transaction_type, currency2_id, auto_exchange, curr_rate, rate2, created_by
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       id,
       docType,
@@ -202,10 +377,16 @@ export async function createJournal(data: any, createdBy?: string | null) {
       toMysqlDate(data.journalDate),
       data.controlAccountId || null,
       data.note || null,
+      strOrNull(data.job),
+      strOrNull(data.transactionType) || 'ALL',
+      strOrNull(data.currency2Id),
+      autoExchange ? 1 : 0,
+      data.currRate != null ? n(data.currRate) : null,
+      data.rate2 != null ? n(data.rate2) : null,
       createdBy || null,
     ]
   );
-  await replaceLines(id, data.lines || []);
+  await replaceLines(id, data.lines || [], autoExchange);
   return getJournalById(id);
 }
 
@@ -214,18 +395,35 @@ export async function updateJournal(id: string, data: any) {
   const existing = await getJournalById(id);
   if (!existing) throw Object.assign(new Error('Not found'), { status: 404 });
   if (existing.postedJournalId) throw Object.assign(new Error('Posted journal locked'), { status: 400 });
+  const autoExchange =
+    data.autoExchange != null ? Boolean(data.autoExchange) : Boolean(existing.autoExchange);
   await executeQuery(
-    `UPDATE gl_journals SET status=?, doc_no=?, journal_date=?, control_account_id=?, note=? WHERE id=?`,
+    `UPDATE gl_journals SET
+      status=?, doc_no=?, journal_date=?, control_account_id=?, note=?,
+      job=?, transaction_type=?, currency2_id=?, auto_exchange=?, curr_rate=?, rate2=?
+     WHERE id=?`,
     [
       data.status ?? existing.status,
       data.docNo !== undefined ? data.docNo : existing.docNo,
       data.journalDate !== undefined ? toMysqlDate(data.journalDate) : existing.journalDate,
       data.controlAccountId !== undefined ? data.controlAccountId : existing.controlAccountId,
       data.note !== undefined ? data.note : existing.note,
+      data.job !== undefined ? strOrNull(data.job) : existing.job,
+      data.transactionType !== undefined
+        ? strOrNull(data.transactionType) || 'ALL'
+        : existing.transactionType || 'ALL',
+      data.currency2Id !== undefined ? strOrNull(data.currency2Id) : existing.currency2Id,
+      autoExchange ? 1 : 0,
+      data.currRate !== undefined
+        ? data.currRate != null
+          ? n(data.currRate)
+          : null
+        : existing.currRate,
+      data.rate2 !== undefined ? (data.rate2 != null ? n(data.rate2) : null) : existing.rate2,
       id,
     ]
   );
-  if (data.lines !== undefined) await replaceLines(id, data.lines);
+  if (data.lines !== undefined) await replaceLines(id, data.lines, autoExchange);
   return getJournalById(id);
 }
 
@@ -262,6 +460,9 @@ export async function postGlJournal(id: string, postedBy?: string | null) {
           debit: sumCredit,
           credit: 0,
           note: 'Control',
+          currencyId: null,
+          currRate: j.currRate,
+          rate2: j.rate2,
         },
       ];
     } else if (docType === 'multi_debit' && sumDebit > 0) {
@@ -273,6 +474,9 @@ export async function postGlJournal(id: string, postedBy?: string | null) {
           debit: 0,
           credit: sumDebit,
           note: 'Control',
+          currencyId: null,
+          currRate: j.currRate,
+          rate2: j.rate2,
         },
       ];
     }
@@ -293,13 +497,33 @@ export async function postGlJournal(id: string, postedBy?: string | null) {
     note: j.note,
     note2: `atlas:${docType}:${id}`,
     entryDate: entryDate!,
+    currencyId: j.currency2Id || null,
+    currencyCode: j.currency2Code || null,
+    exchangeRate: j.currRate,
+    exchangeRate2: j.rate2,
     postedBy,
+    jobId: j.job,
+    transactionType: j.transactionType || 'ALL',
     autoNo: j.docNo,
     lines: lines.map((l) => ({
       accountId: l.accountId,
       accountCode: l.accountCode,
       debit: n(l.debit),
       credit: n(l.credit),
+      debitLc: l.debitLc,
+      creditLc: l.creditLc,
+      debit2: l.debit2,
+      credit2: l.credit2,
+      currencyId: l.currencyId,
+      currencyCode: l.currencyCode,
+      exchangeRate: l.currRate,
+      exchangeRate2: l.rate2,
+      jobId: l.job,
+      contactId: l.contact,
+      mgroupId: l.department,
+      valueDate: l.dueDate || undefined,
+      note: l.note,
+      refNo: l.refNo,
     })),
   });
 

@@ -7,11 +7,38 @@ let ensured = false;
 export const ALLOWED_PREF_KEYS = new Set([
   /** Chart of Accounts: hide header/parent (main) accounts. Default true (Minerva-like). */
   'coa_hide_main_accounts',
+  /**
+   * Journal Entry lines grid: which optional columns are visible.
+   * Value shape: { visible: Record<string, boolean> }
+   */
+  'je_line_columns',
 ]);
 
 /** Defaults when no row exists for the user. */
 export const PREF_DEFAULTS: Record<string, unknown> = {
   coa_hide_main_accounts: true,
+  je_line_columns: {
+    visible: {
+      accountId: true,
+      currencyCode: true,
+      note: true,
+      refNo: false,
+      debit: true,
+      credit: true,
+      debitLc: true,
+      creditLc: true,
+      debit2: false,
+      credit2: false,
+      job: false,
+      department: false,
+      contact: false,
+      dueDate: false,
+      currRate: false,
+      rate2: false,
+      lineDate: false,
+      amount2: false,
+    },
+  },
 };
 
 export async function ensureUserPreferencesTable(): Promise<void> {

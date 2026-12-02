@@ -9,7 +9,21 @@ export type MovementLineInput = {
   /** Explicit LC override (Minerva dual-currency: party LC = AMOUNT×CURRVAL, not FC×rate). */
   debitLc?: number | null;
   creditLc?: number | null;
+  /** Minerva DEBIT2 / CREDIT2 (secondary currency amounts). */
+  debit2?: number | null;
+  credit2?: number | null;
   qty?: number | null;
+  /** Per-line overrides (Journal Entry grid). Fall back to journal header when omitted. */
+  currencyId?: string | null;
+  currencyCode?: string | null;
+  exchangeRate?: number | null;
+  exchangeRate2?: number | null;
+  jobId?: string | null;
+  contactId?: string | null;
+  mgroupId?: string | null;
+  valueDate?: string | null;
+  note?: string | null;
+  refNo?: string | null;
 };
 
 export type PostJournalInput = {
@@ -195,50 +209,69 @@ export async function postJournal(input: PostJournalInput): Promise<number> {
     });
     const debit = round4(Number(line.debit) || 0);
     const credit = round4(Number(line.credit) || 0);
+    const lineRate =
+      line.exchangeRate != null && Number(line.exchangeRate) > 0
+        ? Number(line.exchangeRate)
+        : rate;
+    const lineRate2 =
+      line.exchangeRate2 != null && Number(line.exchangeRate2) > 0
+        ? Number(line.exchangeRate2)
+        : rate2;
     const debitLc =
       line.debitLc != null && Number.isFinite(Number(line.debitLc))
         ? round4(Number(line.debitLc))
-        : round4(debit * rate);
+        : round4(debit * lineRate);
     const creditLc =
       line.creditLc != null && Number.isFinite(Number(line.creditLc))
         ? round4(Number(line.creditLc))
-        : round4(credit * rate);
+        : round4(credit * lineRate);
+    const debit2 =
+      line.debit2 != null && Number.isFinite(Number(line.debit2))
+        ? round4(Number(line.debit2))
+        : null;
+    const credit2 =
+      line.credit2 != null && Number.isFinite(Number(line.credit2))
+        ? round4(Number(line.credit2))
+        : null;
+    const lineValueDate = line.valueDate || valueDate;
     await executeQuery(
       `INSERT INTO account_movements (
         id, journal_id, account_id, account_code, entry_date, value_date,
         doc_type, doc_type_label, trans_no, ref_no, note, note2,
         currency_id, currency_code, exchange_rate, exchange_rate2,
-        debit, credit, debit_lc, credit_lc, qty,
+        debit, credit, debit_lc, credit_lc, debit2, credit2, qty,
         posted_by, job_id, contact_id, salesman_id, mgroup_id, transaction_type,
         is_closing, edited, server_at, auto_no
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         nextLineId++,
         journalId,
         line.accountId,
         line.accountCode,
         input.entryDate,
-        valueDate,
+        lineValueDate,
         input.docType,
         label,
         input.transNo || null,
-        input.refNo || null,
-        input.note || null,
+        line.refNo != null ? line.refNo || null : input.refNo || null,
+        line.note != null ? line.note || null : input.note || null,
         input.note2 || null,
-        input.currencyId || null,
-        input.currencyCode || null,
-        rate,
-        rate2,
+        line.currencyId || input.currencyId || null,
+        line.currencyCode || input.currencyCode || null,
+        lineRate,
+        lineRate2,
         debit,
         credit,
         debitLc,
         creditLc,
+        debit2,
+        credit2,
         line.qty != null ? Number(line.qty) : null,
         who,
-        input.jobId || null,
-        input.contactId || null,
+        line.jobId || input.jobId || null,
+        line.contactId || input.contactId || null,
         salesman,
-        mgroup,
+        line.mgroupId || mgroup,
         txnType,
         0,
         null,
