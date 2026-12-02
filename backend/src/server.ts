@@ -38,6 +38,7 @@ import { ensureAccountMovementsTable } from './services/accountMovementService';
 import { ensureJournalLedgerIndexes } from './services/journalLedgerService';
 import { ensureSalesOrdersSchema } from './services/salesOrderService';
 import { ensureStockItemsSchema } from './services/stockItemService';
+import { ensureStockSitePricesSchema } from './services/stockSitePriceService';
 import { ensureStockLedgerSchema } from './services/stockLedgerService';
 import { ensureStockDocumentsSchema } from './services/stockDocumentService';
 import { ensureVouchersSchema } from './services/voucherService';
@@ -115,6 +116,7 @@ async function start() {
   await ensureJournalLedgerIndexes();
   await ensureSalesOrdersSchema();
   await ensureStockItemsSchema();
+  await ensureStockSitePricesSchema();
   await ensureStockLedgerSchema();
   await ensureStockDocumentsSchema();
   await ensureVouchersSchema();

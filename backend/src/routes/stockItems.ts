@@ -14,6 +14,13 @@ import {
   listItemSites,
   listPendingTransfers,
 } from '../services/stockSiteService';
+import {
+  listIntpriceSites,
+  listItemSitePriceHistory,
+  listItemSitePrices,
+  upsertIntpriceSite,
+  upsertItemSitePrice,
+} from '../services/stockSitePriceService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
@@ -124,6 +131,117 @@ router.get(
     await assertStockItemCodeInScope(req.access, code);
     const data = await listPendingTransfers(code, req.query.limit ? Number(req.query.limit) : 200);
     res.json({ success: true, data });
+  })
+);
+
+router.get(
+  '/intprice-sites',
+  requirePermission(...STOCK_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const activeOnly = String(req.query.activeOnly ?? '1') !== '0';
+    let rows = await listIntpriceSites({ activeOnly });
+    if (req.access) {
+      const allowed = await resolveSiteScopeCodes(req.access);
+      if (allowed !== null) {
+        rows = allowed.size ? rows.filter((r) => allowed.has(r.siteCode)) : [];
+      }
+    }
+    res.json({ success: true, data: rows });
+  })
+);
+
+router.post(
+  '/intprice-sites',
+  requirePermission(...STOCK_WRITE),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const id = await upsertIntpriceSite({
+      siteCode: req.body?.siteCode,
+      siteName: req.body?.siteName,
+      isActive: req.body?.isActive,
+      sortOrder: req.body?.sortOrder,
+      source: req.body?.source || 'atlas',
+    });
+    await writeAuditLog({
+      userId: req.user?.id,
+      username: req.user?.username,
+      action: 'upsert',
+      actionCategory: 'stock',
+      entityType: 'stock_intprice_site',
+      entityId: id,
+      entityReference: req.body?.siteCode,
+      page: 'stock',
+      newValue: req.body,
+    });
+    res.status(201).json({ success: true, data: { id } });
+  })
+);
+
+router.get(
+  '/by-code/:code/site-prices',
+  requirePermission(...STOCK_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const code = decodeURIComponent(req.params.code);
+    await assertStockItemCodeInScope(req.access, code);
+    const allowedSiteCodes = req.access ? await resolveSiteScopeCodes(req.access) : null;
+    res.json({
+      success: true,
+      data: await listItemSitePrices(code, { allowedSiteCodes }),
+    });
+  })
+);
+
+router.put(
+  '/by-code/:code/site-prices/:siteCode',
+  requirePermission(...STOCK_WRITE),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const code = decodeURIComponent(req.params.code);
+    const siteCode = decodeURIComponent(req.params.siteCode);
+    await assertStockItemCodeInScope(req.access, code);
+    if (req.access) {
+      const allowed = await resolveSiteScopeCodes(req.access);
+      if (allowed !== null && !allowed.has(siteCode)) {
+        res.status(403).json({ success: false, error: 'Site out of scope' });
+        return;
+      }
+    }
+    const row = await upsertItemSitePrice(
+      {
+        itemCode: code,
+        siteCode,
+        price: Number(req.body?.price),
+        note: req.body?.note ?? null,
+        historyNote: req.body?.historyNote ?? null,
+      },
+      { userId: req.user?.id, username: req.user?.username }
+    );
+    await writeAuditLog({
+      userId: req.user?.id,
+      username: req.user?.username,
+      action: 'update',
+      actionCategory: 'stock',
+      entityType: 'stock_site_price',
+      entityId: row?.id,
+      entityReference: `${code}@${siteCode}`,
+      page: 'stock',
+      newValue: { price: req.body?.price, note: req.body?.note },
+    });
+    res.json({ success: true, data: row });
+  })
+);
+
+router.get(
+  '/by-code/:code/site-price-history',
+  requirePermission(...STOCK_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const code = decodeURIComponent(req.params.code);
+    await assertStockItemCodeInScope(req.access, code);
+    const allowedSiteCodes = req.access ? await resolveSiteScopeCodes(req.access) : null;
+    const siteCode = typeof req.query.siteCode === 'string' ? req.query.siteCode : null;
+    const limit = req.query.limit ? Number(req.query.limit) : 500;
+    res.json({
+      success: true,
+      data: await listItemSitePriceHistory(code, { siteCode, limit, allowedSiteCodes }),
+    });
   })
 );
 

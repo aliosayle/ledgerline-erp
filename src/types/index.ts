@@ -184,6 +184,16 @@ export interface StockItem {
   description2?: string | null;
   price?: number | null;
   priceA?: number | null;
+  priceB?: number | null;
+  priceC?: number | null;
+  priceD?: number | null;
+  priceE?: number | null;
+  priceF?: number | null;
+  price1?: number | null;
+  price2?: number | null;
+  price3?: number | null;
+  price4?: number | null;
+  oldPrice?: number | null;
   profitPct?: number | null;
   freeQty: number;
   reserveQty: number;
@@ -206,11 +216,62 @@ export interface StockItem {
   stockType?: string | null;
   masdar?: string | null;
   pack?: number | null;
+  pack1?: number | null;
+  pack2?: number | null;
+  pack3?: number | null;
+  pack4?: number | null;
   barcode?: string | null;
+  barcode2?: string | null;
+  barcode3?: string | null;
+  barcode4?: string | null;
   costUs?: number | null;
   costLc?: number | null;
+  bcostUs?: number | null;
+  bcostLc?: number | null;
+  maxDisc?: number | null;
+  salesDisc?: number | null;
+  purchDisc?: number | null;
+  gweight?: number | null;
+  nweight?: number | null;
+  volume?: number | null;
+  vatRaison?: string | null;
   warehouse?: string | null;
   isActive: boolean;
+}
+
+export interface StockSitePrice {
+  id: string;
+  itemCode: string;
+  siteCode: string;
+  siteName?: string | null;
+  price: number;
+  note?: string | null;
+  updatedByUserId?: string | null;
+  updatedByUsername?: string | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+
+export interface StockSitePriceHistoryEntry {
+  id: string;
+  itemCode: string;
+  siteCode: string;
+  siteName?: string | null;
+  oldPrice: number | null;
+  newPrice: number;
+  changedAt: string;
+  changedByUserId?: string | null;
+  changedByUsername?: string | null;
+  note?: string | null;
+}
+
+export interface StockIntpriceSite {
+  id: string;
+  siteCode: string;
+  siteName: string;
+  isActive: boolean;
+  sortOrder: number;
+  source?: string | null;
 }
 
 export type SalesDocType = 'sales_order' | 'sales_invoice' | 'sales_return';

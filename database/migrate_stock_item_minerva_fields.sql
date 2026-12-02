@@ -1,0 +1,81 @@
+-- ATLAS stock item Minerva-parity fields + per-site INV prices (INTPRICES model)
+-- Applied on API boot via ensureStockItemsSchema / ensureStockSitePricesSchema.
+USE ledgerline_erp;
+
+-- Master tiers / pack prices / barcodes (STOCK practical subset)
+ALTER TABLE stock_items
+  ADD COLUMN IF NOT EXISTS price_b DECIMAL(18, 6) NULL COMMENT 'STOCK.PRICEB' AFTER price_a,
+  ADD COLUMN IF NOT EXISTS price_c DECIMAL(18, 6) NULL COMMENT 'STOCK.PRICEC' AFTER price_b,
+  ADD COLUMN IF NOT EXISTS price_d DECIMAL(18, 6) NULL COMMENT 'STOCK.PRICED' AFTER price_c,
+  ADD COLUMN IF NOT EXISTS price_e DECIMAL(18, 6) NULL COMMENT 'STOCK.PRICEE' AFTER price_d,
+  ADD COLUMN IF NOT EXISTS price_f DECIMAL(18, 6) NULL COMMENT 'STOCK.PRICEF' AFTER price_e,
+  ADD COLUMN IF NOT EXISTS price_1 DECIMAL(18, 6) NULL COMMENT 'STOCK.PRICE1 pack' AFTER price_f,
+  ADD COLUMN IF NOT EXISTS price_2 DECIMAL(18, 6) NULL COMMENT 'STOCK.PRICE2 pack' AFTER price_1,
+  ADD COLUMN IF NOT EXISTS price_3 DECIMAL(18, 6) NULL COMMENT 'STOCK.PRICE3 pack' AFTER price_2,
+  ADD COLUMN IF NOT EXISTS price_4 DECIMAL(18, 6) NULL COMMENT 'STOCK.PRICE4 pack' AFTER price_3,
+  ADD COLUMN IF NOT EXISTS pack_1 DECIMAL(18, 4) NULL COMMENT 'STOCK.PACK1' AFTER pack,
+  ADD COLUMN IF NOT EXISTS pack_2 DECIMAL(18, 4) NULL COMMENT 'STOCK.PACK2' AFTER pack_1,
+  ADD COLUMN IF NOT EXISTS pack_3 DECIMAL(18, 4) NULL COMMENT 'STOCK.PACK3' AFTER pack_2,
+  ADD COLUMN IF NOT EXISTS pack_4 DECIMAL(18, 4) NULL COMMENT 'STOCK.PACK4' AFTER pack_3,
+  ADD COLUMN IF NOT EXISTS barcode_2 VARCHAR(64) NULL COMMENT 'STOCK.BARCODE2' AFTER barcode,
+  ADD COLUMN IF NOT EXISTS barcode_3 VARCHAR(64) NULL COMMENT 'STOCK.BARCODE3' AFTER barcode_2,
+  ADD COLUMN IF NOT EXISTS barcode_4 VARCHAR(64) NULL COMMENT 'STOCK.BARCODE4' AFTER barcode_3,
+  ADD COLUMN IF NOT EXISTS old_price DECIMAL(18, 6) NULL COMMENT 'STOCK.OLDPRICE' AFTER price_4,
+  ADD COLUMN IF NOT EXISTS max_disc DECIMAL(12, 4) NULL COMMENT 'STOCK.MAXDISC',
+  ADD COLUMN IF NOT EXISTS sales_disc DECIMAL(12, 4) NULL COMMENT 'STOCK.SALESDISC',
+  ADD COLUMN IF NOT EXISTS purch_disc DECIMAL(12, 4) NULL COMMENT 'STOCK.PURCHDISC',
+  ADD COLUMN IF NOT EXISTS bcost_us DECIMAL(18, 6) NULL COMMENT 'STOCK.BCOSTUS',
+  ADD COLUMN IF NOT EXISTS bcost_lc DECIMAL(18, 6) NULL COMMENT 'STOCK.BCOSTLC',
+  ADD COLUMN IF NOT EXISTS gweight DECIMAL(18, 4) NULL COMMENT 'STOCK.GWEIGHT',
+  ADD COLUMN IF NOT EXISTS nweight DECIMAL(18, 4) NULL COMMENT 'STOCK.NWEIGHT',
+  ADD COLUMN IF NOT EXISTS volume DECIMAL(18, 4) NULL COMMENT 'STOCK.VOLUME',
+  ADD COLUMN IF NOT EXISTS vat_raison VARCHAR(64) NULL COMMENT 'STOCK.VATRAISON';
+
+-- INTPRICESFIELDS: place/site name ↔ site code (enables INV price per place)
+CREATE TABLE IF NOT EXISTS stock_intprice_sites (
+  id VARCHAR(36) PRIMARY KEY,
+  site_code VARCHAR(64) NOT NULL,
+  site_name VARCHAR(100) NOT NULL COMMENT 'INTPRICES column / INTNAME',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INT NOT NULL DEFAULT 0,
+  source VARCHAR(32) NULL COMMENT 'minerva|atlas',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_sis_site_code (site_code),
+  UNIQUE KEY uq_sis_site_name (site_name),
+  INDEX idx_sis_active_sort (is_active, sort_order, site_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Normalized current site price (INTPRICES wide row → item+site)
+CREATE TABLE IF NOT EXISTS stock_site_prices (
+  id VARCHAR(36) PRIMARY KEY,
+  item_code VARCHAR(64) NOT NULL,
+  site_code VARCHAR(64) NOT NULL,
+  price DECIMAL(18, 6) NOT NULL DEFAULT 0,
+  note VARCHAR(500) NULL,
+  updated_by_user_id VARCHAR(36) NULL,
+  updated_by_username VARCHAR(100) NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_ssp_item_site (item_code, site_code),
+  INDEX idx_ssp_site (site_code),
+  INDEX idx_ssp_item (item_code),
+  CONSTRAINT fk_ssp_item
+    FOREIGN KEY (item_code) REFERENCES stock_items(item_code)
+    ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Append-only price history per site (ATLAS writes; Minerva INTPRICES_OLD is reference-only)
+CREATE TABLE IF NOT EXISTS stock_site_price_history (
+  id VARCHAR(36) PRIMARY KEY,
+  item_code VARCHAR(64) NOT NULL,
+  site_code VARCHAR(64) NOT NULL,
+  old_price DECIMAL(18, 6) NULL,
+  new_price DECIMAL(18, 6) NOT NULL,
+  changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  changed_by_user_id VARCHAR(36) NULL,
+  changed_by_username VARCHAR(100) NULL,
+  note VARCHAR(500) NULL,
+  INDEX idx_ssph_item_site_changed (item_code, site_code, changed_at, id),
+  INDEX idx_ssph_changed_at (changed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

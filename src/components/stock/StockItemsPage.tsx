@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import DataGrid, {
+  Button as GridButton,
   Column,
   Editing,
   Form,
@@ -18,11 +19,12 @@ import DataGrid, {
   Item as GridItem,
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
-import { Item as FormItem, Label, RequiredRule } from 'devextreme-react/form';
+import { Item as FormItem, Label, RequiredRule, EmptyItem, GroupItem } from 'devextreme-react/form';
+import { Popup as DxPopup } from 'devextreme-react/popup';
 import SelectBox from 'devextreme/ui/select_box';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
-import type { StockItem } from '../../types';
+import type { StockItem, StockSitePrice, StockSitePriceHistoryEntry } from '../../types';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -37,6 +39,18 @@ import { subscribeStockOp, subscribeStockOpClose } from '../../lib/stockOpBus';
 import { StockOpModal } from './StockOpModal';
 import type { StockDocType } from './StockDocumentsPage';
 
+function formatPrice(v: number | null | undefined) {
+  if (v == null || Number.isNaN(Number(v))) return '—';
+  return Number(v).toLocaleString(undefined, { maximumFractionDigits: 6 });
+}
+
+function formatChangedAt(v: string | Date | null | undefined) {
+  if (!v) return '—';
+  const d = v instanceof Date ? v : new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  return d.toLocaleString('en-GB', { timeZone: 'Africa/Lagos' });
+}
+
 function remountGridDims(ref: RefObject<DataGridRef | null>) {
   try {
     ref.current?.instance()?.updateDimensions?.();
@@ -48,10 +62,11 @@ function remountGridDims(ref: RefObject<DataGridRef | null>) {
 const LIST_STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
 const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v1';
 const SITES_STORAGE_KEY = 'ledgerline-stock-items-sites-grid-v1';
+const SITE_PRICES_STORAGE_KEY = 'ledgerline-stock-items-site-prices-grid-v1';
 const PENDING_STORAGE_KEY = 'ledgerline-stock-items-pending-grid-v1';
 const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
 
-type StockTab = 'list' | 'statement' | 'sites' | 'pending';
+type StockTab = 'list' | 'statement' | 'sites' | 'sitePrices' | 'pending';
 
 export function StockItemsPage() {
   const { hasAnyPermission } = useAuth();
@@ -62,6 +77,11 @@ export function StockItemsPage() {
   const canViewPending = hasAnyPermission([
     'stock_ops:view_list',
     'stock_ops:transfer',
+    'stock:write',
+  ] as any);
+  const canEditStock = hasAnyPermission([
+    'stock:create',
+    'stock:edit',
     'stock:write',
   ] as any);
 
@@ -80,12 +100,18 @@ export function StockItemsPage() {
   const [selected, setSelected] = useState<StockItem | null>(null);
   const [movements, setMovements] = useState<any[]>([]);
   const [sites, setSites] = useState<any[]>([]);
+  const [sitePrices, setSitePrices] = useState<StockSitePrice[]>([]);
   const [pending, setPending] = useState<any[]>([]);
   const [opModal, setOpModal] = useState<StockDocType | null>(null);
+  const [priceHistorySite, setPriceHistorySite] = useState<StockSitePrice | null>(null);
+  const [priceHistoryRows, setPriceHistoryRows] = useState<StockSitePriceHistoryEntry[]>([]);
+  const [priceHistoryLoading, setPriceHistoryLoading] = useState(false);
+  const [priceHistoryAll, setPriceHistoryAll] = useState(false);
 
   const listRef = useRef<DataGridRef>(null);
   const statementRef = useRef<DataGridRef>(null);
   const sitesRef = useRef<DataGridRef>(null);
+  const sitePricesRef = useRef<DataGridRef>(null);
   const pendingRef = useRef<DataGridRef>(null);
 
   const listLayout = useErpGridLayout(LIST_STORAGE_KEY, listRef, true, {
@@ -93,6 +119,7 @@ export function StockItemsPage() {
   });
   const statementLayout = useErpGridLayout(STATEMENT_STORAGE_KEY, statementRef, false);
   const sitesLayout = useErpGridLayout(SITES_STORAGE_KEY, sitesRef, false);
+  const sitePricesLayout = useErpGridLayout(SITE_PRICES_STORAGE_KEY, sitePricesRef, false);
   const pendingLayout = useErpGridLayout(PENDING_STORAGE_KEY, pendingRef, false);
 
   const load = useCallback(async () => {
@@ -147,6 +174,41 @@ export function StockItemsPage() {
       setSites([]);
     }
   }, []);
+
+  const loadSitePrices = useCallback(async (itemCode: string) => {
+    try {
+      const res = await apiService.getStockItemSitePrices(itemCode);
+      setSitePrices((res.data || []) as StockSitePrice[]);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to load site prices');
+      setSitePrices([]);
+    }
+  }, []);
+
+  const openPriceHistory = useCallback(
+    async (row: StockSitePrice | null, allSites = false) => {
+      if (!selected?.itemCode) {
+        toast.message('Select an item first');
+        return;
+      }
+      setPriceHistorySite(row);
+      setPriceHistoryAll(allSites || !row);
+      setPriceHistoryLoading(true);
+      setPriceHistoryRows([]);
+      try {
+        const res = await apiService.getStockItemSitePriceHistory(selected.itemCode, {
+          siteCode: allSites || !row ? undefined : row.siteCode,
+          limit: 500,
+        });
+        setPriceHistoryRows((res.data || []) as StockSitePriceHistoryEntry[]);
+      } catch (e: any) {
+        toast.error(e.message || 'Failed to load price history');
+      } finally {
+        setPriceHistoryLoading(false);
+      }
+    },
+    [selected]
+  );
 
   const loadPending = useCallback(async (itemCode: string) => {
     try {
@@ -220,8 +282,9 @@ export function StockItemsPage() {
     if (!selected?.itemCode) return;
     if (tab === 'statement') void loadMovements(selected.itemCode);
     if (tab === 'sites') void loadSites(selected.itemCode);
+    if (tab === 'sitePrices') void loadSitePrices(selected.itemCode);
     if (tab === 'pending') void loadPending(selected.itemCode);
-  }, [tab, selected, loadMovements, loadSites, loadPending]);
+  }, [tab, selected, loadMovements, loadSites, loadSitePrices, loadPending]);
 
   // Grids stay mounted under display:none — remeasure when the active pane shows.
   useEffect(() => {
@@ -232,13 +295,15 @@ export function StockItemsPage() {
           ? statementRef
           : tab === 'sites'
             ? sitesRef
-            : pendingRef;
+            : tab === 'sitePrices'
+              ? sitePricesRef
+              : pendingRef;
     const t = window.requestAnimationFrame(() => {
       remountGridDims(ref);
       window.setTimeout(() => remountGridDims(ref), 50);
     });
     return () => window.cancelAnimationFrame(t);
-  }, [tab, movements, sites, pending, rows]);
+  }, [tab, movements, sites, sitePrices, pending, rows]);
 
   const requireSelect = (next: StockTab) => {
     if (!selected) {
@@ -276,6 +341,25 @@ export function StockItemsPage() {
     [loadSites, selected]
   );
 
+  const refreshSitePricesToolbar = useMemo(
+    () => ({
+      icon: 'refresh',
+      hint: 'Refresh',
+      onClick: () => selected?.itemCode && void loadSitePrices(selected.itemCode),
+    }),
+    [loadSitePrices, selected]
+  );
+
+  const allPriceHistoryToolbar = useMemo(
+    () => ({
+      icon: 'clock',
+      hint: 'All site price history',
+      text: 'History',
+      onClick: () => void openPriceHistory(null, true),
+    }),
+    [openPriceHistory]
+  );
+
   const refreshPendingToolbar = useMemo(
     () => ({
       icon: 'refresh',
@@ -288,6 +372,7 @@ export function StockItemsPage() {
   const showList = tab === 'list';
   const showStatement = tab === 'statement';
   const showSites = tab === 'sites';
+  const showSitePrices = tab === 'sitePrices';
   const showPending = tab === 'pending';
 
   return (
@@ -309,6 +394,11 @@ export function StockItemsPage() {
               canViewStatement,
             ],
             ['sites', `Qty Detailed${selected ? ` · ${selected.itemCode}` : ''}`, true],
+            [
+              'sitePrices',
+              `Site Prices${selected ? ` · ${selected.itemCode}` : ''}`,
+              true,
+            ],
             [
               'pending',
               `Pending Transfer${selected ? ` · ${selected.itemCode}` : ''}`,
@@ -480,62 +570,164 @@ export function StockItemsPage() {
               <Popup
                 title="Stock Item"
                 showTitle
-                width={720}
+                width={860}
                 height="auto"
-                maxHeight="90vh"
+                maxHeight="92vh"
                 dragEnabled
                 showCloseButton
               />
               <Form colCount={2} labelLocation="left" labelMode="outside" showColonAfterLabel={false}>
-                <FormItem dataField="itemCode" isRequired editorOptions={{ maxLength: 64 }}>
-                  <Label text="ITEM" />
-                  <RequiredRule message="Required" />
-                </FormItem>
-                <FormItem dataField="description" isRequired colSpan={2} editorOptions={{ maxLength: 500 }}>
-                  <Label text="Description" />
-                  <RequiredRule message="Required" />
-                </FormItem>
-                <FormItem dataField="price" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
-                  <Label text="Prix" />
-                </FormItem>
-                <FormItem dataField="profitPct" editorType="dxNumberBox" editorOptions={{ format: '#0.##' }}>
-                  <Label text="Profit %" />
-                </FormItem>
-                <FormItem dataField="reserveQty" editorType="dxNumberBox">
-                  <Label text="Reserve" />
-                </FormItem>
-                <FormItem dataField="qty" editorType="dxNumberBox">
-                  <Label text="QTY" />
-                </FormItem>
-                <FormItem dataField="vatPct" editorType="dxNumberBox">
-                  <Label text="VAT" />
-                </FormItem>
-                <FormItem dataField="orderQty" editorType="dxNumberBox">
-                  <Label text="ORDERQTY" />
-                </FormItem>
-                <FormItem dataField="bQty" editorType="dxNumberBox">
-                  <Label text="BQTY" />
-                </FormItem>
-                <FormItem
-                  dataField="categoryId"
-                  editorType="dxSelectBox"
-                  editorOptions={categoryEditorOptions}
-                >
-                  <Label text="CATEGORY" />
-                </FormItem>
-                <FormItem
-                  dataField="subcategoryId"
-                  editorType="dxSelectBox"
-                  editorOptions={subcategoryEditorOptions}
-                >
-                  <Label text="SUBCAT1" />
-                </FormItem>
-                <FormItem dataField="stockType" editorOptions={{ maxLength: 32 }}>
-                  <Label text="STYPE" />
-                </FormItem>
-                <FormItem dataField="isActive" editorType="dxCheckBox">
-                  <Label text="Active" />
-                </FormItem>
+                <GroupItem caption="Identity" colCount={2} colSpan={2}>
+                  <FormItem dataField="itemCode" isRequired editorOptions={{ maxLength: 64 }}>
+                    <Label text="ITEM" />
+                    <RequiredRule message="Required" />
+                  </FormItem>
+                  <FormItem dataField="isActive" editorType="dxCheckBox">
+                    <Label text="Active" />
+                  </FormItem>
+                  <FormItem dataField="description" isRequired colSpan={2} editorOptions={{ maxLength: 500 }}>
+                    <Label text="Description" />
+                    <RequiredRule message="Required" />
+                  </FormItem>
+                  <FormItem dataField="description2" colSpan={2} editorOptions={{ maxLength: 500 }}>
+                    <Label text="Description 2" />
+                  </FormItem>
+                  <FormItem
+                    dataField="categoryId"
+                    editorType="dxSelectBox"
+                    editorOptions={categoryEditorOptions}
+                  >
+                    <Label text="CATEGORY" />
+                  </FormItem>
+                  <FormItem
+                    dataField="subcategoryId"
+                    editorType="dxSelectBox"
+                    editorOptions={subcategoryEditorOptions}
+                  >
+                    <Label text="SUBCAT1" />
+                  </FormItem>
+                  <FormItem dataField="stockType" editorOptions={{ maxLength: 32 }}>
+                    <Label text="STYPE" />
+                  </FormItem>
+                  <FormItem dataField="salesUnit" editorOptions={{ maxLength: 64 }}>
+                    <Label text="SUNIT" />
+                  </FormItem>
+                  <FormItem dataField="supplierCode" editorOptions={{ maxLength: 64 }}>
+                    <Label text="Supplier" />
+                  </FormItem>
+                  <FormItem dataField="masdar" editorOptions={{ maxLength: 64 }}>
+                    <Label text="MASDAR" />
+                  </FormItem>
+                  <FormItem dataField="warehouse" editorOptions={{ maxLength: 64 }}>
+                    <Label text="WHEREIS" />
+                  </FormItem>
+                  <FormItem dataField="vatRaison" editorOptions={{ maxLength: 64 }}>
+                    <Label text="VAT raison" />
+                  </FormItem>
+                </GroupItem>
+
+                <GroupItem caption="List prices (POS / A–F)" colCount={2} colSpan={2}>
+                  <FormItem dataField="price" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="Prix (POS)" />
+                  </FormItem>
+                  <FormItem dataField="oldPrice" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="Old price" />
+                  </FormItem>
+                  <FormItem dataField="priceA" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICEA" />
+                  </FormItem>
+                  <FormItem dataField="priceB" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICEB" />
+                  </FormItem>
+                  <FormItem dataField="priceC" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICEC" />
+                  </FormItem>
+                  <FormItem dataField="priceD" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICED" />
+                  </FormItem>
+                  <FormItem dataField="priceE" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICEE" />
+                  </FormItem>
+                  <FormItem dataField="priceF" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICEF" />
+                  </FormItem>
+                  <FormItem dataField="profitPct" editorType="dxNumberBox" editorOptions={{ format: '#0.##' }}>
+                    <Label text="Profit %" />
+                  </FormItem>
+                  <FormItem dataField="vatPct" editorType="dxNumberBox">
+                    <Label text="VAT" />
+                  </FormItem>
+                </GroupItem>
+
+                <GroupItem caption="Pack prices / packs" colCount={2} colSpan={2}>
+                  <FormItem dataField="pack" editorType="dxNumberBox">
+                    <Label text="PACK" />
+                  </FormItem>
+                  <EmptyItem />
+                  <FormItem dataField="price1" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICE1" />
+                  </FormItem>
+                  <FormItem dataField="pack1" editorType="dxNumberBox">
+                    <Label text="PACK1" />
+                  </FormItem>
+                  <FormItem dataField="price2" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICE2" />
+                  </FormItem>
+                  <FormItem dataField="pack2" editorType="dxNumberBox">
+                    <Label text="PACK2" />
+                  </FormItem>
+                  <FormItem dataField="price3" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICE3" />
+                  </FormItem>
+                  <FormItem dataField="pack3" editorType="dxNumberBox">
+                    <Label text="PACK3" />
+                  </FormItem>
+                  <FormItem dataField="price4" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="PRICE4" />
+                  </FormItem>
+                  <FormItem dataField="pack4" editorType="dxNumberBox">
+                    <Label text="PACK4" />
+                  </FormItem>
+                </GroupItem>
+
+                <GroupItem caption="Qty / cost / barcodes" colCount={2} colSpan={2}>
+                  <FormItem dataField="qty" editorType="dxNumberBox">
+                    <Label text="QTY" />
+                  </FormItem>
+                  <FormItem dataField="reserveQty" editorType="dxNumberBox">
+                    <Label text="Reserve" />
+                  </FormItem>
+                  <FormItem dataField="orderQty" editorType="dxNumberBox">
+                    <Label text="ORDERQTY" />
+                  </FormItem>
+                  <FormItem dataField="bQty" editorType="dxNumberBox">
+                    <Label text="BQTY" />
+                  </FormItem>
+                  <FormItem dataField="minStock" editorType="dxNumberBox">
+                    <Label text="MINSTOCK" />
+                  </FormItem>
+                  <FormItem dataField="maxStock" editorType="dxNumberBox">
+                    <Label text="MAXSTOCK" />
+                  </FormItem>
+                  <FormItem dataField="costUs" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="COSTUS" />
+                  </FormItem>
+                  <FormItem dataField="costLc" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                    <Label text="COSTLC" />
+                  </FormItem>
+                  <FormItem dataField="barcode" editorOptions={{ maxLength: 64 }}>
+                    <Label text="BARCODE1" />
+                  </FormItem>
+                  <FormItem dataField="barcode2" editorOptions={{ maxLength: 64 }}>
+                    <Label text="BARCODE2" />
+                  </FormItem>
+                  <FormItem dataField="barcode3" editorOptions={{ maxLength: 64 }}>
+                    <Label text="BARCODE3" />
+                  </FormItem>
+                  <FormItem dataField="barcode4" editorOptions={{ maxLength: 64 }}>
+                    <Label text="BARCODE4" />
+                  </FormItem>
+                </GroupItem>
               </Form>
             </Editing>
             <Toolbar>
@@ -551,6 +743,17 @@ export function StockItemsPage() {
             <Column dataField="itemCode" caption="ITEM" width={100} fixed fixedPosition="left" allowSearch />
             <Column dataField="description" caption="Description" allowSearch minWidth={200} />
             <Column dataField="price" caption="Prix" dataType="number" width={90} format="#,##0.####" />
+            <Column dataField="priceA" caption="PRICEA" dataType="number" width={90} format="#,##0.####" />
+            <Column dataField="priceB" caption="PRICEB" dataType="number" width={90} format="#,##0.####" visible={false} />
+            <Column dataField="priceC" caption="PRICEC" dataType="number" width={90} format="#,##0.####" visible={false} />
+            <Column dataField="priceD" caption="PRICED" dataType="number" width={90} format="#,##0.####" visible={false} />
+            <Column dataField="priceE" caption="PRICEE" dataType="number" width={90} format="#,##0.####" visible={false} />
+            <Column dataField="priceF" caption="PRICEF" dataType="number" width={90} format="#,##0.####" visible={false} />
+            <Column dataField="price1" caption="PRICE1" dataType="number" width={90} format="#,##0.####" visible={false} />
+            <Column dataField="price2" caption="PRICE2" dataType="number" width={90} format="#,##0.####" visible={false} />
+            <Column dataField="price3" caption="PRICE3" dataType="number" width={90} format="#,##0.####" visible={false} />
+            <Column dataField="price4" caption="PRICE4" dataType="number" width={90} format="#,##0.####" visible={false} />
+            <Column dataField="oldPrice" caption="Old" dataType="number" width={80} format="#,##0.####" visible={false} />
             <Column dataField="profitPct" caption="profit" dataType="number" width={80} format="#0.##'%'" />
             <Column dataField="freeQty" caption="Free" dataType="number" width={100} format="#,##0.###" />
             <Column dataField="reserveQty" caption="Reserve" dataType="number" width={90} format="#,##0.###" />
@@ -559,6 +762,10 @@ export function StockItemsPage() {
             <Column dataField="orderQty" caption="ORDERQTY" dataType="number" width={90} format="#,##0.###" />
             <Column dataField="bQty" caption="BQTY" dataType="number" width={100} format="#,##0.###" />
             <Column dataField="salesUnit" caption="SUNIT" width={70} />
+            <Column dataField="barcode" caption="Barcode" width={110} visible={false} />
+            <Column dataField="costUs" caption="COSTUS" dataType="number" width={100} format="#,##0.####" visible={false} />
+            <Column dataField="costLc" caption="COSTLC" dataType="number" width={100} format="#,##0.####" visible={false} />
+            <Column dataField="warehouse" caption="WHEREIS" width={90} visible={false} />
             <Column
               dataField="categoryId"
               caption="CATEGORY"
@@ -709,6 +916,104 @@ export function StockItemsPage() {
       </div>
 
       <div
+        className={cn('min-h-0 flex-1 flex flex-col', !showSitePrices && 'hidden')}
+        hidden={!showSitePrices}
+        {...(!showSitePrices ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+        aria-hidden={!showSitePrices}
+      >
+        {!sitePricesLayout.layoutReady ? (
+          <div className="min-h-0 flex-1" />
+        ) : (
+          <DataGrid
+            ref={sitePricesRef}
+            {...erpGridProps}
+            dataSource={sitePrices}
+            keyExpr="id"
+            height="100%"
+            onExporting={(e) => void onErpGridExporting(e, 'stock-item-site-prices')}
+            onRowUpdating={async (e) => {
+              if (!selected?.itemCode) {
+                e.cancel = true;
+                return;
+              }
+              try {
+                const next = { ...(e.oldData as StockSitePrice), ...(e.newData as StockSitePrice) };
+                await apiService.updateStockItemSitePrice(selected.itemCode, next.siteCode, {
+                  price: Number(next.price),
+                  note: next.note ?? null,
+                });
+                toast.success(`Price saved for ${next.siteName || next.siteCode}`);
+                await loadSitePrices(selected.itemCode);
+              } catch (err: any) {
+                e.cancel = true;
+                toast.error(err.message || 'Save failed');
+              }
+            }}
+          >
+            <ErpGridChrome
+              storageKey={SITE_PRICES_STORAGE_KEY}
+              defaultPageSize={50}
+              pageSizes={[25, 50, 100, 200]}
+              searchPlaceholder="Search site prices…"
+              stateStoringProps={sitePricesLayout.stateStoringProps}
+            />
+            <Editing mode="cell" allowUpdating={canEditStock} useIcons={false} />
+            <Toolbar>
+              <GridItem name="searchPanel" />
+              <GridItem name="exportButton" />
+              <GridItem name="columnChooserButton" />
+              <GridItem widget="dxButton" location="after" options={sitePricesLayout.saveToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={sitePricesLayout.resetToolbarOptions} />
+              <GridItem widget="dxButton" location="after" options={allPriceHistoryToolbar} />
+              <GridItem widget="dxButton" location="after" options={refreshSitePricesToolbar} />
+            </Toolbar>
+            <Column dataField="siteCode" caption="SITE" width={80} allowEditing={false} allowSearch />
+            <Column dataField="siteName" caption="Place" minWidth={140} allowEditing={false} allowSearch />
+            <Column
+              dataField="price"
+              caption="Price"
+              dataType="number"
+              format="#,##0.####"
+              width={120}
+              allowEditing={canEditStock}
+            />
+            <Column dataField="note" caption="Note" allowEditing={canEditStock} allowSearch />
+            <Column
+              dataField="updatedByUsername"
+              caption="By"
+              width={110}
+              allowEditing={false}
+              allowSearch
+            />
+            <Column
+              dataField="updatedAt"
+              caption="Updated"
+              dataType="datetime"
+              width={160}
+              allowEditing={false}
+            />
+            <Column
+              type="buttons"
+              name="actions"
+              caption=""
+              width={56}
+              allowReordering={false}
+              allowResizing={false}
+              allowHiding={false}
+              showInColumnChooser={false}
+            >
+              <GridButton
+                hint="Price history"
+                icon="clock"
+                text=""
+                onClick={(e) => void openPriceHistory(e.row?.data as StockSitePrice)}
+              />
+            </Column>
+          </DataGrid>
+        )}
+      </div>
+
+      <div
         className={cn('min-h-0 flex-1 flex flex-col', !showPending && 'hidden')}
         hidden={!showPending}
         {...(!showPending ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
@@ -751,6 +1056,70 @@ export function StockItemsPage() {
           </DataGrid>
         )}
       </div>
+
+      <DxPopup
+        visible={Boolean(priceHistorySite) || priceHistoryAll}
+        onHiding={() => {
+          setPriceHistorySite(null);
+          setPriceHistoryAll(false);
+          setPriceHistoryRows([]);
+        }}
+        dragEnabled
+        showCloseButton
+        showTitle
+        title={
+          priceHistoryAll || !priceHistorySite
+            ? `Site price history — ${selected?.itemCode || ''}`
+            : `Site price history — ${selected?.itemCode || ''} · ${
+                priceHistorySite.siteName || priceHistorySite.siteCode
+              }`
+        }
+        width={780}
+        height={480}
+        wrapperAttr={{ class: 'atlas-stock-site-price-history-popup' }}
+      >
+        <div className="flex h-full min-h-0 flex-col gap-2 p-1">
+          {priceHistoryLoading ? (
+            <div className="px-2 py-4 text-sm text-muted-foreground">Loading…</div>
+          ) : priceHistoryRows.length === 0 ? (
+            <div className="px-2 py-4 text-sm text-muted-foreground">No price changes recorded.</div>
+          ) : (
+            <DataGrid
+              dataSource={priceHistoryRows}
+              keyExpr="id"
+              showBorders
+              columnAutoWidth
+              rowAlternationEnabled
+              height="100%"
+              paging={{ pageSize: 25 }}
+              sorting={{ mode: 'none' }}
+            >
+              <Column
+                dataField="changedAt"
+                caption="Changed at"
+                width={170}
+                cellRender={(cell) => formatChangedAt(cell.value)}
+              />
+              <Column dataField="siteCode" caption="SITE" width={70} />
+              <Column dataField="siteName" caption="Place" width={120} />
+              <Column
+                caption="Price"
+                calculateCellValue={(row: StockSitePriceHistoryEntry) =>
+                  `${formatPrice(row.oldPrice)} → ${formatPrice(row.newPrice)}`
+                }
+                width={180}
+              />
+              <Column
+                dataField="changedByUsername"
+                caption="Changed by"
+                width={120}
+                cellRender={(cell) => cell.value || '—'}
+              />
+              <Column dataField="note" caption="Note" />
+            </DataGrid>
+          )}
+        </div>
+      </DxPopup>
     </div>
   );
 }

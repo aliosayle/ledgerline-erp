@@ -509,6 +509,58 @@ class ApiService {
     );
   }
 
+  getIntpriceSites(opts?: { activeOnly?: boolean }) {
+    const params = new URLSearchParams();
+    if (opts?.activeOnly === false) params.set('activeOnly', '0');
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-items/intprice-sites${qs ? `?${qs}` : ''}`
+    );
+  }
+
+  upsertIntpriceSite(body: {
+    siteCode: string;
+    siteName: string;
+    isActive?: boolean;
+    sortOrder?: number;
+    source?: string;
+  }) {
+    return this.request<{ success: boolean; data: { id: string } }>(
+      '/stock-items/intprice-sites',
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+  }
+
+  getStockItemSitePrices(itemCode: string) {
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/site-prices`
+    );
+  }
+
+  updateStockItemSitePrice(
+    itemCode: string,
+    siteCode: string,
+    body: { price: number; note?: string | null; historyNote?: string | null }
+  ) {
+    return this.request<{ success: boolean; data: any }>(
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/site-prices/${encodeURIComponent(siteCode)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+
+  getStockItemSitePriceHistory(
+    itemCode: string,
+    opts?: { siteCode?: string; limit?: number }
+  ) {
+    const params = new URLSearchParams();
+    if (opts?.siteCode) params.set('siteCode', opts.siteCode);
+    if (opts?.limit != null) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/site-price-history${qs ? `?${qs}` : ''}`
+    );
+  }
+
   getStockDocuments(opts?: { docType?: string; limit?: number }) {
     const params = new URLSearchParams();
     if (opts?.docType) params.set('docType', opts.docType);
