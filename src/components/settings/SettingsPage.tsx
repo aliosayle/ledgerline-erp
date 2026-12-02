@@ -26,12 +26,12 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <label className="grid gap-1 sm:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)] sm:items-start sm:gap-x-8">
+    <label className="grid gap-1.5 sm:grid-cols-[minmax(12rem,22%)_minmax(0,1fr)] sm:items-start sm:gap-x-6">
       <span className="pt-1.5">
         <span className="block text-sm font-medium text-slate-800">{label}</span>
         {hint ? <span className="mt-0.5 block text-[11px] leading-snug text-slate-500">{hint}</span> : null}
       </span>
-      <span className="min-w-0 max-w-md">{children}</span>
+      <span className="min-w-0 w-full">{children}</span>
     </label>
   );
 }
@@ -44,11 +44,11 @@ function Card({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-xl border border-slate-200/80 bg-white px-5 py-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-      <h2 className="mb-5 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+    <section className="min-w-0 border-b border-slate-200/90 bg-white px-3 py-4 last:border-b-0 xl:border-b-0 md:px-4 md:py-5">
+      <h2 className="mb-4 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
         {title}
       </h2>
-      <div className="space-y-6">{children}</div>
+      <div className="space-y-5">{children}</div>
     </section>
   );
 }
@@ -99,8 +99,8 @@ export function SettingsPage() {
   ];
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-auto bg-gradient-to-b from-slate-50 to-slate-100/70 px-4 py-5 md:px-8 md:py-7">
-      <div className="mx-auto w-full max-w-2xl space-y-4">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-auto bg-white">
+      <div className="grid w-full min-w-0 grid-cols-1 xl:grid-cols-2 xl:divide-x xl:divide-slate-200/90">
         <Card title="Forms & documents">
           <Row
             label="Default currency"
@@ -117,6 +117,7 @@ export function SettingsPage() {
               }
               searchEnabled
               stylingMode="outlined"
+              width="100%"
               disabled={!ready || saving === 'default_currency_id'}
               onValueChanged={(e) => {
                 const next = e.value ? String(e.value) : null;
@@ -137,6 +138,7 @@ export function SettingsPage() {
               displayExpr={(r: any) => r?.name || r?.id || ''}
               searchEnabled
               stylingMode="outlined"
+              width="100%"
               disabled={!ready || saving === 'default_transaction_type'}
               onValueChanged={(e) => {
                 const next = String(e.value || 'ALL');
@@ -192,6 +194,7 @@ export function SettingsPage() {
               items={PAGE_SIZES}
               value={prefs.default_page_size}
               stylingMode="outlined"
+              width="100%"
               disabled={!ready || saving === 'default_page_size'}
               onValueChanged={(e) => {
                 const next = Number(e.value) || 25;
@@ -211,6 +214,7 @@ export function SettingsPage() {
               valueExpr="id"
               displayExpr="label"
               stylingMode="outlined"
+              width="100%"
               disabled={!ready || saving === 'date_display_format'}
               onValueChanged={(e) => {
                 const next = (e.value || 'dd/MM/yyyy') as DateDisplayFormat;
@@ -220,12 +224,12 @@ export function SettingsPage() {
             />
           </Row>
         </Card>
-
-        <p className="px-1 text-[11px] leading-relaxed text-slate-500">
-          Journal Entry column visibility stays on the JE form (Columns menu) — not duplicated here.
-          Changes apply to new forms and freshly opened tabs.
-        </p>
       </div>
+
+      <p className="mt-auto border-t border-slate-100 px-3 py-3 text-[11px] leading-relaxed text-slate-500 md:px-4">
+        Journal Entry column visibility stays on the JE form (Columns menu) — not duplicated here.
+        Changes apply to new forms and freshly opened tabs.
+      </p>
     </div>
   );
 }
