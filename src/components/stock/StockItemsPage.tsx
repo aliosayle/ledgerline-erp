@@ -11,6 +11,7 @@ import DataGrid, {
   Column,
   Editing,
   Form,
+  Lookup,
   Popup,
   Selection,
   Toolbar,
@@ -64,6 +65,12 @@ export function StockItemsPage() {
   ] as any);
 
   const [rows, setRows] = useState<StockItem[]>([]);
+  const [itemCategories, setItemCategories] = useState<
+    { id: string; code?: string | null; name: string }[]
+  >([]);
+  const [subcategories, setSubcategories] = useState<
+    { id: string; categoryId: string; categoryName?: string | null; code?: string | null; name: string }[]
+  >([]);
   const [tab, setTab] = useState<StockTab>('list');
   const [selected, setSelected] = useState<StockItem | null>(null);
   const [movements, setMovements] = useState<any[]>([]);
@@ -89,6 +96,19 @@ export function StockItemsPage() {
       setRows(res.data || []);
     } catch (e: any) {
       toast.error(e.message || 'Failed to load stock');
+    }
+  }, []);
+
+  const loadCategoryMasters = useCallback(async () => {
+    try {
+      const [cats, subs] = await Promise.all([
+        apiService.getCategories({ kind: 'item', activeOnly: true }),
+        apiService.getSubcategories({ activeOnly: true }),
+      ]);
+      setItemCategories(cats.data || []);
+      setSubcategories(subs.data || []);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to load categories');
     }
   }, []);
 
@@ -124,7 +144,34 @@ export function StockItemsPage() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadCategoryMasters();
+  }, [load, loadCategoryMasters]);
+
+  const categoryEditorOptions = useMemo(
+    () => ({
+      dataSource: itemCategories,
+      valueExpr: 'name',
+      displayExpr: 'name',
+      searchEnabled: true,
+      searchExpr: ['name', 'code'],
+      showClearButton: true,
+      placeholder: '',
+    }),
+    [itemCategories]
+  );
+
+  const subcategoryEditorOptions = useMemo(
+    () => ({
+      dataSource: subcategories,
+      valueExpr: 'name',
+      displayExpr: 'name',
+      searchEnabled: true,
+      searchExpr: ['name', 'code', 'categoryName'],
+      showClearButton: true,
+      placeholder: '',
+    }),
+    [subcategories]
+  );
 
   useEffect(
     () =>
@@ -295,6 +342,26 @@ export function StockItemsPage() {
               e.data.bQty = 0;
               e.data.pack = 1;
             }}
+            onEditorPreparing={(e) => {
+              if (e.parentType !== 'dataRow' && e.parentType !== 'form') return;
+              if (e.dataField === 'subcat1Name') {
+                const catName = String(e.row?.data?.categoryName || '').trim();
+                const filtered = catName
+                  ? subcategories.filter((s) => s.categoryName === catName)
+                  : subcategories;
+                e.editorName = 'dxSelectBox';
+                e.editorOptions = {
+                  ...e.editorOptions,
+                  dataSource: filtered,
+                  valueExpr: 'name',
+                  displayExpr: 'name',
+                  searchEnabled: true,
+                  searchExpr: ['name', 'code'],
+                  showClearButton: true,
+                  placeholder: '',
+                };
+              }
+            }}
             onRowInserting={async (e) => {
               try {
                 const { id: _id, ...payload } = e.data as any;
@@ -376,10 +443,18 @@ export function StockItemsPage() {
                 <FormItem dataField="bQty" editorType="dxNumberBox">
                   <Label text="BQTY" />
                 </FormItem>
-                <FormItem dataField="categoryName" editorOptions={{ maxLength: 255 }}>
+                <FormItem
+                  dataField="categoryName"
+                  editorType="dxSelectBox"
+                  editorOptions={categoryEditorOptions}
+                >
                   <Label text="CATEGORY" />
                 </FormItem>
-                <FormItem dataField="subcat1Name" editorOptions={{ maxLength: 255 }}>
+                <FormItem
+                  dataField="subcat1Name"
+                  editorType="dxSelectBox"
+                  editorOptions={subcategoryEditorOptions}
+                >
                   <Label text="SUBCAT1" />
                 </FormItem>
                 <FormItem dataField="stockType" editorOptions={{ maxLength: 32 }}>
@@ -411,8 +486,50 @@ export function StockItemsPage() {
             <Column dataField="orderQty" caption="ORDERQTY" dataType="number" width={90} format="#,##0.###" />
             <Column dataField="bQty" caption="BQTY" dataType="number" width={100} format="#,##0.###" />
             <Column dataField="salesUnit" caption="SUNIT" width={70} />
-            <Column dataField="categoryName" caption="CATEGORY" width={110} />
-            <Column dataField="subcat1Name" caption="SUBCAT1" width={100} />
+            <Column
+              dataField="categoryName"
+              caption="CATEGORY"
+              width={110}
+              setCellValue={(newData: any, value: string | null, currentRowData: any) => {
+                newData.categoryName = value || null;
+                const cat = itemCategories.find((c) => c.name === value);
+                newData.categoryCode = cat?.code || null;
+                const subName = currentRowData?.subcat1Name;
+                if (subName) {
+                  const ok = subcategories.some(
+                    (s) => s.categoryName === value && s.name === subName
+                  );
+                  if (!ok) {
+                    newData.subcat1Name = null;
+                    newData.subcat1 = null;
+                  }
+                }
+              }}
+            >
+              <Lookup
+                dataSource={itemCategories}
+                valueExpr="name"
+                displayExpr="name"
+                allowClearing
+              />
+            </Column>
+            <Column
+              dataField="subcat1Name"
+              caption="SUBCAT1"
+              width={100}
+              setCellValue={(newData: any, value: string | null) => {
+                newData.subcat1Name = value || null;
+                const sub = subcategories.find((s) => s.name === value);
+                newData.subcat1 = sub?.code || null;
+              }}
+            >
+              <Lookup
+                dataSource={subcategories}
+                valueExpr="name"
+                displayExpr="name"
+                allowClearing
+              />
+            </Column>
             <Column dataField="minStock" caption="MINSTOCK" dataType="number" width={90} />
             <Column dataField="stockType" caption="STYPE" width={70} />
             <Column dataField="masdar" caption="MASDAR" width={80} />

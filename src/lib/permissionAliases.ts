@@ -154,6 +154,11 @@ export const MATRIX_GROUPS: Array<{
         verbs: ['view_list', 'create', 'edit', 'delete'],
       },
       {
+        resource: 'masters_categories',
+        label: 'Categories',
+        verbs: ['view_list', 'create', 'edit', 'delete'],
+      },
+      {
         resource: 'currencies',
         label: 'Currencies',
         verbs: ['view_list', 'create', 'edit', 'delete'],

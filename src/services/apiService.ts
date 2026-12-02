@@ -578,6 +578,67 @@ class ApiService {
     );
   }
 
+  getCategories(opts?: { kind?: 'item' | 'account' | 'price'; activeOnly?: boolean }) {
+    const params = new URLSearchParams();
+    if (opts?.kind) params.set('kind', opts.kind);
+    if (opts?.activeOnly) params.set('activeOnly', '1');
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/categories${qs ? `?${qs}` : ''}`
+    );
+  }
+
+  createCategory(body: any) {
+    return this.request<{ success: boolean; data: any }>(`/categories`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  updateCategory(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/categories/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+
+  deleteCategory(id: string) {
+    return this.request<{ success: boolean }>(`/categories/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getSubcategories(opts?: { categoryId?: string; activeOnly?: boolean }) {
+    const params = new URLSearchParams();
+    if (opts?.categoryId) params.set('categoryId', opts.categoryId);
+    if (opts?.activeOnly) params.set('activeOnly', '1');
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/categories/subcategories${qs ? `?${qs}` : ''}`
+    );
+  }
+
+  createSubcategory(body: any) {
+    return this.request<{ success: boolean; data: any }>(`/categories/subcategories`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  updateSubcategory(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/categories/subcategories/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+
+  deleteSubcategory(id: string) {
+    return this.request<{ success: boolean }>(
+      `/categories/subcategories/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  }
+
   getVouchers(opts?: { partyAccountId?: string | null; docType?: string | null; limit?: number }) {
     const params = new URLSearchParams();
     if (opts?.partyAccountId) params.set('partyAccountId', opts.partyAccountId);

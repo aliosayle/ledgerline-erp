@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
+import { resolveItemCategoryCodes } from './categoryMasterService';
 
 function n(v: unknown, fallback: number | null = null): number | null {
   if (v === undefined || v === null || v === '') return fallback;
@@ -360,7 +361,13 @@ export async function createStockItem(data: StockItemWrite) {
     throw Object.assign(new Error('Blocked stress/seed item code'), { status: 400 });
   }
   const id = uuidv4();
-  const vals = valuesFromWrite({ ...data, itemCode: code });
+  const resolved = await resolveItemCategoryCodes({
+    categoryCode: data.categoryCode,
+    categoryName: data.categoryName,
+    subcat1: data.subcat1,
+    subcat1Name: data.subcat1Name,
+  });
+  const vals = valuesFromWrite({ ...data, itemCode: code, ...resolved });
   await executeQuery(
     `INSERT INTO stock_items (id, ${COLS.join(', ')}, source_item)
      VALUES (?, ${COLS.map(() => '?').join(', ')}, ?)`,
@@ -416,6 +423,14 @@ export async function updateStockItem(id: string, data: Partial<StockItemWrite>)
     warehouse: data.warehouse !== undefined ? data.warehouse : existing.warehouse,
     isActive: data.isActive !== undefined ? data.isActive : existing.isActive,
   };
+
+  const resolved = await resolveItemCategoryCodes({
+    categoryCode: merged.categoryCode,
+    categoryName: merged.categoryName,
+    subcat1: merged.subcat1,
+    subcat1Name: merged.subcat1Name,
+  });
+  Object.assign(merged, resolved);
 
   const vals = valuesFromWrite(merged);
   await executeQuery(

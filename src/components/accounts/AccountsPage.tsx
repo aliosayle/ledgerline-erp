@@ -103,6 +103,8 @@ export function AccountsPage() {
 
   const [rows, setRows] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const [accountCategories, setAccountCategories] = useState<{ id: string; name: string }[]>([]);
+  const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
   const [view, setView] = useState<AccountsView>('accounts');
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   /** Default hide mains (Minerva-like) until preference loads. */
@@ -220,9 +222,16 @@ export function AccountsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [a, c] = await Promise.all([apiService.getAccounts(), apiService.getCurrencies()]);
+      const [a, c, acctCats, priceCats] = await Promise.all([
+        apiService.getAccounts(),
+        apiService.getCurrencies(),
+        apiService.getCategories({ kind: 'account', activeOnly: true }),
+        apiService.getCategories({ kind: 'price', activeOnly: true }),
+      ]);
       setRows(a.data);
       setCurrencies(c.data);
+      setAccountCategories(acctCats.data || []);
+      setPriceCategories(priceCats.data || []);
     } catch (e: any) {
       toast.error(e.message || 'Failed to load accounts');
     }
@@ -406,6 +415,32 @@ export function AccountsPage() {
       placeholder: '',
     }),
     [currencies]
+  );
+
+  const accountCategoryEditorOptions = useMemo(
+    () => ({
+      dataSource: accountCategories,
+      valueExpr: 'name',
+      displayExpr: 'name',
+      searchEnabled: true,
+      searchExpr: ['name', 'code'],
+      showClearButton: true,
+      placeholder: '',
+    }),
+    [accountCategories]
+  );
+
+  const priceCategoryEditorOptions = useMemo(
+    () => ({
+      dataSource: priceCategories,
+      valueExpr: 'name',
+      displayExpr: 'name',
+      searchEnabled: true,
+      searchExpr: ['name', 'code'],
+      showClearButton: true,
+      placeholder: '',
+    }),
+    [priceCategories]
   );
 
   const movementsLabel = selectedAccount
@@ -633,7 +668,11 @@ export function AccountsPage() {
                   <FormItem dataField="currencyId" editorType="dxSelectBox" editorOptions={currencyEditorOptions}>
                     <Label text="Currency" />
                   </FormItem>
-                  <FormItem dataField="priceCategory" editorOptions={{ maxLength: 64 }}>
+                  <FormItem
+                    dataField="priceCategory"
+                    editorType="dxSelectBox"
+                    editorOptions={priceCategoryEditorOptions}
+                  >
                     <Label text="Price Category" />
                   </FormItem>
                   <FormItem
@@ -703,7 +742,11 @@ export function AccountsPage() {
                   <FormItem dataField="contact" editorOptions={{ maxLength: 255 }}>
                     <Label text="Contact" />
                   </FormItem>
-                  <FormItem dataField="category" editorOptions={{ maxLength: 100 }}>
+                  <FormItem
+                    dataField="category"
+                    editorType="dxSelectBox"
+                    editorOptions={accountCategoryEditorOptions}
+                  >
                     <Label text="Category" />
                   </FormItem>
                   <FormItem dataField="refNo" editorOptions={{ maxLength: 100 }}>
@@ -910,7 +953,14 @@ export function AccountsPage() {
             <Column dataField="controlType" caption="Control" width={110} visible={false}>
               <Lookup dataSource={CONTROL_TYPES} valueExpr="value" displayExpr="text" allowClearing />
             </Column>
-            <Column dataField="category" caption="Category" width={100} allowHeaderFiltering />
+            <Column dataField="category" caption="Category" width={100} allowHeaderFiltering>
+              <Lookup
+                dataSource={accountCategories}
+                valueExpr="name"
+                displayExpr="name"
+                allowClearing
+              />
+            </Column>
             <Column dataField="contact" caption="Contact" width={120} allowSearch />
             <Column dataField="phone" caption="Tel 1" width={110} allowSearch />
             <Column dataField="paymentDays" caption="Days" dataType="number" width={70} />
@@ -923,7 +973,14 @@ export function AccountsPage() {
             />
             <Column dataField="email" caption="E-MAIL" visible={false} showInColumnChooser allowSearch />
             <Column dataField="address" caption="Address 1" visible={false} showInColumnChooser allowSearch={false} />
-            <Column dataField="priceCategory" caption="Price Category" visible={false} showInColumnChooser />
+            <Column dataField="priceCategory" caption="Price Category" visible={false} showInColumnChooser>
+              <Lookup
+                dataSource={priceCategories}
+                valueExpr="name"
+                displayExpr="name"
+                allowClearing
+              />
+            </Column>
             <Column dataField="discountPct" caption="Disc %" dataType="number" visible={false} showInColumnChooser />
             <Column dataField="specialDiscountPct" caption="Special Disc %" dataType="number" visible={false} showInColumnChooser />
             <Column dataField="startDate" caption="Starting Date" dataType="date" visible={false} showInColumnChooser />

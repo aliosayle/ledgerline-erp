@@ -16,6 +16,7 @@ import {
   Building2,
   Contact,
   Tags,
+  FolderTree,
   BookOpen,
   ArrowLeftRight,
   PlusCircle,
@@ -38,6 +39,7 @@ import {
   ContactsPage,
   TransactionScopesPage,
 } from '../components/masters/VoucherMasterPage';
+import { CategoriesPage } from '../components/masters/CategoriesPage';
 import { ACCOUNT_OP_GROUPS, type AccountOpId } from './accountOperations';
 import { accountOpComponent, accountOpPath } from './accountOpNav';
 import type { Permission } from '../types';
@@ -183,6 +185,13 @@ export const mainNavItems: NavItem[] = [
     label: 'Transaction',
     requiredPermissions: ['masters_scopes:view_list', 'masters:read'],
     component: <TransactionScopesPage />,
+  },
+  {
+    path: '/categories',
+    icon: FolderTree,
+    label: 'Categories',
+    requiredPermissions: ['masters_categories:view_list', 'masters:read'],
+    component: <CategoriesPage />,
   },
   {
     path: '/accounts',

@@ -117,6 +117,7 @@ export function SalesOrderForm({
   const [currentId, setCurrentId] = useState<string | null>(orderId || null);
   const [postedJournalId, setPostedJournalId] = useState<string | null>(null);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
   const [header, setHeader] = useState({
     docNo: '',
     refNo: '',
@@ -306,6 +307,10 @@ export function SalesOrderForm({
 
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
+    void apiService
+      .getCategories({ kind: 'price', activeOnly: true })
+      .then((r) => setPriceCategories(r.data || []))
+      .catch(() => setPriceCategories([]));
   }, []);
 
   useEffect(() => {
@@ -687,8 +692,13 @@ export function SalesOrderForm({
           )}
           {field(
             'Price Cat',
-            <TextBox
-              value={header.priceCategory}
+            <SelectBox
+              dataSource={priceCategories}
+              value={header.priceCategory || null}
+              valueExpr="name"
+              displayExpr="name"
+              searchEnabled
+              showClearButton
               height={24}
               stylingMode="outlined"
               onValueChanged={(e) => setField('priceCategory', e.value || '')}

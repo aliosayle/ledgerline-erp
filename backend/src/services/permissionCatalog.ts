@@ -191,6 +191,12 @@ export const PERMISSION_SEED: SeedPerm[] = [
     ['edit', 'Edit transaction scopes'],
     ['delete', 'Delete transaction scopes'],
   ]),
+  ...verbs('masters_categories', [
+    ['view_list', 'List categories / subcategories'],
+    ['create', 'Create categories / subcategories'],
+    ['edit', 'Edit categories / subcategories'],
+    ['delete', 'Delete categories / subcategories'],
+  ]),
 
   ...verbs('currencies', [
     ['read', 'View currencies (legacy)'],
@@ -355,6 +361,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       'masters_departments:view_list',
       'masters_contacts:view_list',
       'masters_scopes:view_list',
+      'masters_categories:view_list',
       'stock:view_list',
       'stock:view_detail',
     ],
@@ -438,6 +445,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       'masters_departments:view_list',
       'masters_contacts:view_list',
       'masters_scopes:view_list',
+      'masters_categories:view_list',
       'audit:view_list',
       'reports:view_list',
     ],
