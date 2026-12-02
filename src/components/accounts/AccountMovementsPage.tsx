@@ -11,6 +11,7 @@ import type { DataGridRef } from 'devextreme-react/data-grid';
 import ArrayStore from 'devextreme/data/array_store';
 import { CheckBox } from 'devextreme-react/check-box';
 import DateBox from 'devextreme-react/date-box';
+import TextBox from 'devextreme-react/text-box';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, AccountMovement, AccountMovementSummary } from '../../types';
@@ -21,6 +22,7 @@ import {
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
 import { useTabWeight } from '../../contexts/TabPanelContext';
+import { useAuth } from '../../contexts/AuthContext';
 
 const STORAGE_KEY = 'ledgerline-account-movements-grid-v1';
 const FORCE_VISIBLE = ['entryDate', 'debit', 'credit'];
@@ -49,6 +51,15 @@ function round4(n: number) {
   return Math.round(n * 10000) / 10000;
 }
 
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function withRunningBalance(rows: AccountMovement[]): AccountMovement[] {
   let bal = 0;
   return rows.map((r) => {
@@ -69,6 +80,16 @@ export function AccountMovementsPage({
   /** When true, title is slim — parent Accounts page already shows the account tab. */
   embedded?: boolean;
 }) {
+  const { hasAnyPermission, isAdmin } = useAuth();
+  const canStatement =
+    isAdmin() ||
+    hasAnyPermission([
+      'reports:account_statement',
+      'account_movements:view_history',
+      'account_movements:view_list',
+      'accounts:view_balance',
+    ]);
+
   const [account, setAccount] = useState<Pick<Account, 'code' | 'name' | 'isHeader'> | null>(
     accountCode || accountName
       ? { code: accountCode || '', name: accountName || '', isHeader: false }
@@ -77,9 +98,13 @@ export function AccountMovementsPage({
   const [includeChildren, setIncludeChildren] = useState(false);
   const [from, setFrom] = useState<Date | null>(null);
   const [to, setTo] = useState<Date | null>(null);
+  /** Server-side text filter (note / ref / doc / trans) — same `q` as statement PDF. */
+  const [q, setQ] = useState('');
+  const [qDraft, setQDraft] = useState('');
   const [rowCount, setRowCount] = useState(0);
   const [summary, setSummary] = useState<AccountMovementSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [gridSeeded, setGridSeeded] = useState(false);
   const gridRef = useRef<DataGridRef>(null);
   const loadSeq = useRef(0);
@@ -114,6 +139,7 @@ export function AccountMovementsPage({
         includeChildren,
         from: toYmd(from),
         to: toYmd(to),
+        q: q.trim() || null,
         skip: 0,
         take: FULL_TAKE,
         sortField: 'entryDate',
@@ -161,22 +187,81 @@ export function AccountMovementsPage({
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [accountId, includeChildren, from, to]);
+  }, [accountId, includeChildren, from, to, q]);
 
   useEffect(() => {
+    const debounceMs = from || to || q ? 200 : 0;
     const t = window.setTimeout(() => {
       void loadAll();
-    }, from || to ? 200 : 0);
+    }, debounceMs);
     return () => window.clearTimeout(t);
-  }, [loadAll, from, to]);
+  }, [loadAll, from, to, q]);
+
+  const generatePdf = useCallback(async () => {
+    if (!canStatement) {
+      toast.error('Insufficient permissions for account statement');
+      return;
+    }
+    if (!accountId) {
+      toast.message('Select an account first');
+      return;
+    }
+    setPdfBusy(true);
+    try {
+      // Align PDF with the committed filter-bar value (Enter / blur), not only draft keystrokes.
+      const textQ = (q.trim() || qDraft.trim() || null) as string | null;
+      if (textQ && textQ !== q.trim()) {
+        setQ(textQ);
+        setQDraft(textQ);
+      }
+      const { blob, filename } = await apiService.downloadAccountStatementPdf(accountId, {
+        from: toYmd(from),
+        to: toYmd(to),
+        includeChildren,
+        q: textQ,
+      });
+      const safeCode = String(account?.code || accountCode || 'account').replace(/[^\w.-]+/g, '_');
+      const fallbackName = `account-statement-${safeCode}-${toYmd(new Date()) || 'export'}.pdf`;
+      const useName =
+        filename && !filename.includes(accountId) ? filename : fallbackName;
+      downloadBlob(blob, useName);
+      toast.success(`Statement PDF ready — ${account?.code || accountCode || 'account'}`);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to generate statement');
+    } finally {
+      setPdfBusy(false);
+    }
+  }, [
+    canStatement,
+    accountId,
+    from,
+    to,
+    includeChildren,
+    q,
+    qDraft,
+    account?.code,
+    accountCode,
+  ]);
 
   const refreshToolbarOptions = useMemo(
     () => ({
       icon: 'refresh',
       hint: 'Reload ledger',
+      disabled: loading || pdfBusy,
       onClick: () => void loadAll(),
     }),
-    [loadAll]
+    [loadAll, loading, pdfBusy]
+  );
+
+  const pdfToolbarOptions = useMemo(
+    () => ({
+      icon: 'exportpdf',
+      text: pdfBusy ? 'Generating…' : 'Generate PDF',
+      hint: 'Download account statement PDF with current filters',
+      disabled: !canStatement || pdfBusy || loading,
+      onClick: () => void generatePdf(),
+    }),
+    [canStatement, pdfBusy, loading, generatePdf]
   );
 
   const titleCode = account?.code || accountCode || '';
@@ -223,6 +308,7 @@ export function AccountMovementsPage({
             width={128}
             showClearButton
             stylingMode="outlined"
+            disabled={pdfBusy}
           />
           <span className="text-xs text-slate-400">→</span>
           <DateBox
@@ -234,14 +320,33 @@ export function AccountMovementsPage({
             width={128}
             showClearButton
             stylingMode="outlined"
+            disabled={pdfBusy}
           />
-          {(isHeader || includeChildren) && (
-            <CheckBox
-              text="Include sub-accounts"
-              value={includeChildren}
-              onValueChanged={(e) => setIncludeChildren(Boolean(e.value))}
-            />
-          )}
+          <TextBox
+            value={qDraft}
+            onValueChanged={(e) => {
+              const next = String(e.value ?? '');
+              setQDraft(next);
+              // Clear immediately so grid / PDF stay aligned when user hits X.
+              if (!next.trim() && q) setQ('');
+            }}
+            onEnterKey={() => setQ(qDraft.trim())}
+            onFocusOut={() => {
+              const next = qDraft.trim();
+              if (next !== q) setQ(next);
+            }}
+            placeholder="Text: note / ref / doc"
+            width={200}
+            showClearButton
+            stylingMode="outlined"
+            disabled={pdfBusy}
+          />
+          <CheckBox
+            text={isHeader ? 'Include child accounts' : 'Include sub-accounts'}
+            value={includeChildren}
+            onValueChanged={(e) => setIncludeChildren(Boolean(e.value))}
+            disabled={pdfBusy}
+          />
         </div>
 
         <div className="flex min-w-[16rem] flex-wrap justify-end gap-x-4 gap-y-1 text-xs tabular-nums text-slate-700">
@@ -302,6 +407,9 @@ export function AccountMovementsPage({
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshToolbarOptions} />
+              {canStatement ? (
+                <GridItem widget="dxButton" location="after" options={pdfToolbarOptions} />
+              ) : null}
             </Toolbar>
 
             <Column
