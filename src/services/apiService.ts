@@ -132,6 +132,12 @@ class ApiService {
     return this.request<{ success: boolean; data: any[] }>('/currencies');
   }
 
+  getCurrencyRateHistory(id: string) {
+    return this.request<{ success: boolean; data: any[] }>(
+      `/currencies/${encodeURIComponent(id)}/history`
+    );
+  }
+
   createCurrency(body: any) {
     return this.request<{ success: boolean; data: any }>('/currencies', {
       method: 'POST',

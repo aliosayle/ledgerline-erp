@@ -90,6 +90,24 @@ CREATE TABLE IF NOT EXISTS currencies (
   INDEX idx_currency_active (is_active)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Append-only taux / exchange-rate history (see also migrate_currency_rate_history.sql)
+CREATE TABLE IF NOT EXISTS currency_rate_history (
+  id VARCHAR(36) PRIMARY KEY,
+  currency_id VARCHAR(36) NOT NULL,
+  old_rate DECIMAL(18, 8) NULL,
+  new_rate DECIMAL(18, 8) NOT NULL,
+  old_secondary_rate DECIMAL(18, 8) NULL,
+  new_secondary_rate DECIMAL(18, 8) NULL,
+  changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  changed_by_user_id VARCHAR(36) NULL,
+  changed_by_username VARCHAR(100) NULL,
+  note VARCHAR(500) NULL,
+  INDEX idx_crh_currency_changed (currency_id, changed_at, id),
+  INDEX idx_crh_changed_at (changed_at),
+  CONSTRAINT fk_crh_currency
+    FOREIGN KEY (currency_id) REFERENCES currencies(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS accounts (
   id VARCHAR(36) PRIMARY KEY,
   code VARCHAR(32) NOT NULL UNIQUE,

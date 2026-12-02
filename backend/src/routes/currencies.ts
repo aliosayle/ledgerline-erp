@@ -4,6 +4,7 @@ import {
   createCurrency,
   updateCurrency,
   deleteCurrency,
+  listCurrencyRateHistory,
 } from '../services/currencyService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
@@ -11,6 +12,13 @@ import { asyncHandler } from '../middleware/errorHandler';
 
 const router = Router();
 router.use(authenticateToken);
+
+function actorFrom(req: AuthRequest) {
+  return {
+    userId: req.user?.id || null,
+    username: req.user?.username || req.tokenPayload?.username || null,
+  };
+}
 
 router.get(
   '/',
@@ -20,11 +28,20 @@ router.get(
   })
 );
 
+router.get(
+  '/:id/history',
+  requirePermission('currencies:view_list', 'currencies:read'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const rows = await listCurrencyRateHistory(req.params.id);
+    res.json({ success: true, data: rows });
+  })
+);
+
 router.post(
   '/',
   requirePermission('currencies:create', 'currencies:edit', 'currencies:delete', 'currencies:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
-    const row = await createCurrency(req.body);
+    const row = await createCurrency(req.body, actorFrom(req));
     await writeAuditLog({
       userId: req.user?.id,
       username: req.user?.username,
@@ -44,7 +61,7 @@ router.put(
   '/:id',
   requirePermission('currencies:create', 'currencies:edit', 'currencies:delete', 'currencies:write'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
-    const row = await updateCurrency(req.params.id, req.body);
+    const row = await updateCurrency(req.params.id, req.body, actorFrom(req));
     await writeAuditLog({
       userId: req.user?.id,
       username: req.user?.username,

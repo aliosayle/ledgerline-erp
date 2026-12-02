@@ -49,6 +49,19 @@ export interface Currency {
   notes?: string | null;
 }
 
+export interface CurrencyRateHistoryEntry {
+  id: string;
+  currencyId: string;
+  oldRate: number | null;
+  newRate: number;
+  oldSecondaryRate?: number | null;
+  newSecondaryRate?: number | null;
+  changedAt: string;
+  changedByUserId?: string | null;
+  changedByUsername?: string | null;
+  note?: string | null;
+}
+
 export interface Account {
   id: string;
   code: string;
