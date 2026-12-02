@@ -11,6 +11,11 @@ import { useAuth } from './AuthContext';
 
 export type DateDisplayFormat = 'dd/MM/yyyy' | 'yyyy-MM-dd' | 'MM/dd/yyyy';
 
+export type SidebarNavPref = {
+  order: string[];
+  hidden: string[];
+};
+
 export type UserPrefs = {
   coa_hide_main_accounts: boolean;
   default_currency_id: string | null;
@@ -18,6 +23,7 @@ export type UserPrefs = {
   default_transaction_type: string;
   default_page_size: number;
   date_display_format: DateDisplayFormat;
+  sidebar_nav: SidebarNavPref;
 };
 
 const DEFAULTS: UserPrefs = {
@@ -27,6 +33,7 @@ const DEFAULTS: UserPrefs = {
   default_transaction_type: 'ALL',
   default_page_size: 25,
   date_display_format: 'dd/MM/yyyy',
+  sidebar_nav: { order: [], hidden: [] },
 };
 
 type Ctx = {
@@ -37,6 +44,15 @@ type Ctx = {
 };
 
 const UserPreferencesContext = createContext<Ctx | undefined>(undefined);
+
+function coerceSidebarNav(raw: unknown): SidebarNavPref {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULTS.sidebar_nav };
+  const obj = raw as Record<string, unknown>;
+  return {
+    order: Array.isArray(obj.order) ? obj.order.map(String).filter(Boolean) : [],
+    hidden: Array.isArray(obj.hidden) ? obj.hidden.map(String).filter(Boolean) : [],
+  };
+}
 
 function coercePrefs(
   rows: Array<{ key: string; value: unknown }> | undefined | null
@@ -68,6 +84,7 @@ function coercePrefs(
     date_display_format: (allowedDates.includes(dateFmt as DateDisplayFormat)
       ? dateFmt
       : DEFAULTS.date_display_format) as DateDisplayFormat,
+    sidebar_nav: coerceSidebarNav(map.get('sidebar_nav')),
   };
 }
 

@@ -22,6 +22,11 @@ export const ALLOWED_PREF_KEYS = new Set([
   'default_page_size',
   /** DateBox / date column display format (DevExtreme). */
   'date_display_format',
+  /**
+   * Sidebar layout: top-level section order + hidden paths.
+   * Value shape: { order: string[]; hidden: string[] }
+   */
+  'sidebar_nav',
 ]);
 
 /** Defaults when no row exists for the user. */
@@ -54,6 +59,7 @@ export const PREF_DEFAULTS: Record<string, unknown> = {
   default_transaction_type: 'ALL',
   default_page_size: 25,
   date_display_format: 'dd/MM/yyyy',
+  sidebar_nav: { order: [], hidden: [] },
 };
 
 const PAGE_SIZE_ALLOWED = new Set([25, 50, 100, 200, 500]);
@@ -81,6 +87,16 @@ export function normalizePrefValue(prefKey: string, value: unknown): unknown {
     case 'date_display_format': {
       const s = String(value ?? 'dd/MM/yyyy');
       return DATE_FORMAT_ALLOWED.has(s) ? s : 'dd/MM/yyyy';
+    }
+    case 'sidebar_nav': {
+      const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+      const order = Array.isArray(raw.order)
+        ? raw.order.map((p) => String(p).slice(0, 120)).filter(Boolean).slice(0, 48)
+        : [];
+      const hidden = Array.isArray(raw.hidden)
+        ? raw.hidden.map((p) => String(p).slice(0, 120)).filter(Boolean).slice(0, 48)
+        : [];
+      return { order, hidden };
     }
     default:
       return value;

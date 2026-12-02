@@ -146,18 +146,23 @@ function buildAccountsChildren(): NavChild[] {
   return children;
 }
 
+/** Opened from the header profile menu — not listed in the sidebar. */
+export const settingsNavItem: NavItem = {
+  path: '/settings',
+  icon: Settings,
+  label: 'Settings',
+  component: <SettingsPage />,
+};
+
+/** Sentinel path used in sidebar_nav prefs for the Administration block. */
+export const ADMIN_NAV_PATH = '__admin__';
+
 export const mainNavItems: NavItem[] = [
   {
     path: '/dashboard',
     icon: LayoutDashboard,
     label: 'Dashboard',
     component: <Dashboard />,
-  },
-  {
-    path: '/settings',
-    icon: Settings,
-    label: 'Settings',
-    component: <SettingsPage />,
   },
   {
     path: '/currencies',

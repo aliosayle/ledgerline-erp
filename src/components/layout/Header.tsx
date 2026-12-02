@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { LogOut, RefreshCw, Settings, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../contexts/AuthContext';
 import { useActiveAccount } from '../../contexts/ActiveAccountContext';
 import { useSidebar } from '../../contexts/SidebarContext';
+import { useTabs } from '../../contexts/TabContext';
+import { settingsNavItem } from '../../lib/navRegistry';
 import { cn } from '../../lib/utils';
 import apiService from '../../services/apiService';
 import { AtlasMark, AtlasWordmark } from '../brand/AtlasMark';
@@ -17,12 +19,35 @@ type SyncJob = {
   finishedAt?: string | null;
 };
 
+function displayName(user: {
+  firstName?: string | null;
+  lastName?: string | null;
+  username: string;
+}) {
+  const full = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+  return full || user.username;
+}
+
+function initials(user: {
+  firstName?: string | null;
+  lastName?: string | null;
+  username: string;
+}) {
+  const a = (user.firstName || '').trim();
+  const b = (user.lastName || '').trim();
+  if (a || b) return `${a.charAt(0)}${b.charAt(0) || a.charAt(1) || ''}`.toUpperCase() || 'U';
+  return user.username.slice(0, 2).toUpperCase();
+}
+
 export function Header() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, logout } = useAuth();
   const { isCollapsed } = useSidebar();
   const { account, clearActiveAccount } = useActiveAccount();
+  const { addTab } = useTabs();
   const [syncing, setSyncing] = useState(false);
   const [progressLine, setProgressLine] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const pollRef = useRef<number | null>(null);
   const toastIdRef = useRef<string | number | null>(null);
 
@@ -34,6 +59,22 @@ export function Header() {
   };
 
   useEffect(() => () => stopPoll(), []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
 
   const watchJob = (jobId: string) => {
     stopPoll();
@@ -105,6 +146,16 @@ export function Header() {
     }
   };
 
+  const openSettings = () => {
+    setMenuOpen(false);
+    addTab({
+      title: settingsNavItem.label,
+      path: settingsNavItem.path,
+      component: settingsNavItem.component,
+      closable: true,
+    });
+  };
+
   return (
     <header
       className={cn(
@@ -163,10 +214,76 @@ export function Header() {
               </button>
             </div>
           ) : null}
-          <div className="truncate text-xs tracking-wide text-brand-slate">
-            {user?.username}
-            {user?.role ? ` · ${user.role}` : ''}
-          </div>
+
+          {user ? (
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                className={cn(
+                  'inline-flex h-8 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 pl-1 pr-2.5 text-left transition',
+                  'hover:border-slate-300 hover:bg-white',
+                  menuOpen && 'border-brand-steel/40 bg-white shadow-sm'
+                )}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                title="Account menu"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-ink text-[10px] font-semibold tracking-wide text-white">
+                  {user.avatar ? (
+                    <img src={user.avatar} alt="" className="h-6 w-6 rounded-full object-cover" />
+                  ) : (
+                    initials(user)
+                  )}
+                </span>
+                <span className="hidden max-w-[140px] truncate text-[11px] font-medium text-brand-ink sm:inline">
+                  {displayName(user)}
+                </span>
+              </button>
+
+              {menuOpen ? (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+                >
+                  <div className="border-b border-slate-100 px-3 py-2.5">
+                    <div className="truncate text-sm font-semibold text-slate-900">
+                      {displayName(user)}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500">
+                      @{user.username}
+                      {user.role ? ` · ${user.role}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={openSettings}
+                    className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  >
+                    <Settings className="h-4 w-4 text-slate-500" />
+                    Settings
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      logout();
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  >
+                    <LogOut className="h-4 w-4 text-slate-500" />
+                    Sign out
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 text-slate-400">
+              <UserRound className="h-4 w-4" />
+            </div>
+          )}
         </div>
       </div>
     </header>

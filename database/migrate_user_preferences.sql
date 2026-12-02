@@ -24,3 +24,4 @@ CREATE TABLE IF NOT EXISTS user_preferences (
 --   default_transaction_type     string   default 'ALL' — JE header Transaction
 --   default_page_size            number   25|50|100|200|500 — ErpGridChrome default
 --   date_display_format          string   dd/MM/yyyy|yyyy-MM-dd|MM/dd/yyyy
+--   sidebar_nav                  object   { order: string[]; hidden: string[] } — sidebar layout
