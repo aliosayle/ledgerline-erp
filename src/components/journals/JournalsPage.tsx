@@ -42,10 +42,10 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { showAtlasConfirm } from '../../lib/atlasConfirm';
+import { setTabCloseGuard } from '../../lib/tabCloseGuard';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
-import { useTabs } from '../../contexts/TabContext';
-import { AccountsPage } from '../accounts/AccountsPage';
 
 type JournalDocType = 'journal_entry' | 'opening_entry' | 'multi_credit' | 'multi_debit';
 
@@ -57,7 +57,16 @@ const LABELS: Record<JournalDocType, string> = {
 };
 
 const PREF_JE_COLUMNS = 'je_line_columns';
-const H = 24;
+const H = 22;
+
+function dual(a: ReactNode, b?: ReactNode) {
+  return (
+    <div className="atlas-so-dual">
+      {a}
+      {b || <span />}
+    </div>
+  );
+}
 
 const DEFAULT_COL_VISIBLE: Record<string, boolean> = {
   accountId: true,
@@ -198,23 +207,6 @@ function recomputeLine(
 const UTILITIES = [
   { id: 'delete_all', text: 'Delete All Records' },
   { id: 'insert_other', text: 'Insert From Other Journal Entry' },
-  { id: 'sep_closing', text: '— Closing —', disabled: true },
-  { id: 'closing', text: 'Insert Closing Accounts', disabled: true },
-  { id: 'sep_exch', text: '— Exchange —', disabled: true },
-  { id: 'exch', text: 'Insert Exchange Voucher', disabled: true },
-  { id: 'exch_range', text: 'Insert Exchange Voucher (date range)', disabled: true },
-  { id: 'exch_curr2', text: 'Insert Exchange Voucher (currency 2)', disabled: true },
-  { id: 'sep_ops', text: '— Operations —', disabled: true },
-  { id: 'stock_var', text: 'Insert Stock Variation', disabled: true },
-  { id: 'salary', text: 'Insert Salary From Employee', disabled: true },
-  { id: 'depr', text: 'Insert Depr.% For Assets', disabled: true },
-  { id: 'sep_pay', text: '— Pay / Freight —', disabled: true },
-  { id: 'pay_import', text: 'Insert Pay Info From Importation', disabled: true },
-  { id: 'pay_due', text: 'Insert From Pay Info By Due Date', disabled: true },
-  { id: 'freight', text: 'Pay Freight By Due Date', disabled: true },
-  { id: 'sep_import', text: '— Import —', disabled: true },
-  { id: 'opening', text: 'Insert Opening From Old Year', disabled: true },
-  { id: 'omega', text: 'Insert From Omega', disabled: true },
 ] as const;
 
 export function JournalsPage({
@@ -235,7 +227,6 @@ export function JournalsPage({
   documentId?: string | null;
 }) {
   const { hasAnyPermission } = useAuth();
-  const { addTab } = useTabs();
   const canCreate = hasAnyPermission(['journals:create'] as any);
   const canEdit = hasAnyPermission(['journals:edit'] as any);
   const canDelete = hasAnyPermission(['journals:delete'] as any);
@@ -262,6 +253,8 @@ export function JournalsPage({
   } | null>(null);
   const [insertOpen, setInsertOpen] = useState(false);
   const [insertSourceId, setInsertSourceId] = useState<string | null>(null);
+  const [accWindowOpen, setAccWindowOpen] = useState(false);
+  const [accWindowAccountId, setAccWindowAccountId] = useState<string | null>(null);
   const gridRef = useRef<DataGridRef>(null);
   const linesGridRef = useRef<DataGridRef>(null);
   const [header, setHeader] = useState({
@@ -835,13 +828,53 @@ export function JournalsPage({
     }
   };
 
+  const formDirty = useMemo(() => {
+    if (mode !== 'form' || posted) return false;
+    if (String(header.note || '').trim()) return true;
+    if (String(header.docNo || '').trim()) return true;
+    if (String(header.job || '').trim()) return true;
+    return lines.some((l) => !isJeLineEmpty(l));
+  }, [mode, posted, header.note, header.docNo, header.job, lines]);
+
+  useEffect(() => {
+    if (mode !== 'form') {
+      setTabCloseGuard(`/accounts/ops/${docType}`, null);
+      setTabCloseGuard(`/journals/doc/journal/${docType}`, null);
+      return;
+    }
+    const keys = [`/accounts/ops/${docType}`, `/journals/doc/journal/${docType}`];
+    const guard = {
+      confirmClose: async () => {
+        if (!formDirty || posted) return true;
+        return showAtlasConfirm({
+          title: 'Discard journal entry?',
+          message: 'This journal entry has unsaved data. Close the tab and discard?',
+          confirmText: 'Discard',
+          cancelText: 'Keep editing',
+          danger: true,
+        });
+      },
+    };
+    for (const k of keys) setTabCloseGuard(k, guard);
+    return () => {
+      for (const k of keys) setTabCloseGuard(k, null);
+    };
+  }, [mode, docType, formDirty, posted]);
+
   const runUtility = async (id: string) => {
     if (posted) {
       toast.message('Posted journals are locked');
       return;
     }
     if (id === 'delete_all') {
-      if (!window.confirm('Delete all lines on this journal entry?')) return;
+      const ok = await showAtlasConfirm({
+        title: 'Delete all lines?',
+        message: 'Delete all records on this journal entry?',
+        confirmText: 'Delete all',
+        cancelText: 'Cancel',
+        danger: true,
+      });
+      if (!ok) return;
       const blank = [
         blankLine(1, {
           job: header.job,
@@ -863,9 +896,7 @@ export function JournalsPage({
     if (id === 'insert_other') {
       setInsertSourceId(null);
       setInsertOpen(true);
-      return;
     }
-    toast.message('Deferred — see docs (Omega / closing / exchange / import helpers)');
   };
 
   const confirmInsertFromOther = async () => {
@@ -926,18 +957,22 @@ export function JournalsPage({
   };
 
   const openAccWindow = () => {
-    const code = accInfo?.code;
-    addTab({
-      title: code ? `Accounts · ${code}` : 'Accounts',
-      path: '/accounts',
-      component: <AccountsPage />,
-      closable: true,
-    });
+    const focused =
+      linesRef.current.find((l) => l.accountId)?.accountId ||
+      (accInfo?.code
+        ? [...accountCacheRef.current.values()].find((a) => a.code === accInfo.code)?.id
+        : null) ||
+      null;
+    setAccWindowAccountId(focused ? String(focused) : null);
+    if (focused) {
+      void refreshAccInfo(accountCacheRef.current.get(String(focused)));
+    }
+    setAccWindowOpen(true);
   };
 
   const infoRow = (k: string, v: ReactNode) => (
-    <div className="flex items-baseline gap-2 text-[11px] leading-tight">
-      <span className="w-16 shrink-0 text-slate-500">{k}</span>
+    <div className="flex items-baseline gap-1.5 text-[10px] leading-[1.25]">
+      <span className="w-14 shrink-0 text-slate-500">{k}</span>
       <span className="min-w-0 truncate font-medium text-brand-ink">{v || '—'}</span>
     </div>
   );
@@ -946,128 +981,152 @@ export function JournalsPage({
     return (
       <div className="atlas-so-host">
         <div className="atlas-so-form">
-          <div className="atlas-so-header grid grid-cols-12 gap-x-3 gap-y-1 border-b border-slate-200 px-3 py-2">
-            <div className="col-span-3 flex flex-col gap-0.5">
-              <div className="atlas-so-section-label">Document</div>
+          <div className="atlas-so-header atlas-voucher-dense atlas-je-header grid grid-cols-12 items-start gap-x-3 gap-y-0 border-b border-slate-200 px-3 py-1">
+            <div className="col-span-5 flex flex-col gap-px">
+              <div className="atlas-so-section-label !mb-0.5 !pb-0">Document</div>
               {isMulti
-                ? field(
-                    'Control',
-                    <SelectBox
-                      dataSource={accountStore}
-                      value={header.controlAccountId || null}
-                      valueExpr="id"
-                      displayExpr={accountDisplay}
-                      searchEnabled
-                      searchTimeout={200}
-                      showClearButton
-                      placeholder="Select control account…"
-                      stylingMode="outlined"
-                      height={H}
-                      onValueChanged={(e) => {
-                        const id = e.value || '';
-                        setField('controlAccountId', id);
-                        if (!id) {
-                          setField('controlAccountCode', '');
-                          setField('controlAccountName', '');
-                          return;
+                ? dual(
+                    field(
+                      'Control',
+                      <SelectBox
+                        dataSource={accountStore}
+                        value={header.controlAccountId || null}
+                        valueExpr="id"
+                        displayExpr={accountDisplay}
+                        searchEnabled
+                        searchTimeout={200}
+                        showClearButton
+                        placeholder="Control account…"
+                        stylingMode="outlined"
+                        height={H}
+                        onValueChanged={(e) => {
+                          const id = e.value || '';
+                          setField('controlAccountId', id);
+                          if (!id) {
+                            setField('controlAccountCode', '');
+                            setField('controlAccountName', '');
+                            return;
+                          }
+                          void apiService.getAccount(String(id)).then((r) => {
+                            setHeader((h) => ({
+                              ...h,
+                              controlAccountId: r.data.id,
+                              controlAccountCode: r.data.code,
+                              controlAccountName: r.data.name,
+                            }));
+                          });
+                        }}
+                      />
+                    ),
+                    field(
+                      'Name',
+                      <TextBox
+                        value={
+                          header.controlAccountCode
+                            ? `${header.controlAccountCode}${
+                                header.controlAccountName ? ` — ${header.controlAccountName}` : ''
+                              }`
+                            : ''
                         }
-                        void apiService.getAccount(String(id)).then((r) => {
-                          setHeader((h) => ({
-                            ...h,
-                            controlAccountId: r.data.id,
-                            controlAccountCode: r.data.code,
-                            controlAccountName: r.data.name,
-                          }));
-                        });
-                      }}
-                    />
+                        height={H}
+                        stylingMode="outlined"
+                        readOnly
+                      />
+                    )
                   )
                 : null}
-              {field(
-                'Date',
-                <DateBox
-                  value={header.journalDate}
-                  height={H}
-                  displayFormat="dd/MM/yyyy"
-                  stylingMode="outlined"
-                  openOnFieldClick
-                  onValueChanged={(e) => setField('journalDate', e.value ? todayFrom(e.value) : '')}
-                />
+              {dual(
+                field(
+                  'Date',
+                  <DateBox
+                    value={header.journalDate}
+                    height={H}
+                    displayFormat="dd/MM/yyyy"
+                    stylingMode="outlined"
+                    openOnFieldClick
+                    onValueChanged={(e) => setField('journalDate', e.value ? todayFrom(e.value) : '')}
+                  />
+                ),
+                field('Type', <TextBox value={label} height={H} stylingMode="outlined" readOnly />)
               )}
-              {field('Type', <TextBox value={label} height={H} stylingMode="outlined" readOnly />)}
-              {field(
-                'No',
-                <TextBox
-                  value={header.docNo}
-                  height={H}
-                  stylingMode="outlined"
-                  onValueChanged={(e) => setField('docNo', e.value || '')}
-                />
+              {dual(
+                field(
+                  'No',
+                  <TextBox
+                    value={header.docNo}
+                    height={H}
+                    stylingMode="outlined"
+                    onValueChanged={(e) => setField('docNo', e.value || '')}
+                  />
+                ),
+                field(
+                  'Job',
+                  <SelectBox
+                    dataSource={jobStore}
+                    value={header.job || null}
+                    valueExpr="id"
+                    displayExpr={(r: any) => (r?.name ? `${r.id} — ${r.name}` : r?.id || '')}
+                    searchEnabled
+                    showClearButton
+                    stylingMode="outlined"
+                    height={H}
+                    onValueChanged={(e) => setField('job', e.value || '')}
+                  />
+                )
               )}
-              {field(
-                'Job',
-                <SelectBox
-                  dataSource={jobStore}
-                  value={header.job || null}
-                  valueExpr="id"
-                  displayExpr={(r: any) => (r?.name ? `${r.id} — ${r.name}` : r?.id || '')}
-                  searchEnabled
-                  showClearButton
-                  stylingMode="outlined"
-                  height={H}
-                  onValueChanged={(e) => setField('job', e.value || '')}
-                />
-              )}
-              {field(
-                'Transaction',
-                <SelectBox
-                  dataSource={txnStore}
-                  value={header.transactionType || 'ALL'}
-                  valueExpr="id"
-                  displayExpr={(r: any) => r?.name || r?.id || ''}
-                  searchEnabled
-                  stylingMode="outlined"
-                  height={H}
-                  onValueChanged={(e) => setField('transactionType', e.value || 'ALL')}
-                />
-              )}
-              {field(
-                'Curr 2',
-                <SelectBox
-                  dataSource={currencies}
-                  value={header.currency2Id || null}
-                  valueExpr="id"
-                  displayExpr={(c: Currency) =>
-                    c ? `${c.code}${c.exchangeRate != null ? ` · ${c.exchangeRate}` : ''}` : ''
-                  }
-                  searchEnabled
-                  showClearButton
-                  stylingMode="outlined"
-                  height={H}
-                  onValueChanged={(e) => {
-                    const id = e.value || '';
-                    const cur = currencies.find((c) => c.id === id);
-                    setHeader((h) => ({
-                      ...h,
-                      currency2Id: id,
-                      currRate: cur?.exchangeRate != null ? Number(cur.exchangeRate) : h.currRate,
-                      rate2:
-                        cur?.secondaryRate != null
-                          ? Number(cur.secondaryRate)
-                          : cur?.exchangeRate != null
-                            ? Number(cur.exchangeRate)
-                            : h.rate2,
-                    }));
-                  }}
-                />
+              {dual(
+                field(
+                  'Transaction',
+                  <SelectBox
+                    dataSource={txnStore}
+                    value={header.transactionType || 'ALL'}
+                    valueExpr="id"
+                    displayExpr={(r: any) => r?.name || r?.id || ''}
+                    searchEnabled
+                    stylingMode="outlined"
+                    height={H}
+                    onValueChanged={(e) => setField('transactionType', e.value || 'ALL')}
+                  />
+                ),
+                field(
+                  'Curr 2',
+                  <SelectBox
+                    dataSource={currencies}
+                    value={header.currency2Id || null}
+                    valueExpr="id"
+                    displayExpr={(c: Currency) =>
+                      c ? `${c.code}${c.exchangeRate != null ? ` · ${c.exchangeRate}` : ''}` : ''
+                    }
+                    searchEnabled
+                    showClearButton
+                    stylingMode="outlined"
+                    height={H}
+                    onValueChanged={(e) => {
+                      const id = e.value || '';
+                      const cur = currencies.find((c) => c.id === id);
+                      setHeader((h) => ({
+                        ...h,
+                        currency2Id: id,
+                        currRate: cur?.exchangeRate != null ? Number(cur.exchangeRate) : h.currRate,
+                        rate2:
+                          cur?.secondaryRate != null
+                            ? Number(cur.secondaryRate)
+                            : cur?.exchangeRate != null
+                              ? Number(cur.exchangeRate)
+                              : h.rate2,
+                      }));
+                    }}
+                  />
+                )
               )}
             </div>
 
-            <div className="col-span-5 flex flex-col gap-1 pt-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="flex items-center gap-1.5 text-[12px] font-semibold text-rose-700">
+            <div className="col-span-4 flex flex-col gap-px pt-5">
+              <div className="flex flex-wrap items-center gap-2 min-h-[22px]">
+                <label className="flex items-center gap-1 text-[11px] font-semibold text-rose-700">
                   <CheckBox
                     value={header.autoExchange}
+                    height={16}
                     onValueChanged={(e) => {
                       const on = Boolean(e.value);
                       setField('autoExchange', on);
@@ -1082,19 +1141,19 @@ export function JournalsPage({
                   />
                   Auto Exchange
                 </label>
-                <div
+                <span
                   className={cn(
-                    'min-h-[28px] min-w-[160px] flex-1 rounded border px-2 py-1 text-[12px] font-semibold',
+                    'rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
                     posted
                       ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
                       : 'border-slate-200 bg-slate-50 text-slate-700'
                   )}
                 >
-                  {posted ? 'Posted to statement' : header.status || 'draft'}
-                </div>
+                  {posted ? 'Posted' : header.status || 'draft'}
+                </span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                {field(
+              {dual(
+                field(
                   'Rate',
                   <NumberBox
                     value={header.currRate ?? undefined}
@@ -1103,8 +1162,8 @@ export function JournalsPage({
                     format="#,##0.####"
                     onValueChanged={(e) => setField('currRate', e.value ?? null)}
                   />
-                )}
-                {field(
+                ),
+                field(
                   'Rate 2',
                   <NumberBox
                     value={header.rate2 ?? undefined}
@@ -1113,29 +1172,12 @@ export function JournalsPage({
                     format="#,##0.####"
                     onValueChanged={(e) => setField('rate2', e.value ?? null)}
                   />
-                )}
-              </div>
-              {isMulti ? (
-                field(
-                  'Control name',
-                  <TextBox
-                    value={
-                      header.controlAccountCode
-                        ? `${header.controlAccountCode}${
-                            header.controlAccountName ? ` — ${header.controlAccountName}` : ''
-                          }`
-                        : ''
-                    }
-                    height={H}
-                    stylingMode="outlined"
-                    readOnly
-                  />
                 )
-              ) : null}
+              )}
             </div>
 
-            <div className="col-span-4 rounded border border-slate-200 bg-slate-50/80 px-2.5 py-1.5">
-              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            <div className="col-span-3 rounded border border-slate-200 bg-slate-50/80 px-2 py-1 leading-tight">
+              <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                 Acc Info
               </div>
               {infoRow('Acc #', accInfo?.code)}
@@ -1143,7 +1185,9 @@ export function JournalsPage({
               {infoRow('Currency', accInfo?.currency)}
               {infoRow(
                 'Balance',
-                accInfo?.balance != null ? accInfo.balance.toLocaleString(undefined, { maximumFractionDigits: 2 }) : null
+                accInfo?.balance != null
+                  ? accInfo.balance.toLocaleString(undefined, { maximumFractionDigits: 2 })
+                  : null
               )}
               {infoRow('Default bank', accInfo?.defaultBank)}
             </div>
@@ -1474,30 +1518,26 @@ export function JournalsPage({
           </div>
 
           <div className="atlas-so-footer atlas-so-footer-dense">
-            <div className="atlas-so-footer-note flex flex-col gap-1">
+            <div className="atlas-so-footer-note flex min-w-0 items-center gap-2">
               <DropDownButton
                 text="Utilities"
-                icon="preferences"
                 stylingMode="outlined"
-                dropDownOptions={{ width: 280 }}
+                height={28}
+                elementAttr={{ class: 'atlas-je-utilities-btn' }}
+                dropDownOptions={{ width: 260 }}
                 items={[...UTILITIES]}
                 keyExpr="id"
                 displayExpr="text"
                 onItemClick={(e) => {
-                  const id = String(e.itemData?.id || '');
-                  if (e.itemData?.disabled) {
-                    toast.message('Deferred — see docs');
-                    return;
-                  }
-                  void runUtility(id);
+                  void runUtility(String(e.itemData?.id || ''));
                 }}
               />
-              <label className="atlas-so-footer-note-field">
-                <span className="atlas-so-footer-note-label">Note:</span>
+              <label className="atlas-so-footer-note-field min-w-0 flex-1">
+                <span className="atlas-so-footer-note-label !pt-1.5">Note:</span>
                 <TextArea
                   value={header.note}
-                  height={40}
-                  minHeight={40}
+                  height={28}
+                  minHeight={28}
                   stylingMode="outlined"
                   autoResizeEnabled={false}
                   onValueChanged={(e) => setField('note', e.value || '')}
@@ -1516,7 +1556,7 @@ export function JournalsPage({
               <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
             </div>
             <div className="atlas-so-footer-cluster">
-              <div className="atlas-so-footer-buttons">
+              <div className="atlas-so-footer-buttons !flex-row !items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -1531,7 +1571,7 @@ export function JournalsPage({
                   type="button"
                   onClick={openAccWindow}
                   className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
-                  title="Open Accounts"
+                  title="Account window"
                 >
                   Acc Window
                 </button>
@@ -1612,6 +1652,61 @@ export function JournalsPage({
                 onClick={() => void confirmInsertFromOther()}
               >
                 Insert lines
+              </button>
+            </div>
+          </div>
+        </DxPopup>
+
+        <DxPopup
+          visible={accWindowOpen}
+          onHiding={() => setAccWindowOpen(false)}
+          showTitle
+          title="Acc Window"
+          width={440}
+          height="auto"
+          dragEnabled
+        >
+          <div className="flex flex-col gap-3 p-3">
+            <SelectBox
+              dataSource={accountStore}
+              value={accWindowAccountId}
+              valueExpr="id"
+              displayExpr={accountDisplay}
+              searchEnabled
+              searchTimeout={200}
+              showClearButton
+              stylingMode="outlined"
+              height={H}
+              placeholder="Find account…"
+              onValueChanged={(e) => {
+                const id = e.value ? String(e.value) : null;
+                setAccWindowAccountId(id);
+                if (!id) {
+                  setAccInfo(null);
+                  return;
+                }
+                void refreshAccInfo(accountCacheRef.current.get(id) || ({ id } as Account));
+              }}
+            />
+            <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
+              {infoRow('Acc #', accInfo?.code)}
+              {infoRow('Account', accInfo?.name)}
+              {infoRow('Currency', accInfo?.currency)}
+              {infoRow(
+                'Balance',
+                accInfo?.balance != null
+                  ? accInfo.balance.toLocaleString(undefined, { maximumFractionDigits: 2 })
+                  : null
+              )}
+              {infoRow('Default bank', accInfo?.defaultBank)}
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
+                onClick={() => setAccWindowOpen(false)}
+              >
+                Close
               </button>
             </div>
           </div>

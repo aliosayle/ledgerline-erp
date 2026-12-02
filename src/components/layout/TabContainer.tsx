@@ -7,6 +7,7 @@ import {
 } from '../../contexts/TabContext';
 import { useTabWeightRegistry } from '../../contexts/TabPanelContext';
 import { getStockOpCloseGuard } from '../../lib/stockOpBus';
+import { confirmTabClose } from '../../lib/tabCloseGuard';
 import { cn } from '../../lib/utils';
 import { KeepAlivePanel } from './KeepAlivePanel';
 
@@ -186,6 +187,8 @@ export function TabContainer() {
                     if (tab.path === '/stock') {
                       const guard = getStockOpCloseGuard();
                       if (guard && !(await guard.close())) return;
+                    } else if (!(await confirmTabClose(tab.path))) {
+                      return;
                     }
                     closeTab(tab.id);
                   })();
@@ -198,6 +201,8 @@ export function TabContainer() {
                       if (tab.path === '/stock') {
                         const guard = getStockOpCloseGuard();
                         if (guard && !(await guard.close())) return;
+                      } else if (!(await confirmTabClose(tab.path))) {
+                        return;
                       }
                       closeTab(tab.id);
                     })();
@@ -385,6 +390,8 @@ export function TabContainer() {
                     if (t?.path === '/stock') {
                       const guard = getStockOpCloseGuard();
                       if (guard && !(await guard.close())) return;
+                    } else if (t?.path && !(await confirmTabClose(t.path))) {
+                      return;
                     }
                     closeTab(menu.tabId);
                     setMenu(null);
