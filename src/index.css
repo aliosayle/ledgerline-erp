@@ -761,6 +761,25 @@ body {
   margin-bottom: 2px;
   line-height: 1.1;
 }
+.atlas-je-auto-ex {
+  width: 100%;
+  border: 1px solid #c5d0db;
+  border-radius: 2px;
+  background: #fff;
+  padding: 0 8px;
+  box-sizing: border-box;
+  height: 22px !important;
+}
+.atlas-je-header .atlas-je-status-draft,
+.atlas-je-header .atlas-je-status-posted {
+  text-transform: uppercase;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  letter-spacing: 0.04em;
+}
+.atlas-je-header .atlas-je-status-posted {
+  color: #065f46 !important;
+}
 .atlas-so-footer-note-field {
   display: flex;
   align-items: flex-start;

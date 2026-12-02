@@ -3,8 +3,15 @@ import DataGrid, {
   Column,
   ColumnChooser,
   Editing,
+  FilterRow,
+  HeaderFilter,
   Lookup,
+  Paging,
+  Scrolling,
+  SearchPanel,
   Selection,
+  Summary,
+  TotalItem,
   Toolbar,
   Item as GridItem,
   Button as GridButton,
@@ -254,7 +261,10 @@ export function JournalsPage({
   const [insertOpen, setInsertOpen] = useState(false);
   const [insertSourceId, setInsertSourceId] = useState<string | null>(null);
   const [accWindowOpen, setAccWindowOpen] = useState(false);
-  const [accWindowAccountId, setAccWindowAccountId] = useState<string | null>(null);
+  const [accWindowRows, setAccWindowRows] = useState<Account[]>([]);
+  const [accWindowLoading, setAccWindowLoading] = useState(false);
+  const [accWindowSelected, setAccWindowSelected] = useState<Account | null>(null);
+  const accWindowGridRef = useRef<DataGridRef>(null);
   const gridRef = useRef<DataGridRef>(null);
   const linesGridRef = useRef<DataGridRef>(null);
   const [header, setHeader] = useState({
@@ -956,18 +966,64 @@ export function JournalsPage({
     }
   };
 
+  const loadAccWindowRows = useCallback(async (q = '') => {
+    setAccWindowLoading(true);
+    try {
+      // Fast searchable first page for Acc Window; fall back to full CoA when empty query.
+      let rows: Account[] = [];
+      try {
+        const searched = await apiService.searchAccounts(q, {
+          limit: q ? 200 : 500,
+          postableOnly: !q,
+          scope: 'transact',
+          activeOnly: true,
+        });
+        rows = (searched.data || []) as Account[];
+      } catch {
+        rows = [];
+      }
+      if (!q && rows.length < 50) {
+        const all = await apiService.getAccounts();
+        rows = ((all.data || []) as Account[]).filter((a) => a?.isActive !== false);
+      }
+      rememberAccounts(rows);
+      setAccWindowRows(rows);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to load accounts');
+      setAccWindowRows([]);
+    } finally {
+      setAccWindowLoading(false);
+    }
+  }, [rememberAccounts]);
+
   const openAccWindow = () => {
-    const focused =
+    const focusedId =
       linesRef.current.find((l) => l.accountId)?.accountId ||
       (accInfo?.code
         ? [...accountCacheRef.current.values()].find((a) => a.code === accInfo.code)?.id
         : null) ||
       null;
-    setAccWindowAccountId(focused ? String(focused) : null);
-    if (focused) {
-      void refreshAccInfo(accountCacheRef.current.get(String(focused)));
-    }
+    const focused = focusedId ? accountCacheRef.current.get(String(focusedId)) || null : null;
+    setAccWindowSelected(focused);
+    if (focused) void refreshAccInfo(focused);
     setAccWindowOpen(true);
+    void loadAccWindowRows();
+  };
+
+  const applyAccWindowSelection = (row: Account | null) => {
+    if (!row?.id) return;
+    accountCacheRef.current.set(String(row.id), row);
+    void refreshAccInfo(row);
+    // If the focused / first empty line has no account yet, fill it.
+    const cur = linesRef.current;
+    const target =
+      cur.find((l) => !String(l.accountId || '').trim()) ||
+      cur[0];
+    if (target && !posted) {
+      const patchRow: Record<string, unknown> = { ...target, lineNo: target.lineNo };
+      applyAccountToLine(patchRow, row);
+    }
+    setAccWindowOpen(false);
   };
 
   const infoRow = (k: string, v: ReactNode) => (
@@ -1121,37 +1177,7 @@ export function JournalsPage({
               )}
             </div>
 
-            <div className="col-span-4 flex flex-col gap-px pt-5">
-              <div className="flex flex-wrap items-center gap-2 min-h-[22px]">
-                <label className="flex items-center gap-1 text-[11px] font-semibold text-rose-700">
-                  <CheckBox
-                    value={header.autoExchange}
-                    height={16}
-                    onValueChanged={(e) => {
-                      const on = Boolean(e.value);
-                      setField('autoExchange', on);
-                      if (on) {
-                        setLines((prev) => {
-                          const next = prev.map((l) => recomputeLine(l, {}, true));
-                          linesRef.current = next;
-                          return next;
-                        });
-                      }
-                    }}
-                  />
-                  Auto Exchange
-                </label>
-                <span
-                  className={cn(
-                    'rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-                    posted
-                      ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
-                      : 'border-slate-200 bg-slate-50 text-slate-700'
-                  )}
-                >
-                  {posted ? 'Posted' : header.status || 'draft'}
-                </span>
-              </div>
+            <div className="col-span-4 flex flex-col gap-px pt-4">
               {dual(
                 field(
                   'Rate',
@@ -1171,6 +1197,42 @@ export function JournalsPage({
                     stylingMode="outlined"
                     format="#,##0.####"
                     onValueChanged={(e) => setField('rate2', e.value ?? null)}
+                  />
+                )
+              )}
+              {dual(
+                field(
+                  'Auto Ex.',
+                  <SelectBox
+                    items={[
+                      { id: true, text: 'On' },
+                      { id: false, text: 'Off' },
+                    ]}
+                    value={header.autoExchange}
+                    valueExpr="id"
+                    displayExpr="text"
+                    height={H}
+                    stylingMode="outlined"
+                    onValueChanged={(e) => {
+                      const on = Boolean(e.value);
+                      setField('autoExchange', on);
+                      if (on) {
+                        setLines((prev) => {
+                          const next = prev.map((l) => recomputeLine(l, {}, true));
+                          linesRef.current = next;
+                          return next;
+                        });
+                      }
+                    }}
+                  />
+                ),
+                field(
+                  'Status',
+                  <TextBox
+                    value={posted ? 'Posted' : header.status || 'draft'}
+                    height={H}
+                    stylingMode="outlined"
+                    readOnly
                   />
                 )
               )}
@@ -1662,52 +1724,142 @@ export function JournalsPage({
           onHiding={() => setAccWindowOpen(false)}
           showTitle
           title="Acc Window"
-          width={440}
-          height="auto"
+          width={960}
+          height={580}
           dragEnabled
+          resizeEnabled
         >
-          <div className="flex flex-col gap-3 p-3">
-            <SelectBox
-              dataSource={accountStore}
-              value={accWindowAccountId}
-              valueExpr="id"
-              displayExpr={accountDisplay}
-              searchEnabled
-              searchTimeout={200}
-              showClearButton
-              stylingMode="outlined"
-              height={H}
-              placeholder="Find account…"
-              onValueChanged={(e) => {
-                const id = e.value ? String(e.value) : null;
-                setAccWindowAccountId(id);
-                if (!id) {
-                  setAccInfo(null);
-                  return;
-                }
-                void refreshAccInfo(accountCacheRef.current.get(id) || ({ id } as Account));
-              }}
-            />
-            <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
-              {infoRow('Acc #', accInfo?.code)}
-              {infoRow('Account', accInfo?.name)}
-              {infoRow('Currency', accInfo?.currency)}
+          <div className="flex h-full min-h-0 flex-col gap-2 p-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="text-[11px] text-slate-600">
+                {accWindowLoading
+                  ? 'Loading accounts…'
+                  : `${accWindowRows.length.toLocaleString()} accounts · double-click or Use to pick`}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className="atlas-je-footer-btn atlas-je-footer-btn-ghost"
+                  disabled={!accWindowSelected?.id}
+                  onClick={() => applyAccWindowSelection(accWindowSelected)}
+                >
+                  Use
+                </button>
+                <button
+                  type="button"
+                  className="atlas-je-footer-btn atlas-je-footer-btn-ghost"
+                  onClick={() => setAccWindowOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden rounded border border-slate-200">
+              <DataGrid
+                ref={accWindowGridRef}
+                dataSource={accWindowRows}
+                keyExpr="id"
+                height="100%"
+                width="100%"
+                showBorders
+                hoverStateEnabled
+                focusedRowEnabled
+                focusedRowKey={accWindowSelected?.id || undefined}
+                selectedRowKeys={accWindowSelected?.id ? [accWindowSelected.id] : []}
+                onSelectionChanged={(e) => {
+                  const row = (e.selectedRowsData?.[0] as Account | undefined) || null;
+                  setAccWindowSelected(row);
+                }}
+                onRowDblClick={(e) => applyAccWindowSelection(e.data as Account)}
+                onFocusedRowChanged={(e) => {
+                  const row = e.row?.data as Account | undefined;
+                  if (row) setAccWindowSelected(row);
+                }}
+              >
+                <Selection mode="single" />
+                <Toolbar>
+                  <GridItem name="searchPanel" />
+                  <GridItem
+                    widget="dxButton"
+                    location="after"
+                    options={{
+                      icon: 'refresh',
+                      hint: 'Reload accounts',
+                      onClick: () => void loadAccWindowRows(''),
+                    }}
+                  />
+                </Toolbar>
+                <SearchPanel
+                  visible
+                  width={280}
+                  placeholder="Search Acc # / name…"
+                  searchTimeout={250}
+                />
+                <FilterRow visible />
+                <HeaderFilter visible />
+                <Scrolling mode="virtual" />
+                <Paging enabled={false} />
+                <Column dataField="code" caption="Acc #" width={110} sortOrder="asc" />
+                <Column dataField="name" caption="Name" minWidth={200} />
+                <Column dataField="currencyCode" caption="Curr" width={70} />
+                <Column
+                  dataField="debit"
+                  caption="Debit"
+                  dataType="number"
+                  width={110}
+                  format="#,##0.00"
+                />
+                <Column
+                  dataField="credit"
+                  caption="Credit"
+                  dataType="number"
+                  width={110}
+                  format="#,##0.00"
+                />
+                <Column
+                  dataField="balance"
+                  caption="Balance"
+                  dataType="number"
+                  width={120}
+                  format="#,##0.00"
+                />
+                <Column dataField="defaultBank" caption="Default bank" width={120} visible={false} />
+                <Summary>
+                  <TotalItem
+                    column="balance"
+                    summaryType="sum"
+                    valueFormat="#,##0.00"
+                    displayFormat="{0}"
+                  />
+                  <TotalItem
+                    column="code"
+                    summaryType="count"
+                    displayFormat="{0} rows"
+                  />
+                </Summary>
+              </DataGrid>
+            </div>
+            <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+              {infoRow('Acc #', accWindowSelected?.code || accInfo?.code)}
+              {infoRow('Account', accWindowSelected?.name || accInfo?.name)}
+              {infoRow(
+                'Currency',
+                accWindowSelected?.currencyCode || accInfo?.currency
+              )}
               {infoRow(
                 'Balance',
-                accInfo?.balance != null
-                  ? accInfo.balance.toLocaleString(undefined, { maximumFractionDigits: 2 })
+                (accWindowSelected?.balance ?? accInfo?.balance) != null
+                  ? Number(accWindowSelected?.balance ?? accInfo?.balance).toLocaleString(undefined, {
+                      maximumFractionDigits: 2,
+                    })
                   : null
               )}
-              {infoRow('Default bank', accInfo?.defaultBank)}
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
-                onClick={() => setAccWindowOpen(false)}
-              >
-                Close
-              </button>
+              {infoRow(
+                'Default bank',
+                accWindowSelected?.defaultBank ||
+                  accWindowSelected?.bankInfo ||
+                  accInfo?.defaultBank
+              )}
             </div>
           </div>
         </DxPopup>
