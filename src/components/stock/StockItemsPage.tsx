@@ -70,7 +70,7 @@ function remountGridDims(ref: RefObject<DataGridRef | null>) {
 }
 
 const LIST_STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
-const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v1';
+const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v2';
 const SITES_STORAGE_KEY = 'ledgerline-stock-items-sites-grid-v1';
 const SITE_PRICES_STORAGE_KEY = 'ledgerline-stock-items-site-prices-grid-v1';
 const PENDING_STORAGE_KEY = 'ledgerline-stock-items-pending-grid-v1';
@@ -375,6 +375,20 @@ export function StockItemsPage() {
     [canEditStockOps, stockTw.updateMaxAgeDays]
   );
 
+  /** List double-click → select item and open Statement (same pattern as Accounts → Movements). */
+  const openItemStatement = useCallback(
+    (row: StockItem | null | undefined) => {
+      if (!row) return;
+      if (!canViewStatement) {
+        toast.error('No permission to view statement');
+        return;
+      }
+      setSelected(row);
+      setTab('statement');
+    },
+    [canViewStatement]
+  );
+
   useEffect(() => {
     listLayout.applyPinToGrid(listRef.current?.instance());
   }, [listLayout.pinned, listLayout.applyPinToGrid, rows]);
@@ -554,6 +568,11 @@ export function StockItemsPage() {
             onSelectionChanged={(e) => {
               const row = (e.selectedRowsData?.[0] as StockItem) || null;
               setSelected(row);
+            }}
+            onRowDblClick={(e) => openItemStatement(e.data as StockItem)}
+            onCellDblClick={(e) => {
+              if (e.column?.type === 'buttons') return;
+              openItemStatement(e.data as StockItem);
             }}
             onContentReady={(e) => {
               listLayout.applyPinToGrid(e.component);
@@ -983,23 +1002,6 @@ export function StockItemsPage() {
               <GridItem widget="dxButton" location="after" options={statementLayout.resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshStatementToolbar} />
             </Toolbar>
-            <Column
-              type="buttons"
-              name="actions"
-              caption=""
-              width={56}
-              allowReordering={false}
-              allowResizing={false}
-              allowHiding={false}
-              showInColumnChooser={false}
-            >
-              <GridButton
-                icon="edit"
-                hint="Open stock document"
-                disabled={!canEditStockOps}
-                onClick={(e) => void openStatementDocument(e.row?.data)}
-              />
-            </Column>
             <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} allowSearch />
             <Column dataField="docType" caption="Type" width={140} allowSearch />
             <Column dataField="docNo" caption="Doc" width={100} allowSearch />
@@ -1013,6 +1015,25 @@ export function StockItemsPage() {
             <Column dataField="siteTo" caption="To" width={80} allowSearch />
             <Column dataField="note" caption="Note" allowSearch />
             <Column dataField="postedBy" caption="By" width={100} allowSearch />
+            <Column
+              type="buttons"
+              name="actions"
+              caption=""
+              width={56}
+              fixed
+              fixedPosition="right"
+              allowReordering={false}
+              allowResizing={false}
+              allowHiding={false}
+              showInColumnChooser={false}
+            >
+              <GridButton
+                icon="edit"
+                hint="Open stock document"
+                disabled={!canEditStockOps}
+                onClick={(e) => void openStatementDocument(e.row?.data)}
+              />
+            </Column>
           </DataGrid>
         )}
       </div>

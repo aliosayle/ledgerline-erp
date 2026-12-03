@@ -43,32 +43,65 @@ async function main() {
     await openStock(page);
     verify.steps.push('stock-page');
 
-    // Filter list to F005 and select the row
+    // Filter list to F005
     const searchPanel = page.locator('.dx-datagrid-search-panel input').first();
     await searchPanel.waitFor({ state: 'visible', timeout: 20000 });
     await searchPanel.fill('F005');
     await page.waitForTimeout(1500);
 
-    const row = page.locator('.dx-data-row').filter({ hasText: 'F005' }).first();
-    await row.waitFor({ state: 'visible', timeout: 15000 });
-    await row.click();
-    await page.waitForTimeout(800);
-    verify.steps.push('select-F005');
+    const listRow = page.locator('.dx-data-row').filter({ hasText: 'F005' }).first();
+    await listRow.waitFor({ state: 'visible', timeout: 15000 });
 
-    const statementTab = page.locator('button').filter({ hasText: /Statement/i }).first();
-    await statementTab.click();
+    // List double-click → Statement tab for that item
+    await listRow.dblclick();
     await page.waitForTimeout(2000);
-    verify.steps.push('statement-tab');
+    const statementTab = page.locator('button').filter({ hasText: /Statement\s*·\s*F005/i }).first();
+    await statementTab.waitFor({ state: 'visible', timeout: 10000 });
+    const stmtActive = await statementTab.evaluate(
+      (el) => el.className.includes('bg-slate-800') || el.className.includes('text-white')
+    );
+    if (!stmtActive) throw new Error('List dblclick did not activate Statement · F005');
+    verify.steps.push('list-dblclick-statement');
+    verify.listDblclickOpensStatement = true;
 
     await page.screenshot({
       path: path.join(OUT_DIR, 'atlas-stock-statement-grid.png'),
       fullPage: false,
     });
 
-    // Statement pane is the visible (non-hidden) grid — dblclick a transfer row
-    const stmtPane = page.locator('div[aria-hidden="false"]').filter({
-      has: page.locator('.dx-datagrid'),
-    }).last();
+    // Edit column should be fixed on the right (last visible header cell with edit icon / buttons type)
+    const stmtPane = page
+      .locator('div[aria-hidden="false"]')
+      .filter({ has: page.locator('.dx-datagrid') })
+      .last();
+    const headerCells = stmtPane.locator('.dx-datagrid-headers .dx-header-row > td');
+    const headerCount = await headerCells.count();
+    const lastHeaderClass = await headerCells.nth(headerCount - 1).getAttribute('class');
+    const editOnRight =
+      Boolean(lastHeaderClass && /dx-command-edit|actions/i.test(lastHeaderClass)) ||
+      (await stmtPane.locator('.dx-datagrid-headers .dx-command-edit').count()) > 0;
+    // Confirm first data column is Date (not edit) — edit moved off the left
+    const firstHeaderText = (await headerCells.first().innerText()).trim();
+    verify.editColumnOnRight = editOnRight;
+    verify.firstHeader = firstHeaderText;
+    if (/^date$/i.test(firstHeaderText) === false && firstHeaderText !== '') {
+      // empty caption on command columns can still be left — fail if first is command-edit
+      const firstClass = await headerCells.first().getAttribute('class');
+      if (firstClass && /dx-command-edit/i.test(firstClass)) {
+        throw new Error('Edit column still on the left');
+      }
+    }
+    if (await stmtPane.locator('.dx-datagrid-headers .dx-command-edit.dx-datagrid-drag-header, .dx-datagrid-headers td.dx-command-edit').first().evaluate((el) => {
+      const row = el.parentElement;
+      if (!row) return false;
+      const cells = [...row.children];
+      return cells.indexOf(el) === 0;
+    }).catch(() => false)) {
+      throw new Error('Edit/actions column is still index 0 (left)');
+    }
+    verify.steps.push('edit-column-right');
+
+    // Statement pane — dblclick a transfer row to open edit modal
     const transferRow = stmtPane
       .locator('.dx-datagrid-rowsview .dx-data-row')
       .filter({ hasText: /stock_transfer/i })
@@ -94,9 +127,11 @@ async function main() {
     const title = await modal.locator('.text-sm.font-semibold').first().innerText();
     verify.title = title;
 
-    // Confirm Auto No is populated (not "(on save)")
-    const autoNo = await modal.locator('label').filter({ hasText: 'Auto No' })
-      .locator('input').inputValue();
+    const autoNo = await modal
+      .locator('label')
+      .filter({ hasText: 'Auto No' })
+      .locator('input')
+      .inputValue();
     verify.autoNo = autoNo;
 
     await page.screenshot({
@@ -105,13 +140,20 @@ async function main() {
       clip: { x: 0, y: 40, width: 1480, height: 420 },
     });
 
-    verify.ok = Boolean(autoNo && autoNo !== '(on save)');
+    verify.ok = Boolean(
+      autoNo &&
+        autoNo !== '(on save)' &&
+        verify.listDblclickOpensStatement &&
+        verify.editColumnOnRight !== false
+    );
   } catch (e) {
     verify.error = String(e?.stack || e);
-    await page.screenshot({
-      path: path.join(OUT_DIR, 'atlas-stock-statement-edit-error.png'),
-      fullPage: false,
-    }).catch(() => {});
+    await page
+      .screenshot({
+        path: path.join(OUT_DIR, 'atlas-stock-statement-edit-error.png'),
+        fullPage: false,
+      })
+      .catch(() => {});
   } finally {
     fs.writeFileSync(
       path.join(OUT_DIR, 'atlas-stock-statement-edit-verify.json'),
