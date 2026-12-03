@@ -75,7 +75,7 @@ export function atlasSoField(label: string, child: ReactNode, className?: string
 export function atlasSoAddLineHeader(
   caption: string,
   onAdd: () => void,
-  opts?: { disabled?: boolean; title?: string }
+  opts?: { disabled?: boolean; title?: string; onColumns?: () => void; columnsTitle?: string }
 ) {
   return (
     <div className="atlas-so-col-head">
@@ -94,6 +94,21 @@ export function atlasSoAddLineHeader(
           +
         </button>
       )}
+      {opts?.onColumns ? (
+        <button
+          type="button"
+          className="atlas-so-cols-btn"
+          title={opts.columnsTitle || 'Columns'}
+          aria-label={opts.columnsTitle || 'Columns'}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            opts.onColumns?.();
+          }}
+        >
+          <i className="dx-icon dx-icon-column-chooser" aria-hidden />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -700,12 +715,14 @@ export function navigateLinesArrow(
   const field = activeDataField || (pos ? columnField(grid, pos.columnIndex) : '') || opts.leftmostDataField;
 
   const targetField = field || opts.leftmostDataField;
+  const targetSelects =
+    lookupFields(opts).includes(String(targetField)) || isNumberDataField(grid, targetField);
   if (key === 'ArrowUp') {
     if (rowIndex <= 0) return false;
     const gen = bumpNavGen();
     closeEditCellSaving(grid, editor, field, rowIndex);
     setSyncNav(rowIndex - 1, targetField, null, gen);
-    pendingCaretMode = lookupFields(opts).includes(String(targetField)) ? 'select' : null;
+    pendingCaretMode = targetSelects ? 'select' : null;
     focusEditCell(grid, rowIndex - 1, targetField, gen);
     return true;
   }
@@ -715,7 +732,7 @@ export function navigateLinesArrow(
     const gen = bumpNavGen();
     closeEditCellSaving(grid, editor, field, rowIndex);
     setSyncNav(rowIndex + 1, targetField, null, gen);
-    pendingCaretMode = lookupFields(opts).includes(String(targetField)) ? 'select' : null;
+    pendingCaretMode = targetSelects ? 'select' : null;
     focusEditCell(grid, rowIndex + 1, targetField, gen);
     return true;
   }
@@ -741,6 +758,21 @@ function editableLineFields(grid: dxDataGrid): { fields: (string | number)[]; in
     fields.push(col?.dataField || index);
   });
   return { fields, indexes };
+}
+
+/** True when the column edits via NumberBox (Debit/Credit/rates/etc.). */
+function isNumberDataField(grid: dxDataGrid, field: string | number | null | undefined): boolean {
+  if (field == null || field === '') return false;
+  try {
+    const cols = (grid.getVisibleColumns() || []) as any[];
+    const col = cols.find((c) => c?.dataField === field);
+    if (!col) return false;
+    if (col.dataType === 'number') return true;
+    // Some money cols omit dataType but still use NumberBox via format/editor.
+    return typeof col.format === 'string' && /#/.test(col.format) && col.dataType !== 'date';
+  } catch {
+    return false;
+  }
 }
 
 function rowsViewInput(): HTMLInputElement | null {
@@ -786,7 +818,10 @@ export function navigateLinesHorizontal(
 
   const nextField = fields[next];
   const nextIsLookup = lookupFields(opts).includes(String(nextField));
-  const caretMode: CaretMode = nextIsLookup ? 'select' : direction === -1 ? 'end' : 'start';
+  const nextIsNumber = isNumberDataField(grid, nextField);
+  // Lookups + number cells: select all so typing replaces (esp. Debit/Credit 0).
+  const caretMode: CaretMode =
+    nextIsLookup || nextIsNumber ? 'select' : direction === -1 ? 'end' : 'start';
 
   const gen = bumpNavGen();
   pendingCaretMode = caretMode;
@@ -986,6 +1021,9 @@ export function attachLinesArrowOnEditorPreparing(
 
   const dataField = String(e.dataField || '');
   const isLookupCol = dataField !== '' && lookupFields(opts).includes(dataField);
+  const isNumberCol =
+    e.editorName === 'dxNumberBox' ||
+    isNumberDataField(e.component as dxDataGrid, dataField);
   const editorRowIndex =
     (e as any).row?.rowIndex ?? (e as any).rowIndex ?? focusedCellPos(e.component as dxDataGrid)?.rowIndex ?? 0;
   const prevKeyDown = e.editorOptions.onKeyDown;
@@ -999,8 +1037,9 @@ export function attachLinesArrowOnEditorPreparing(
     if (!syncNav || syncNav.field !== dataField || syncNav.row !== row) {
       setSyncNav(row, dataField, null, navGen);
     }
-    if (isLookupCol) {
-      if (pendingCaretMode === 'start' || pendingCaretMode === 'end') return;
+    if (isLookupCol || isNumberCol) {
+      // Number cells: always select (0 / 0.00) so typing replaces — ignore start/end hop caret.
+      if (!isNumberCol && (pendingCaretMode === 'start' || pendingCaretMode === 'end')) return;
       pendingCaretMode = null;
       selectEditorContents(component, element);
       return;
@@ -1170,6 +1209,15 @@ export function attachLinesArrowOnEditorPreparing(
         );
         if (!isLookupCol) {
           input.addEventListener('focus', () => {
+            if (isNumberCol) {
+              const paint = () => placeCaretInInput(input, 'select');
+              paint();
+              requestAnimationFrame(paint);
+              window.setTimeout(paint, 0);
+              window.setTimeout(paint, 50);
+              window.setTimeout(paint, 120);
+              return;
+            }
             const mode = pendingCaretMode;
             if (mode !== 'start' && mode !== 'end' && mode !== 'select') return;
             const paint = () => placeCaretInInput(input, mode);

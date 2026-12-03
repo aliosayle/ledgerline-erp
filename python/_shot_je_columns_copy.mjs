@@ -226,8 +226,19 @@ async function main() {
     await page.screenshot({ path: afterShot, fullPage: false });
     result.shots.copyFromAbove = afterShot;
 
-    // Column chooser — slim JE toolbar Columns button
-    const colBtn = page.locator('.atlas-so-body .dx-datagrid-column-chooser-button').first();
+    // No dedicated DX header-panel strip for Columns
+    const headerPanelVisible = await page
+      .locator('.atlas-so-body.atlas-je-lines .dx-datagrid-header-panel')
+      .first()
+      .evaluate((el) => {
+        const s = getComputedStyle(el);
+        return s.display !== 'none' && s.height !== '0px' && el.getBoundingClientRect().height > 2;
+      })
+      .catch(() => false);
+    result.headerPanelConsumesRow = headerPanelVisible;
+
+    // Column chooser — Acc # header chrome (next to +)
+    const colBtn = page.locator('.atlas-so-body .atlas-so-cols-btn, .atlas-so-body [title="Columns"]').first();
     await colBtn.waitFor({ state: 'visible', timeout: 10000 });
     await colBtn.click();
     await page.waitForTimeout(900);
@@ -281,7 +292,8 @@ async function main() {
       afterRows.length >= 2 &&
       !!copiedAcc &&
       debitNotCopied !== false &&
-      result.chooserItems.filter((t) => t !== 'Columns').length >= 15;
+      result.chooserItems.filter((t) => t !== 'Columns').length >= 14 &&
+      result.headerPanelConsumesRow === false;
 
     fs.writeFileSync(path.join(OUT_DIR, 'je-columns-copy-verify.json'), JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result, null, 2));

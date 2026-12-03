@@ -1386,9 +1386,6 @@ export function JournalsPage({
                 })
               }
             >
-              <Toolbar>
-                <GridItem name="columnChooserButton" location="after" />
-              </Toolbar>
               <ColumnChooser enabled mode="select" height={420} title="Columns">
                 <ColumnChooserSearch
                   enabled
@@ -1412,7 +1409,8 @@ export function JournalsPage({
                 dataField="accountId"
                 caption="Acc #"
                 minWidth={200}
-                visible={colOn('accountId')}
+                visible
+                allowHiding={false}
                 calculateDisplayValue={glLineDisplayValue}
                 selectedFilterOperation="contains"
                 filterOperations={['contains', 'startswith', '=']}
@@ -1429,6 +1427,10 @@ export function JournalsPage({
                   atlasSoAddLineHeader('Acc #', () => void appendLine(), {
                     disabled: posted,
                     title: 'Add line',
+                    columnsTitle: 'Columns',
+                    onColumns: () => {
+                      linesGridRef.current?.instance()?.showColumnChooser();
+                    },
                   })
                 }
                 setCellValue={(rowData, value) =>
