@@ -1,0 +1,1063 @@
+/**
+ * Shared ATLAS document line-grid keyboard navigation (Sales Order / JE / stock / vouchers).
+ *
+ * Fresh rewrite — not an incremental patch of the old hop/caret spaghetti.
+ *
+ * Keys:
+ * - Tab / Shift+Tab → next / previous editable cell; wraps to next/prev row;
+ *   Tab on last cell of last row appends (same as ArrowDown).
+ * - ← / → → same row only; leave lookup/number (or text at caret edge) for neighbor.
+ * - ↑ / ↓ → same column; ↓ on last row appends and focuses leftmostDataField.
+ * - Enter on lookup → open list (non-lookup Enter left to DX column moveFocus).
+ * - Number + lookup cells select-all on focus so typing replaces.
+ */
+import type { DataGridTypes } from 'devextreme-react/data-grid';
+import type dxDataGrid from 'devextreme/ui/data_grid';
+import NumberBox from 'devextreme/ui/number_box';
+import SelectBox from 'devextreme/ui/select_box';
+import TextBox from 'devextreme/ui/text_box';
+
+export type LinesArrowOpts = {
+  isPosted?: boolean;
+  /** Focus this field on a newly appended row (ITEM / Account). */
+  leftmostDataField: string;
+  /**
+   * Columns where Enter opens the lookup dropdown.
+   * Defaults to `[leftmostDataField]`.
+   * (Arrow Down never opens the list — it moves / appends a row.)
+   */
+  lookupDataFields?: string[];
+  /** @deprecated use lookupDataFields */
+  dropdownDataFields?: string[];
+  /** Append a blank line; return the new 0-based visible row index. */
+  onAppend: () => number;
+};
+
+type CaretMode = 'start' | 'end' | 'select';
+
+type SyncNav = {
+  row: number;
+  field: string;
+  gen: number;
+  hopDir: -1 | 1 | null;
+  hopUntil: number;
+};
+
+let syncNav: SyncNav | null = null;
+let navGen = 0;
+let pendingCaretMode: CaretMode | null = null;
+let activeLinesGrid: dxDataGrid | null = null;
+let activeLinesOpts: LinesArrowOpts | null = null;
+let documentKeyBound = false;
+const gridKeyBound = new WeakSet<object>();
+const HOP_CHAIN_MS = 280;
+
+function lookupFields(opts: LinesArrowOpts): string[] {
+  if (opts.lookupDataFields?.length) return opts.lookupDataFields;
+  if (opts.dropdownDataFields?.length) return opts.dropdownDataFields;
+  return [opts.leftmostDataField];
+}
+
+function bumpNavGen(): number {
+  navGen += 1;
+  return navGen;
+}
+
+function setSyncNav(row: number, field: string, hopDir: -1 | 1 | null, gen = navGen) {
+  syncNav = {
+    row,
+    field: String(field),
+    gen,
+    hopDir,
+    hopUntil: hopDir ? performance.now() + HOP_CHAIN_MS : 0,
+  };
+}
+
+function hopArmed(direction: -1 | 1): boolean {
+  return !!syncNav && syncNav.hopDir === direction && performance.now() < syncNav.hopUntil;
+}
+
+function stopKey(args: any) {
+  args?.event?.preventDefault?.();
+  args?.event?.stopPropagation?.();
+  args?.event?.stopImmediatePropagation?.();
+}
+
+function eventKey(e: any): string {
+  if (e?.key) return String(e.key);
+  return String(e?.event?.key || '');
+}
+
+function focusedCellPos(grid: dxDataGrid): { rowIndex: number; columnIndex: number } | null {
+  const nav = (grid as any).getController?.('keyboardNavigation');
+  const pos = nav?._focusedCellPosition as { rowIndex?: number; columnIndex?: number } | undefined;
+  if (!pos || pos.rowIndex == null || pos.columnIndex == null) return null;
+  return { rowIndex: pos.rowIndex, columnIndex: pos.columnIndex };
+}
+
+function dataRowCount(grid: dxDataGrid): number {
+  return grid.getVisibleRows().filter((r) => r.rowType === 'data').length;
+}
+
+function columnField(grid: dxDataGrid, columnIndex: number): string {
+  try {
+    const col = grid.getVisibleColumns()?.[columnIndex] as { dataField?: string } | undefined;
+    return String(col?.dataField || '');
+  } catch {
+    return '';
+  }
+}
+
+/** Prefer live editor / DOM row — keyboard controller lags after ↓ append. */
+function activeEditRowIndex(grid: dxDataGrid, hint?: number | null): number {
+  try {
+    const editing = (grid as any).getController?.('editing');
+    const fromCtrl =
+      editing?._editRowIndex ??
+      editing?._getVisibleEditRowIndex?.() ??
+      editing?.option?.('editRowKey');
+    if (typeof fromCtrl === 'number' && fromCtrl >= 0) return fromCtrl;
+  } catch {
+    /* ignore */
+  }
+  try {
+    const editorTd = document.querySelector(
+      '.dx-datagrid-rowsview .dx-data-row td.dx-editor-cell.dx-focused, .dx-datagrid-rowsview .dx-data-row td.dx-editor-cell'
+    ) as HTMLElement | null;
+    const rowEl = editorTd?.closest?.('.dx-data-row') as HTMLElement | null;
+    if (rowEl) {
+      const visible = grid.getVisibleRows() || [];
+      for (let i = 0; i < visible.length; i++) {
+        if (visible[i].rowType !== 'data') continue;
+        const re = grid.getRowElement(i) as any;
+        const node: HTMLElement | undefined = Array.isArray(re) ? re[0] : re?.[0] ?? re;
+        if (node === rowEl || node?.contains?.(editorTd)) return i;
+      }
+      const parent = rowEl.parentElement;
+      if (parent) {
+        const dataRows = [...parent.querySelectorAll(':scope > .dx-data-row')];
+        const domIdx = dataRows.indexOf(rowEl);
+        if (domIdx >= 0) return domIdx;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  if (hint != null && hint >= 0) return hint;
+  return focusedCellPos(grid)?.rowIndex ?? 0;
+}
+
+function editableLineFields(grid: dxDataGrid): { fields: (string | number)[]; indexes: number[] } {
+  const cols = (grid.getVisibleColumns() || []) as any[];
+  const fields: (string | number)[] = [];
+  const indexes: number[] = [];
+  cols.forEach((col, index) => {
+    if (col?.type === 'buttons' || col?.command) return;
+    if (col?.allowEditing === false) return;
+    if (col?.visible === false) return;
+    indexes.push(index);
+    fields.push(col?.dataField || index);
+  });
+  return { fields, indexes };
+}
+
+function isNumberDataField(grid: dxDataGrid, field: string | number | null | undefined): boolean {
+  if (field == null || field === '') return false;
+  try {
+    const cols = (grid.getVisibleColumns() || []) as any[];
+    const col = cols.find((c) => c?.dataField === field);
+    if (!col) return false;
+    if (col.dataType === 'number') return true;
+    return typeof col.format === 'string' && /#/.test(col.format) && col.dataType !== 'date';
+  } catch {
+    return false;
+  }
+}
+
+function rowsViewInput(): HTMLInputElement | null {
+  const active = document.activeElement as HTMLInputElement | null;
+  if (active?.closest?.('.dx-datagrid-rowsview') && active.selectionStart != null) return active;
+  return document.querySelector(
+    '.dx-datagrid-rowsview .dx-data-row td.dx-editor-cell.dx-focused input.dx-texteditor-input, .dx-datagrid-rowsview .dx-data-row td.dx-editor-cell input.dx-texteditor-input'
+  ) as HTMLInputElement | null;
+}
+
+function resolveEditorInput(editor?: any, element?: HTMLElement | null): HTMLInputElement | null {
+  try {
+    const el =
+      (typeof editor?.element === 'function' ? editor.element() : editor?.element) || element;
+    const fromEditor =
+      editor?._$textEditorInputElement?.[0] || el?.querySelector?.('input.dx-texteditor-input');
+    return (
+      (fromEditor as HTMLInputElement | undefined) ||
+      (element?.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null) ||
+      (document.activeElement as HTMLInputElement | null)
+    );
+  } catch {
+    return null;
+  }
+}
+
+function placeCaretInInput(input: HTMLInputElement | null | undefined, mode: CaretMode): boolean {
+  if (!input || input.selectionStart == null) return false;
+  try {
+    const len = String(input.value ?? '').length;
+    if (mode === 'select' && len > 0 && typeof input.select === 'function') {
+      input.select();
+      return true;
+    }
+    const pos = mode === 'end' ? len : 0;
+    input.setSelectionRange(pos, pos);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function placeEditorCaret(editor: any, mode: CaretMode, element?: HTMLElement | null) {
+  const run = () => placeCaretInInput(resolveEditorInput(editor, element), mode);
+  if (!run()) requestAnimationFrame(() => run());
+  window.setTimeout(run, 0);
+  window.setTimeout(run, 40);
+  window.setTimeout(run, 120);
+}
+
+function selectEditorContents(editor: any, element?: HTMLElement | null) {
+  placeEditorCaret(editor, 'select', element);
+}
+
+function caretEdgeState(input: HTMLInputElement | null | undefined): {
+  atStart: boolean;
+  atEnd: boolean;
+  allSelected: boolean;
+} {
+  if (!input || input.selectionStart == null) {
+    return { atStart: false, atEnd: false, allSelected: false };
+  }
+  const start = input.selectionStart;
+  const end = input.selectionEnd ?? start;
+  const len = String(input.value ?? '').length;
+  return {
+    atStart: start === end && start === 0,
+    atEnd: start === end && start === len,
+    allSelected: len > 0 && start === 0 && end === len,
+  };
+}
+
+/**
+ * True only when the lookup shows real list rows in the viewport.
+ * Empty/off-screen popup shells must not swallow navigation keys.
+ */
+function isLookupListVisible(): boolean {
+  const items = document.querySelectorAll(
+    '.dx-overlay-wrapper:not(.dx-state-invisible) .dx-list-item, .dx-selectbox-popup-wrapper:not(.dx-state-invisible) .dx-list-item'
+  );
+  const vh = window.innerHeight || 800;
+  for (const item of items) {
+    const r = (item as HTMLElement).getBoundingClientRect();
+    if (r.width > 8 && r.height > 8 && r.bottom > 0 && r.top < vh) return true;
+  }
+  return false;
+}
+
+function openEditorDropdown(editor: any): boolean {
+  if (!editor) return false;
+  try {
+    if (isLookupListVisible()) return true;
+    if (typeof editor.open === 'function') {
+      editor.open();
+      return true;
+    }
+    editor.option?.('opened', true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function closeEditorDropdown(editor: any) {
+  try {
+    if (typeof editor?.close === 'function') editor.close();
+    else editor?.option?.('opened', false);
+  } catch {
+    /* ignore */
+  }
+}
+
+function openLookupInCell(grid: dxDataGrid, rowIndex: number, dataField: string) {
+  try {
+    grid.editCell(rowIndex, dataField);
+  } catch {
+    /* ignore */
+  }
+  const tryOpen = () => {
+    try {
+      const cell = grid.getCellElement(rowIndex, dataField) as HTMLElement | undefined;
+      const node = cell?.querySelector?.('.dx-selectbox, .dx-dropdowneditor, .dx-texteditor');
+      if (!node) return false;
+      const dx = SelectBox.getInstance(node as Element) as
+        | { open?: () => void; option?: (n: string, v?: unknown) => unknown }
+        | undefined;
+      if (dx?.open) {
+        dx.open();
+        return true;
+      }
+      if (dx?.option) {
+        dx.option('opened', true);
+        return true;
+      }
+    } catch {
+      /* ignore */
+    }
+    return false;
+  };
+  requestAnimationFrame(() => {
+    if (!tryOpen()) requestAnimationFrame(() => tryOpen());
+  });
+}
+
+function focusRowsEditorInput(
+  grid: dxDataGrid,
+  rowIndex: number,
+  dataFieldOrCol: string | number
+): boolean {
+  try {
+    const cell = grid.getCellElement(rowIndex, dataFieldOrCol as any) as HTMLElement | undefined;
+    if (!cell?.closest?.('.dx-datagrid-rowsview')) return false;
+    const input = cell.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null;
+    if (!input) return false;
+    input.focus();
+    return document.activeElement === input;
+  } catch {
+    return false;
+  }
+}
+
+function focusEditCell(
+  grid: dxDataGrid,
+  rowIndex: number,
+  dataFieldOrCol: string | number,
+  gen = navGen,
+  retries = 0
+) {
+  if (gen !== navGen) return;
+  const run = () => {
+    if (gen !== navGen) return;
+    const rows = dataRowCount(grid);
+    if (rowIndex >= rows && retries < 8) {
+      window.setTimeout(() => focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1), 30);
+      return;
+    }
+    try {
+      grid.editCell(rowIndex, dataFieldOrCol as any);
+    } catch {
+      if (retries < 8) {
+        window.setTimeout(() => focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1), 30);
+      }
+      return;
+    }
+    focusRowsEditorInput(grid, rowIndex, dataFieldOrCol);
+    if (retries < 4) {
+      window.setTimeout(() => {
+        if (gen !== navGen) return;
+        if (!focusRowsEditorInput(grid, rowIndex, dataFieldOrCol)) {
+          focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1);
+        }
+      }, 30);
+    }
+  };
+  requestAnimationFrame(run);
+}
+
+function editorInstanceInCell(grid: dxDataGrid, rowIndex: number, dataField: string): any | null {
+  try {
+    const cell = grid.getCellElement(rowIndex, dataField) as HTMLElement | undefined;
+    const node = cell?.querySelector?.('.dx-texteditor, .dx-selectbox, .dx-numberbox, .dx-textbox');
+    if (!node) return null;
+    return (
+      SelectBox.getInstance(node as Element) ||
+      NumberBox.getInstance(node as Element) ||
+      TextBox.getInstance(node as Element) ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function flushEditorValueToGrid(
+  grid: dxDataGrid,
+  editor: any | null | undefined,
+  dataField: string | null | undefined,
+  rowIndex: number
+): void {
+  if (!editor || !dataField || rowIndex < 0) return;
+  try {
+    const name = String(editor.NAME || '');
+    const el = typeof editor.element === 'function' ? editor.element() : editor.element;
+    const input = (el?.querySelector?.('input.dx-texteditor-input') ||
+      (document.activeElement as HTMLElement | null)) as HTMLInputElement | null;
+
+    if (name === 'dxSelectBox' || name === 'dxLookup' || name === 'dxDropDownBox' || name === 'dxTagBox') {
+      const v = editor.option('value');
+      if (v !== undefined) grid.cellValue(rowIndex, dataField, v);
+      return;
+    }
+
+    const raw = input && 'value' in input ? String(input.value ?? '') : null;
+
+    if (name === 'dxNumberBox') {
+      if (raw == null) {
+        grid.cellValue(rowIndex, dataField, editor.option('value'));
+        return;
+      }
+      const trimmed = raw.trim().replace(/,/g, '');
+      if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') {
+        grid.cellValue(rowIndex, dataField, null);
+        try {
+          editor.option('value', null);
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+      const n = Number(trimmed);
+      if (!Number.isNaN(n)) {
+        try {
+          editor.option('value', n);
+        } catch {
+          /* ignore */
+        }
+        grid.cellValue(rowIndex, dataField, n);
+      }
+      return;
+    }
+
+    if (raw != null) {
+      try {
+        editor.option('value', raw);
+      } catch {
+        /* ignore */
+      }
+      grid.cellValue(rowIndex, dataField, raw);
+      return;
+    }
+    grid.cellValue(rowIndex, dataField, editor.option('value'));
+  } catch {
+    /* ignore */
+  }
+}
+
+function closeEditCellSaving(
+  grid: dxDataGrid,
+  editor?: any | null,
+  dataField?: string | null,
+  rowIndex?: number | null
+) {
+  if (editor && dataField != null && rowIndex != null && rowIndex >= 0) {
+    flushEditorValueToGrid(grid, editor, dataField, rowIndex);
+  }
+  try {
+    grid.closeEditCell();
+  } catch {
+    /* ignore */
+  }
+}
+
+function caretModeForArrival(
+  grid: dxDataGrid,
+  opts: LinesArrowOpts,
+  field: string | number,
+  direction: -1 | 1
+): CaretMode {
+  const isLookup = lookupFields(opts).includes(String(field));
+  const isNumber = isNumberDataField(grid, field);
+  if (isLookup || isNumber) return 'select';
+  return direction === -1 ? 'end' : 'start';
+}
+
+function applyArrivalCaret(
+  grid: dxDataGrid,
+  rowIndex: number,
+  field: string | number,
+  caretMode: CaretMode,
+  gen: number
+) {
+  const apply = () => {
+    if (gen !== navGen) return;
+    if (pendingCaretMode !== caretMode) return;
+    if (!syncNav || syncNav.gen !== gen || syncNav.field !== String(field)) return;
+    focusRowsEditorInput(grid, rowIndex, field);
+    placeCaretInInput(rowsViewInput(), caretMode);
+  };
+  for (const ms of [0, 16, 40, 90, 160]) {
+    window.setTimeout(apply, ms);
+  }
+  window.setTimeout(() => {
+    if (gen === navGen && pendingCaretMode === caretMode) pendingCaretMode = null;
+  }, HOP_CHAIN_MS);
+}
+
+function moveToCell(
+  grid: dxDataGrid,
+  opts: LinesArrowOpts,
+  rowIndex: number,
+  field: string | number,
+  direction: -1 | 1 | null,
+  fromRow: number | null,
+  fromField: string | null,
+  editor: any | null | undefined
+): boolean {
+  const selects =
+    lookupFields(opts).includes(String(field)) || isNumberDataField(grid, field);
+  const caretMode: CaretMode =
+    direction == null
+      ? selects
+        ? 'select'
+        : 'start'
+      : caretModeForArrival(grid, opts, field, direction);
+
+  const gen = bumpNavGen();
+  pendingCaretMode = caretMode;
+  setSyncNav(rowIndex, String(field), direction, gen);
+
+  if (fromField != null && fromRow != null && fromRow >= 0) {
+    const editorToFlush = editor || editorInstanceInCell(grid, fromRow, fromField);
+    if (editorToFlush) flushEditorValueToGrid(grid, editorToFlush, fromField, fromRow);
+  }
+
+  try {
+    grid.editCell(rowIndex, field as any);
+  } catch {
+    /* retry via focusEditCell */
+  }
+  focusRowsEditorInput(grid, rowIndex, field);
+  focusEditCell(grid, rowIndex, field, gen);
+  applyArrivalCaret(grid, rowIndex, field, caretMode, gen);
+  return true;
+}
+
+/**
+ * Arrow Up/Down (and Enter-as-down): same column, or append + leftmost.
+ */
+export function navigateLinesArrow(
+  grid: dxDataGrid,
+  key: string,
+  opts: LinesArrowOpts,
+  activeDataField?: string | null,
+  editor?: any | null,
+  rowIndexHint?: number | null
+): boolean {
+  if (opts.isPosted) return false;
+  if (key !== 'ArrowDown' && key !== 'ArrowUp') return false;
+
+  const pos = focusedCellPos(grid);
+  const rowIndex = activeEditRowIndex(grid, rowIndexHint ?? pos?.rowIndex);
+  if (rowIndex < 0) return false;
+
+  const rows = dataRowCount(grid);
+  if (rows <= 0) return false;
+
+  const field =
+    activeDataField || (pos ? columnField(grid, pos.columnIndex) : '') || opts.leftmostDataField;
+  const targetField = field || opts.leftmostDataField;
+
+  if (key === 'ArrowUp') {
+    if (rowIndex <= 0) return false;
+    closeEditCellSaving(grid, editor, field, rowIndex);
+    return moveToCell(grid, opts, rowIndex - 1, targetField, null, null, null, null);
+  }
+
+  // ArrowDown — same column below, or append + leftmost
+  if (rowIndex < rows - 1) {
+    closeEditCellSaving(grid, editor, field, rowIndex);
+    return moveToCell(grid, opts, rowIndex + 1, targetField, null, null, null, null);
+  }
+
+  closeEditCellSaving(grid, editor, field, rowIndex);
+  const newIndex = opts.onAppend();
+  return moveToCell(grid, opts, newIndex, opts.leftmostDataField, null, null, null, null);
+}
+
+/**
+ * Move to previous/next editable column.
+ * `wrapRows` (Tab): wrap across rows and append on last cell of last row.
+ * Arrows: stay on the same row.
+ */
+export function navigateLinesHorizontal(
+  grid: dxDataGrid,
+  direction: -1 | 1,
+  opts: LinesArrowOpts,
+  activeDataField?: string | null,
+  rowIndexHint?: number | null,
+  editor?: any | null,
+  wrapRows = false
+): boolean {
+  if (opts.isPosted) return false;
+  const pos = focusedCellPos(grid);
+  const rowIndex = syncNav?.row ?? activeEditRowIndex(grid, rowIndexHint ?? pos?.rowIndex);
+  if (rowIndex < 0) return false;
+
+  const { fields } = editableLineFields(grid);
+  if (!fields.length) return false;
+
+  let from = -1;
+  if (syncNav && syncNav.row === rowIndex) {
+    from = fields.findIndex((f) => f === syncNav!.field);
+  }
+  if (from < 0 && activeDataField) {
+    from = fields.findIndex((f) => f === activeDataField);
+  }
+  if (from < 0 && pos?.columnIndex != null) {
+    const { indexes } = editableLineFields(grid);
+    from = indexes.indexOf(pos.columnIndex);
+  }
+  if (from < 0) from = 0;
+
+  const next = from + direction;
+  const fromField = String(fields[from] || '');
+  const editorToFlush =
+    editor && activeDataField && String(activeDataField) === fromField
+      ? editor
+      : editorInstanceInCell(grid, rowIndex, fromField);
+
+  if (next >= 0 && next < fields.length) {
+    return moveToCell(
+      grid,
+      opts,
+      rowIndex,
+      fields[next],
+      direction,
+      rowIndex,
+      fromField,
+      editorToFlush
+    );
+  }
+
+  if (!wrapRows) return false;
+
+  const rows = dataRowCount(grid);
+  if (direction === 1) {
+    // Last cell → next row first, or append
+    if (rowIndex < rows - 1) {
+      if (editorToFlush) flushEditorValueToGrid(grid, editorToFlush, fromField, rowIndex);
+      closeEditCellSaving(grid);
+      return moveToCell(grid, opts, rowIndex + 1, fields[0], 1, null, null, null);
+    }
+    if (editorToFlush) flushEditorValueToGrid(grid, editorToFlush, fromField, rowIndex);
+    closeEditCellSaving(grid);
+    const newIndex = opts.onAppend();
+    return moveToCell(grid, opts, newIndex, opts.leftmostDataField, 1, null, null, null);
+  }
+
+  // First cell → previous row last
+  if (rowIndex <= 0) return false;
+  if (editorToFlush) flushEditorValueToGrid(grid, editorToFlush, fromField, rowIndex);
+  closeEditCellSaving(grid);
+  return moveToCell(
+    grid,
+    opts,
+    rowIndex - 1,
+    fields[fields.length - 1],
+    -1,
+    null,
+    null,
+    null
+  );
+}
+
+function shouldLeaveHorizontally(
+  key: 'ArrowLeft' | 'ArrowRight',
+  isLookupCol: boolean,
+  input: HTMLInputElement | null | undefined
+): boolean {
+  if (isLookupCol) return true;
+  const dir: -1 | 1 = key === 'ArrowLeft' ? -1 : 1;
+  if (hopArmed(dir)) return true;
+  if (dir === 1 && pendingCaretMode === 'start') return true;
+  if (dir === -1 && pendingCaretMode === 'end') return true;
+  // Numbers arrive select-all — one arrow should leave (Excel-like).
+  const { atStart, atEnd, allSelected } = caretEdgeState(input);
+  const empty = !String(input?.value ?? '').length;
+  return empty || allSelected || (dir === -1 && atStart) || (dir === 1 && atEnd);
+}
+
+function handleGlobalLinesKey(ev: KeyboardEvent) {
+  if ((ev as any).__atlasArrowHandled) return;
+  const grid = activeLinesGrid;
+  const opts = activeLinesOpts;
+  if (!grid || !opts || opts.isPosted) return;
+  if (!syncNav) return;
+  if (isLookupListVisible()) return;
+
+  const key = ev.key;
+  if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Tab') return;
+
+  if (key === 'Tab') {
+    (ev as any).__atlasArrowHandled = true;
+    const dir: -1 | 1 = ev.shiftKey ? -1 : 1;
+    if (
+      navigateLinesHorizontal(grid, dir, opts, syncNav.field, syncNav.row, null, true)
+    ) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+    }
+    return;
+  }
+
+  const input = rowsViewInput();
+  const focusInRowsInput = !!(input && document.activeElement === input);
+  const field = syncNav.field || opts.leftmostDataField;
+  const isLookup = lookupFields(opts).includes(String(field));
+  const leave = shouldLeaveHorizontally(key as 'ArrowLeft' | 'ArrowRight', isLookup, input);
+  if (focusInRowsInput && !leave) return;
+
+  const dir: -1 | 1 = key === 'ArrowLeft' ? -1 : 1;
+  (ev as any).__atlasArrowHandled = true;
+  if (navigateLinesHorizontal(grid, dir, opts, field, syncNav.row, null, false)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation();
+  }
+}
+
+function ensureGridKeyCapture(grid: dxDataGrid, opts: LinesArrowOpts) {
+  activeLinesGrid = grid;
+  activeLinesOpts = opts;
+  if (!documentKeyBound) {
+    documentKeyBound = true;
+    document.addEventListener('keydown', handleGlobalLinesKey, true);
+  }
+  let el: any;
+  try {
+    el = typeof (grid as any).element === 'function' ? (grid as any).element() : (grid as any).element;
+  } catch {
+    return;
+  }
+  if (!el || gridKeyBound.has(el)) return;
+  gridKeyBound.add(el);
+  el.addEventListener('keydown', handleGlobalLinesKey, true);
+}
+
+/** DataGrid onKeyDown — cell focused (may not be editing yet). */
+export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesArrowOpts): void {
+  const key = eventKey(e);
+  const grid = e.component as dxDataGrid;
+  ensureGridKeyCapture(grid, opts);
+
+  if (key === 'Tab') {
+    if (isLookupListVisible()) return;
+    const pos = focusedCellPos(grid);
+    const row = activeEditRowIndex(grid, syncNav?.row ?? pos?.rowIndex);
+    const field =
+      (syncNav && syncNav.row === row ? syncNav.field : null) ||
+      (pos ? columnField(grid, pos.columnIndex) : '') ||
+      opts.leftmostDataField;
+    const dir: -1 | 1 = e.event?.shiftKey ? -1 : 1;
+    if (navigateLinesHorizontal(grid, dir, opts, field || null, row, null, true)) {
+      e.event?.preventDefault?.();
+      e.event?.stopPropagation?.();
+      e.event?.stopImmediatePropagation?.();
+    }
+    return;
+  }
+
+  if (key === 'Enter') {
+    if (isLookupListVisible()) return;
+    const pos = focusedCellPos(grid);
+    if (!pos) return;
+    const field = columnField(grid, pos.columnIndex);
+    if (field && lookupFields(opts).includes(field)) {
+      openLookupInCell(grid, pos.rowIndex, field);
+      e.event?.preventDefault?.();
+      e.event?.stopPropagation?.();
+      e.event?.stopImmediatePropagation?.();
+    }
+    // Non-lookup: leave to DX enterKeyAction/moveFocus (column).
+    return;
+  }
+
+  if (isLookupListVisible()) return;
+
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const pos = focusedCellPos(grid);
+    const row = activeEditRowIndex(grid, syncNav?.row ?? pos?.rowIndex);
+    const field =
+      (syncNav && syncNav.row === row ? syncNav.field : null) ||
+      (pos ? columnField(grid, pos.columnIndex) : '') ||
+      opts.leftmostDataField;
+    const isLookup = field !== '' && lookupFields(opts).includes(field);
+    const input = rowsViewInput();
+    if (!shouldLeaveHorizontally(key, isLookup, input)) return;
+    if (navigateLinesHorizontal(grid, key === 'ArrowLeft' ? -1 : 1, opts, field || null, row, null, false)) {
+      e.event?.preventDefault?.();
+      e.event?.stopPropagation?.();
+      e.event?.stopImmediatePropagation?.();
+    }
+    return;
+  }
+
+  if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+  const ev = e.event as (KeyboardEvent & { __atlasArrowHandled?: boolean }) | undefined;
+  if (ev?.__atlasArrowHandled) return;
+  if (ev) (ev as any).__atlasArrowHandled = true;
+  const handled = navigateLinesArrow(grid, key, opts);
+  if (!handled) return;
+  e.event?.preventDefault?.();
+  e.event?.stopPropagation?.();
+  e.event?.stopImmediatePropagation?.();
+}
+
+/**
+ * Hook into cell editors for ↑↓←→ Tab Enter + select-on-focus for lookup/number.
+ */
+export function attachLinesArrowOnEditorPreparing(
+  e: DataGridTypes.EditorPreparingEvent,
+  opts: LinesArrowOpts
+): void {
+  if (opts.isPosted) return;
+  if (e.parentType !== 'dataRow') return;
+  if (!e.editorOptions) return;
+
+  ensureGridKeyCapture(e.component as dxDataGrid, opts);
+
+  const dataField = String(e.dataField || '');
+  const isLookupCol = dataField !== '' && lookupFields(opts).includes(dataField);
+  const isNumberCol =
+    e.editorName === 'dxNumberBox' || isNumberDataField(e.component as dxDataGrid, dataField);
+  const editorRowIndex =
+    (e as any).row?.rowIndex ??
+    (e as any).rowIndex ??
+    focusedCellPos(e.component as dxDataGrid)?.rowIndex ??
+    0;
+  const prevKeyDown = e.editorOptions.onKeyDown;
+  const prevFocusIn = e.editorOptions.onFocusIn;
+  const prevInit = e.editorOptions.onInitialized;
+
+  const applyFocusCaret = (component: any, element?: HTMLElement | null) => {
+    closeEditorDropdown(component);
+    const row = activeEditRowIndex(e.component as dxDataGrid, editorRowIndex);
+    if (!syncNav || syncNav.field !== dataField || syncNav.row !== row) {
+      setSyncNav(row, dataField, null, navGen);
+    }
+    if (isLookupCol || isNumberCol) {
+      if (!isNumberCol && (pendingCaretMode === 'start' || pendingCaretMode === 'end')) return;
+      pendingCaretMode = null;
+      selectEditorContents(component, element);
+      return;
+    }
+    const pending = pendingCaretMode;
+    if (pending === 'start' || pending === 'end' || pending === 'select') {
+      placeEditorCaret(component, pending, element);
+    }
+  };
+
+  if (isLookupCol) {
+    e.editorOptions.openOnFieldClick = false;
+    e.editorOptions.searchEnabled = true;
+    e.editorOptions.searchTimeout = 200;
+    e.editorOptions.searchMode = 'contains';
+    e.editorOptions.minSearchLength = 0;
+    e.editorOptions.showDataBeforeSearch = true;
+    e.editorOptions.searchExpr = e.editorOptions.searchExpr || [
+      'itemCode',
+      'description',
+      'description2',
+      'code',
+      'name',
+    ];
+    e.editorOptions.dropDownOptions = {
+      ...(e.editorOptions.dropDownOptions || {}),
+      maxHeight: 360,
+      width: Math.max(320, Number((e.editorOptions.dropDownOptions as any)?.width) || 0) || '100%',
+    };
+  }
+
+  e.editorOptions.onFocusIn = (args: any) => {
+    try {
+      prevFocusIn?.(args);
+    } catch {
+      /* ignore */
+    }
+    applyFocusCaret(args?.component, args?.element);
+  };
+
+  const liveRowIndex = () => activeEditRowIndex(e.component as dxDataGrid, editorRowIndex);
+
+  const onEditorKeyDown = (args: any) => {
+    const key = eventKey(args);
+    const editor = args?.component;
+    const listOpen = isLookupCol && isLookupListVisible();
+    const shift = !!args?.event?.shiftKey;
+
+    if (listOpen && (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter')) {
+      try {
+        prevKeyDown?.(args);
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+
+    if (key.length === 1 || key === 'Backspace' || key === 'Delete') {
+      if (syncNav) {
+        syncNav.hopDir = null;
+        syncNav.hopUntil = 0;
+      }
+    }
+
+    if (key === 'Tab') {
+      const ev = args?.event as (KeyboardEvent & { __atlasArrowHandled?: boolean }) | undefined;
+      if (ev?.__atlasArrowHandled) return;
+      if (ev) ev.__atlasArrowHandled = true;
+      if (isLookupCol && isLookupListVisible()) closeEditorDropdown(editor);
+      const fromField = syncNav && syncNav.row === liveRowIndex() ? syncNav.field : dataField;
+      navigateLinesHorizontal(
+        e.component as dxDataGrid,
+        shift ? -1 : 1,
+        opts,
+        fromField,
+        liveRowIndex(),
+        fromField === dataField ? editor : null,
+        true
+      );
+      stopKey(args);
+      return;
+    }
+
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      const ev = args?.event as (KeyboardEvent & { __atlasArrowHandled?: boolean }) | undefined;
+      if (ev?.__atlasArrowHandled) return;
+      if (ev) ev.__atlasArrowHandled = true;
+
+      const input =
+        (args?.event?.target as HTMLInputElement | undefined) ||
+        resolveEditorInput(editor) ||
+        rowsViewInput();
+
+      if (!shouldLeaveHorizontally(key, isLookupCol, input)) {
+        args?.event?.stopPropagation?.();
+        return;
+      }
+
+      if (isLookupCol && isLookupListVisible()) closeEditorDropdown(editor);
+      const fromField = syncNav && syncNav.row === liveRowIndex() ? syncNav.field : dataField;
+      navigateLinesHorizontal(
+        e.component as dxDataGrid,
+        key === 'ArrowLeft' ? -1 : 1,
+        opts,
+        fromField,
+        liveRowIndex(),
+        fromField === dataField ? editor : null,
+        false
+      );
+      stopKey(args);
+      return;
+    }
+
+    if (key === 'Enter' && isLookupCol) {
+      if (openEditorDropdown(editor)) {
+        stopKey(args);
+        return;
+      }
+    }
+
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      const ev = args?.event as (KeyboardEvent & { __atlasArrowHandled?: boolean }) | undefined;
+      if (ev?.__atlasArrowHandled) return;
+      if (ev) ev.__atlasArrowHandled = true;
+      const handled = navigateLinesArrow(
+        e.component as dxDataGrid,
+        key,
+        opts,
+        dataField,
+        editor,
+        liveRowIndex()
+      );
+      if (handled) {
+        stopKey(args);
+        return;
+      }
+    }
+
+    try {
+      prevKeyDown?.(args);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  e.editorOptions.onKeyDown = onEditorKeyDown;
+
+  e.editorOptions.onInitialized = (args: any) => {
+    try {
+      prevInit?.(args);
+    } catch {
+      /* ignore */
+    }
+    try {
+      args?.component?.on?.('keyDown', onEditorKeyDown);
+    } catch {
+      /* ignore */
+    }
+    try {
+      args?.component?.on?.('focusIn', () => applyFocusCaret(args.component));
+    } catch {
+      /* ignore */
+    }
+    try {
+      const root =
+        (typeof args?.component?.element === 'function'
+          ? args.component.element()
+          : args?.component?.element) || args?.element;
+      const input = root?.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null;
+      if (input && !(input as any).__atlasLinesNavBound) {
+        (input as any).__atlasLinesNavBound = true;
+        input.addEventListener(
+          'keydown',
+          (ev: KeyboardEvent) => {
+            if (
+              ev.key !== 'ArrowLeft' &&
+              ev.key !== 'ArrowRight' &&
+              ev.key !== 'Tab' &&
+              ev.key !== 'Enter' &&
+              ev.key !== 'ArrowDown' &&
+              ev.key !== 'ArrowUp'
+            ) {
+              return;
+            }
+            onEditorKeyDown({ event: ev, component: args.component, key: ev.key });
+          },
+          true
+        );
+        if (!isLookupCol) {
+          input.addEventListener('focus', () => {
+            if (isNumberCol) {
+              const paint = () => placeCaretInInput(input, 'select');
+              paint();
+              requestAnimationFrame(paint);
+              window.setTimeout(paint, 0);
+              window.setTimeout(paint, 50);
+              window.setTimeout(paint, 120);
+              return;
+            }
+            const mode = pendingCaretMode;
+            if (mode !== 'start' && mode !== 'end' && mode !== 'select') return;
+            const paint = () => placeCaretInInput(input, mode);
+            paint();
+            requestAnimationFrame(paint);
+            window.setTimeout(paint, 0);
+            window.setTimeout(paint, 50);
+            window.setTimeout(paint, 120);
+          });
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+}
+
+/** @deprecated use handleLinesArrowKey */
+export const handleLinesArrowDown = handleLinesArrowKey;

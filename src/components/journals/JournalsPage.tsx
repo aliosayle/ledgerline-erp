@@ -1317,7 +1317,6 @@ export function JournalsPage({
               showBorders
               columnAutoWidth={false}
               repaintChangesOnly
-              focusedRowEnabled
               keyboardNavigation={{
                 editOnKeyPress: true,
                 enterKeyAction: 'moveFocus',
@@ -1328,7 +1327,7 @@ export function JournalsPage({
                 attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
               }}
               onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
-              onFocusedRowChanged={(e) => {
+              onFocusedCellChanged={(e) => {
                 const row = e.row?.data as JeLine | undefined;
                 if (row?.accountId) {
                   void refreshAccInfo(accountCacheRef.current.get(String(row.accountId)));

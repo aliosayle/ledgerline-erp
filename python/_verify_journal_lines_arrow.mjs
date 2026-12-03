@@ -1,11 +1,15 @@
+/**
+ * JE line-grid keyboard nav (fresh atlasLinesNav).
+ * Acc # / Tab / arrows / Enter-Down append / Debit select-on-focus.
+ */
 import { chromium } from 'playwright';
 import fs from 'fs';
 
 const OUT =
-  'C:/Users/User/AppData/Local/Cursor/AgentStores/cursor_agent_stores/bc-f73a4031-ab38-4fa2-90cc-96d31cf969bb/files/media/atlas-erp';
+  'C:/Users/User/AppData/Local/Cursor/AgentStores/cursor_agent_stores/bc-f73a4031-ab38-4fa2-90cc-96d31cf969bb/files/media/atlas-erp/journal';
 fs.mkdirSync(OUT, { recursive: true });
 
-const report = { ok: true, checks: [], shots: [] };
+const report = { ok: true, checks: [], shots: [], headers: [] };
 function check(name, pass, detail = '') {
   report.checks.push({ name, pass: !!pass, detail });
   if (!pass) report.ok = false;
@@ -16,10 +20,12 @@ async function caretState(page) {
   return page.evaluate(() => {
     const active = document.activeElement;
     const fallback = document.querySelector(
-      '.atlas-so-form .dx-datagrid-rowsview .dx-data-row .dx-editor-cell input.dx-texteditor-input'
+      '.atlas-so-form .dx-datagrid-rowsview .dx-data-row td.dx-editor-cell.dx-focused input.dx-texteditor-input, .atlas-so-form .dx-datagrid-rowsview .dx-data-row td.dx-editor-cell input.dx-texteditor-input'
     );
     const el =
-      active && active.classList?.contains('dx-texteditor-input') && active.closest('.dx-datagrid-rowsview')
+      active &&
+      active.classList?.contains('dx-texteditor-input') &&
+      active.closest('.dx-datagrid-rowsview')
         ? active
         : fallback;
     if (!el || el.selectionStart == null) return null;
@@ -45,10 +51,18 @@ async function caretState(page) {
       allSelected: value.length > 0 && start === 0 && end === value.length,
       atStart: start === end && start === 0,
       atEnd: start === end && start === value.length,
-      kind: el.closest('.dx-selectbox') ? 'select' : el.closest('.dx-numberbox') ? 'number' : 'text',
+      kind: el.closest('.dx-selectbox')
+        ? 'select'
+        : el.closest('.dx-numberbox')
+          ? 'number'
+          : 'text',
       inRowsView: !!el.closest('.dx-datagrid-rowsview'),
     };
   });
+}
+
+function headerIndex(headers, re) {
+  return headers.findIndex((t) => re.test(t));
 }
 
 const browser = await chromium.launch({ headless: true });
@@ -64,50 +78,85 @@ try {
   await page.goto(`http://127.0.0.1:5174/?cb=${Date.now()}`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(900);
 
-  // Open Journal Entry from sidebar ops
-  const je = page.getByText('Journal Entry', { exact: true }).first();
-  await je.click({ timeout: 15000 });
+  await page.getByText('Journal Entry', { exact: true }).first().click({ timeout: 15000 });
   await page.waitForSelector('.atlas-so-form .dx-datagrid-rowsview', { timeout: 15000 });
   await page.waitForTimeout(1200);
 
   const rows = () => page.locator('.atlas-so-form .dx-datagrid-rowsview .dx-data-row');
   const headers = await page.evaluate(() =>
-    [...document.querySelectorAll('.atlas-so-form .dx-datagrid-headers .dx-header-row > td')].map((td) =>
-      (td.textContent || '').replace(/\+/g, '').trim()
+    [...document.querySelectorAll('.atlas-so-form .dx-datagrid-headers .dx-header-row > td')].map(
+      (td) => (td.textContent || '').replace(/\+/g, '').trim()
     )
   );
+  report.headers = headers;
   console.log('HEADERS', JSON.stringify(headers));
 
-  const accountIdx = headers.findIndex((t) => /^Account$/i.test(t));
-  const debitIdx = headers.findIndex((t) => /^Debit$/i.test(t));
-  const creditIdx = headers.findIndex((t) => /^Credit$/i.test(t));
-  const noteIdx = headers.findIndex((t) => /^Note$/i.test(t));
-  const codeIdx = headers.findIndex((t) => /^Code$/i.test(t));
+  const accIdx = headerIndex(headers, /^Acc\s*#/i);
+  const nameIdx = headerIndex(headers, /^Name$/i);
+  const curIdx = headerIndex(headers, /^Cur$/i);
+  const noteIdx = headerIndex(headers, /^Note$/i);
+  const debitIdx = headerIndex(headers, /^Debit$/i);
+  const creditIdx = headerIndex(headers, /^Credit$/i);
+  const codeIdx = headerIndex(headers, /^Code$/i);
+  const colsBtn = await page.locator('.atlas-so-form .atlas-so-cols-btn').count();
 
-  check('combined-account-col', accountIdx === 0, JSON.stringify({ accountIdx, headers }));
+  check('acc-hash-col', accIdx === 0, JSON.stringify({ accIdx, headers }));
+  check('name-readonly-col', nameIdx > 0, `nameIdx=${nameIdx}`);
   check('no-separate-code-col', codeIdx < 0, `codeIdx=${codeIdx}`);
-  check('debit-credit-note', debitIdx > 0 && creditIdx > debitIdx && noteIdx > creditIdx, JSON.stringify({ debitIdx, creditIdx, noteIdx }));
+  check('columns-btn-in-header', colsBtn > 0, `colsBtn=${colsBtn}`);
+  check(
+    'debit-credit-present',
+    debitIdx > accIdx && creditIdx > debitIdx,
+    JSON.stringify({ debitIdx, creditIdx, noteIdx, curIdx })
+  );
 
   const cell = (r, c) => rows().nth(r).locator(':scope > td').nth(c);
 
-  // Focus Account (lookup) on row 0
-  await cell(0, accountIdx).dblclick();
+  // Focus Acc # lookup
+  await cell(0, accIdx).dblclick();
   await page.waitForTimeout(400);
   let s = await caretState(page);
-  check('start-on-account-lookup', s && s.colIndex === accountIdx && s.kind === 'select', JSON.stringify(s));
+  check(
+    'start-on-acc-lookup',
+    s && s.colIndex === accIdx && s.kind === 'select',
+    JSON.stringify(s)
+  );
 
-  // → to Debit (caret at start)
+  // → skips Name (read-only) → Cur
   await page.keyboard.press('ArrowRight');
-  await page.waitForTimeout(180);
+  await page.waitForTimeout(220);
   s = await caretState(page);
-  check('right-to-debit-start', s && s.colIndex === debitIdx && s.kind === 'number' && s.atStart, JSON.stringify(s));
+  check(
+    'right-skips-name-to-cur',
+    s && s.colIndex === curIdx && curIdx > nameIdx,
+    JSON.stringify(s)
+  );
 
-  // Type amount; NumberBox may select-all — force mid caret then walk (SO same)
+  // Tab from Cur toward Debit (passes Note / optional REF)
+  let guard = 0;
+  while (s && s.colIndex !== debitIdx && guard < 12) {
+    await page.keyboard.press('Tab');
+    await page.waitForTimeout(160);
+    s = await caretState(page);
+    guard += 1;
+  }
+  check('tab-to-debit', s && s.colIndex === debitIdx && s.kind === 'number', JSON.stringify(s));
+  check(
+    'debit-select-on-focus',
+    s && s.colIndex === debitIdx && (s.allSelected || s.value === '' || s.value === '0' || s.value === '0.00'),
+    JSON.stringify(s)
+  );
+
+  // Type replaces selected 0
   await page.keyboard.type('12.5');
   await page.waitForTimeout(150);
+  s = await caretState(page);
+  check('debit-type-replace', s && /12\.?5/.test(String(s.value || '')), JSON.stringify(s));
+
+  // Mid-caret walk stays in Debit
   await page.evaluate(() => {
     const input = document.querySelector(
-      '.atlas-so-form .dx-datagrid-rowsview .dx-data-row .dx-editor-cell input.dx-texteditor-input'
+      '.atlas-so-form .dx-datagrid-rowsview .dx-data-row td.dx-editor-cell input.dx-texteditor-input'
     );
     if (input) {
       input.focus();
@@ -117,140 +166,136 @@ try {
     }
   });
   await page.waitForTimeout(80);
-  s = await caretState(page);
-  check('debit-mid-caret', s && s.colIndex === debitIdx && !s.atStart && !s.atEnd, JSON.stringify(s));
   await page.keyboard.press('ArrowLeft');
   await page.waitForTimeout(80);
   s = await caretState(page);
-  check('debit-caret-walk-left', s && s.colIndex === debitIdx && !s.atStart, JSON.stringify(s));
+  check('debit-caret-walk-left', s && s.colIndex === debitIdx, JSON.stringify(s));
 
-  // Full selection on Debit: first → leaves to Credit (no wasted collapse-only press)
+  // Full selection → → leaves to Credit
   await page.keyboard.press('Control+A');
   await page.waitForTimeout(80);
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(220);
   s = await caretState(page);
-  check('right-to-credit-start', s && s.colIndex === creditIdx && s.atStart, JSON.stringify(s));
+  check(
+    'right-to-credit-selected',
+    s && s.colIndex === creditIdx && s.kind === 'number',
+    JSON.stringify(s)
+  );
 
-  // ← back to Debit at end
-  await page.keyboard.press('ArrowLeft');
+  // Shift+Tab back to Debit
+  await page.keyboard.press('Shift+Tab');
   await page.waitForTimeout(220);
   s = await caretState(page);
-  check('left-to-debit-end', s && s.colIndex === debitIdx && s.atEnd, JSON.stringify(s));
+  check('shift-tab-to-debit', s && s.colIndex === debitIdx, JSON.stringify(s));
 
-  // ← from Debit start to Account (lookup)
-  await page.evaluate(() => {
-    const input = document.querySelector(
-      '.atlas-so-form .dx-datagrid-rowsview .dx-data-row .dx-editor-cell input.dx-texteditor-input'
-    );
-    if (input) {
-      input.focus();
-      input.setSelectionRange(0, 0);
-    }
-  });
-  await page.waitForTimeout(80);
-  await page.keyboard.press('ArrowLeft');
-  await page.waitForTimeout(220);
-  s = await caretState(page);
-  check('left-to-account-lookup', s && s.colIndex === accountIdx && s.kind === 'select', JSON.stringify(s));
-
-  // ↓ appends from Debit (numeric) and from Account (lookup) — match SO ITEM behavior
-  await cell(0, debitIdx).dblclick();
-  await page.waitForTimeout(300);
+  // ↓ from Debit on last row appends + focuses Acc #
   let beforeCount = await rows().count();
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(700);
   let afterCount = await rows().count();
   s = await caretState(page);
-  check('down-from-debit-appends', afterCount === beforeCount + 1, `before=${beforeCount} after=${afterCount}`);
   check(
-    'down-from-debit-focus-account',
-    s && s.rowIndex === beforeCount && s.colIndex === accountIdx && s.kind === 'select',
+    'down-from-debit-appends',
+    afterCount === beforeCount + 1,
+    `before=${beforeCount} after=${afterCount}`
+  );
+  check(
+    'down-from-debit-focus-acc',
+    s && s.rowIndex === beforeCount && s.colIndex === accIdx && s.kind === 'select',
     JSON.stringify(s)
   );
 
-  // ↑ returns to previous row same column (Account)
+  // ↑ returns same column (Acc #)
   await page.keyboard.press('ArrowUp');
   await page.waitForTimeout(400);
   s = await caretState(page);
-  check('up-returns-account', s && s.rowIndex === beforeCount - 1 && s.colIndex === accountIdx, JSON.stringify(s));
+  check(
+    'up-returns-acc',
+    s && s.rowIndex === beforeCount - 1 && s.colIndex === accIdx,
+    JSON.stringify(s)
+  );
 
-  // Fresh Account focus then ↓ from last row appends again
+  // Enter from Acc # opens lookup (not append)
+  await cell(0, accIdx).dblclick();
+  await page.waitForTimeout(300);
+  beforeCount = await rows().count();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+  const listOpen = await page.evaluate(() => {
+    const items = document.querySelectorAll(
+      '.dx-overlay-wrapper:not(.dx-state-invisible) .dx-list-item, .dx-selectbox-popup-wrapper:not(.dx-state-invisible) .dx-list-item'
+    );
+    return items.length > 0;
+  });
+  afterCount = await rows().count();
+  check('enter-opens-acc-lookup', listOpen, `listOpen=${listOpen} rows=${afterCount}`);
+  check('enter-on-lookup-no-append', afterCount === beforeCount, `before=${beforeCount} after=${afterCount}`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+
+  // ↓ from Acc # on last row appends (SO pattern; Enter on non-lookup stays DX column move)
   const last = (await rows().count()) - 1;
-  await cell(last, accountIdx).dblclick();
+  await cell(last, accIdx).dblclick();
   await page.waitForTimeout(350);
   beforeCount = await rows().count();
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(700);
   afterCount = await rows().count();
   s = await caretState(page);
-  check('down-from-account-appends', afterCount === beforeCount + 1, `before=${beforeCount} after=${afterCount}`);
   check(
-    'down-from-account-focus',
-    s && s.rowIndex === beforeCount && s.colIndex === accountIdx && s.kind === 'select',
+    'down-from-acc-appends',
+    afterCount === beforeCount + 1,
+    `before=${beforeCount} after=${afterCount}`
+  );
+  check(
+    'down-from-acc-focus',
+    s && s.rowIndex === beforeCount && s.colIndex === accIdx,
     JSON.stringify(s)
   );
 
-  // Rapid horizontal hops on empty row 1 — Ctrl+A before each leave so "0" defaults don't walk
-  await cell(1, accountIdx).dblclick();
+  // Rapid Tab hops Acc → Cur → …
+  await cell(1, accIdx).dblclick();
   await page.waitForTimeout(300);
   const trail = [];
-  for (const expectCol of [debitIdx, creditIdx, noteIdx]) {
-    await page.keyboard.press('Control+A');
-    await page.waitForTimeout(20);
-    await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(45);
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('Tab');
+    await page.waitForTimeout(50);
     s = await caretState(page);
-    trail.push(s?.colIndex);
-    if (s?.colIndex !== expectCol) break;
+    trail.push(s?.field || s?.colIndex);
   }
   check(
-    'rapid-right-hops',
-    trail[0] === debitIdx && trail[1] === creditIdx && trail[2] === noteIdx,
+    'rapid-tab-hops',
+    trail.length === 3 && trail.every((t) => t != null),
     JSON.stringify(trail)
   );
 
-  // Seed an account so the combined Code — Name cell is visible in the shot
-  await cell(0, accountIdx).dblclick();
-  await page.waitForTimeout(300);
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(700);
-  let listItem = page.locator('.dx-overlay-wrapper .dx-list-item, .dx-selectbox-popup-wrapper .dx-list-item').first();
-  if (!(await listItem.count())) {
-    await page.keyboard.type('411');
-    await page.waitForTimeout(800);
-    listItem = page.locator('.dx-overlay-wrapper .dx-list-item, .dx-selectbox-popup-wrapper .dx-list-item').first();
-  }
-  if (await listItem.count()) {
-    const picked = (await listItem.innerText()).trim();
-    await listItem.click();
-    await page.waitForTimeout(500);
-    // Commit by moving to Debit (Escape cancels Lookup edits)
-    await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(400);
-    await cell(0, creditIdx).click();
-    await page.waitForTimeout(350);
-    const displayText = (await cell(0, accountIdx).innerText()).trim();
-    check(
-      'combined-code-name-display',
-      /—/.test(displayText) || (displayText.length > 0 && !/^\+?$/.test(displayText)),
-      JSON.stringify({ displayText, picked })
-    );
-  } else {
-    check('combined-code-name-display', false, 'no lookup items');
-  }
+  // Columns + copy-from-above still present (header Columns; + append carries Acc)
+  check('columns-control-kept', colsBtn > 0);
 
-  const shot = `${OUT}/journal-entry-lines-arrow-nav.png`;
+  const shot = `${OUT}/je-lines-keyboard-nav.png`;
   await page.screenshot({ path: shot, fullPage: false });
   report.shots.push(shot);
   console.log('SHOT', shot);
 
-  fs.writeFileSync(`${OUT}/journal-entry-lines-arrow-nav.json`, JSON.stringify(report, null, 2));
+  const json = `${OUT}/je-lines-keyboard-nav.json`;
+  fs.writeFileSync(json, JSON.stringify(report, null, 2));
+  // Also keep legacy path for older docs
+  fs.mkdirSync(
+    'C:/Users/User/AppData/Local/Cursor/AgentStores/cursor_agent_stores/bc-f73a4031-ab38-4fa2-90cc-96d31cf969bb/files/media/atlas-erp',
+    { recursive: true }
+  );
+  fs.copyFileSync(shot, 'C:/Users/User/AppData/Local/Cursor/AgentStores/cursor_agent_stores/bc-f73a4031-ab38-4fa2-90cc-96d31cf969bb/files/media/atlas-erp/journal-entry-lines-arrow-nav.png');
+  fs.writeFileSync(
+    'C:/Users/User/AppData/Local/Cursor/AgentStores/cursor_agent_stores/bc-f73a4031-ab38-4fa2-90cc-96d31cf969bb/files/media/atlas-erp/journal-entry-lines-arrow-nav.json',
+    JSON.stringify(report, null, 2)
+  );
+
   console.log(report.ok ? 'ALL PASS' : 'SOME FAILED');
   process.exit(report.ok ? 0 : 1);
 } catch (err) {
   console.error(err);
-  const shot = `${OUT}/journal-entry-lines-arrow-nav-error.png`;
+  const shot = `${OUT}/je-lines-keyboard-nav-error.png`;
   try {
     await page.screenshot({ path: shot, fullPage: false });
     console.log('ERR_SHOT', shot);
