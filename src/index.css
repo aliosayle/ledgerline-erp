@@ -774,6 +774,15 @@ body {
   align-items: center;
   gap: 6px;
   max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+/* Acc # header chrome must not stretch header table wider than the body column */
+.atlas-je-lines .dx-datagrid-headers td.atlas-je-acc-col,
+.atlas-je-lines .dx-datagrid-headers td.atlas-je-acc-col .dx-datagrid-text-content {
+  overflow: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .atlas-so-col-head-label {
   font-weight: 600;
@@ -855,13 +864,48 @@ body {
 .atlas-so-body .dx-scrollable-wrapper,
 .atlas-so-body .dx-scrollable-container {
   background: #ffffff !important;
-  width: 100% !important;
 }
-/* Fill content width — ITEM column has no fixed width and absorbs leftover space */
+/*
+ * Do NOT force header/rows tables to width:100% — that desyncs column widths
+ * vs the scrollbar gutter (Ali: Debit/Credit/Date headers drift until resize).
+ * Fixed table-layout on JE lines keeps headers glued to body cells;
+ * updateDimensions on remount/resize re-syncs after column chooser / resize.
+ */
+.atlas-je-lines .dx-datagrid-headers .dx-datagrid-table,
+.atlas-je-lines .dx-datagrid-rowsview .dx-datagrid-table {
+  table-layout: fixed !important;
+  max-width: none;
+}
 .atlas-so-body .dx-datagrid-headers .dx-datagrid-table,
 .atlas-so-body .dx-datagrid-rowsview .dx-datagrid-table {
-  width: 100% !important;
-  max-width: none !important;
+  max-width: none;
+}
+/* Editable vs locked JE line cells */
+.atlas-je-lines .dx-datagrid-rowsview .dx-data-row > td.atlas-je-cell-edit {
+  background: #ffffff !important;
+  color: #141820;
+}
+.atlas-je-lines .dx-datagrid-rowsview .dx-data-row > td.atlas-je-cell-locked {
+  background: #eef1f5 !important;
+  color: #6b7280 !important;
+}
+.atlas-je-lines .dx-datagrid-rowsview .dx-data-row > td.atlas-je-cell-locked .dx-datagrid-text-content {
+  color: #6b7280 !important;
+}
+.atlas-je-lines .dx-datagrid-rowsview .dx-data-row > td.atlas-je-cell-edit.dx-focused,
+.atlas-je-lines .dx-datagrid-rowsview .dx-data-row > td.atlas-je-cell-edit.dx-editor-cell {
+  background: #fffbeb !important;
+  box-shadow: inset 0 0 0 1px #f5d78e;
+}
+/* Grid footer summary row under lines */
+.atlas-je-lines .dx-datagrid-total-footer {
+  background: #f3f5f8 !important;
+  border-top: 1px solid #c5d0db !important;
+  font-weight: 600;
+}
+.atlas-je-lines .dx-datagrid-total-footer td {
+  background: #f3f5f8 !important;
+  color: #141820 !important;
 }
 .atlas-so-footer {
   flex: 0 0 auto;

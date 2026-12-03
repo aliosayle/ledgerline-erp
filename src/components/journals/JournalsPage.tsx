@@ -184,9 +184,8 @@ type JeHeaderCarry = {
 };
 
 /**
- * Minerva-style new JE line: copy the whole previous row.
- * Acc# / Cur / Job / Depart / Contact / rates / dates / Note / REF and amounts
- * (Debit/Credit/LC/2/Amount 2) when present on the source row.
+ * Minerva-style new JE line: copy the previous row, swapping Debit↔Credit
+ * (and LC / Amount 2 counterparts) so the balancing side is ready to edit.
  */
 function carryForwardFromPrev(prev: JeLine | undefined, header: JeHeaderCarry): Partial<JeLine> {
   const headerDate = header.journalDate || today();
@@ -199,6 +198,12 @@ function carryForwardFromPrev(prev: JeLine | undefined, header: JeHeaderCarry): 
       dueDate: headerDate,
     };
   }
+  const prevDebit = Number(prev.debit) || 0;
+  const prevCredit = Number(prev.credit) || 0;
+  const prevDebitLc = Number(prev.debitLc) || 0;
+  const prevCreditLc = Number(prev.creditLc) || 0;
+  const prevDebit2 = Number(prev.debit2) || 0;
+  const prevCredit2 = Number(prev.credit2) || 0;
   return {
     accountId: prev.accountId || '',
     accountCode: prev.accountCode || '',
@@ -214,14 +219,65 @@ function carryForwardFromPrev(prev: JeLine | undefined, header: JeHeaderCarry): 
     lineDate: prev.lineDate || headerDate,
     note: prev.note || '',
     refNo: prev.refNo || '',
-    debit: Number(prev.debit) || 0,
-    credit: Number(prev.credit) || 0,
-    debitLc: Number(prev.debitLc) || 0,
-    creditLc: Number(prev.creditLc) || 0,
-    debit2: Number(prev.debit2) || 0,
-    credit2: Number(prev.credit2) || 0,
-    amount2: Number(prev.amount2) || 0,
+    // Swap sides: credit→debit, debit→credit (balancing entry)
+    debit: prevCredit,
+    credit: prevDebit,
+    debitLc: prevCreditLc,
+    creditLc: prevDebitLc,
+    debit2: prevCredit2,
+    credit2: prevDebit2,
+    amount2: Math.round((prevCredit2 - prevDebit2) * 10000) / 10000,
   };
+}
+
+/** Debit/Credit exclusivity — entering one side clears the other. */
+function applyExclusiveAmount(
+  row: JeLine,
+  side: 'debit' | 'credit',
+  value: number,
+  autoExchange: boolean
+): JeLine {
+  const amt = Number(value) || 0;
+  if (side === 'debit') {
+    return recomputeLine(
+      row,
+      { debit: amt, credit: amt > 0 ? 0 : Number(row.credit) || 0 },
+      autoExchange
+    );
+  }
+  return recomputeLine(
+    row,
+    { credit: amt, debit: amt > 0 ? 0 : Number(row.debit) || 0 },
+    autoExchange
+  );
+}
+
+function resolveCurrency(
+  list: Currency[],
+  value: unknown
+): Currency | undefined {
+  if (value == null || value === '') return undefined;
+  if (typeof value === 'object') {
+    const row = value as Currency;
+    if (row?.id) return list.find((c) => c.id === row.id) || row;
+    if (row?.code) return list.find((c) => c.code === row.code) || row;
+  }
+  const key = String(value);
+  return list.find((c) => c.id === key || c.code === key);
+}
+
+function ratesFromCurrency(cur: Currency | undefined, header: JeHeaderCarry) {
+  const rate =
+    cur?.exchangeRate != null && Number(cur.exchangeRate) > 0
+      ? Number(cur.exchangeRate)
+      : header.currRate;
+  const rate2 =
+    cur?.secondaryRate != null && Number(cur.secondaryRate) > 0
+      ? Number(cur.secondaryRate)
+      : header.rate2 != null
+        ? header.rate2
+        : rate;
+  return { currRate: rate ?? null, rate2: rate2 ?? null };
 }
 
 function isJeLineEmpty(row: JeLine) {
@@ -321,6 +377,8 @@ export function JournalsPage({
   const accWindowGridRef = useRef<DataGridRef>(null);
   const gridRef = useRef<DataGridRef>(null);
   const linesGridRef = useRef<DataGridRef>(null);
+  const linesBodyRef = useRef<HTMLDivElement>(null);
+  const currenciesRef = useRef<Currency[]>([]);
   const [header, setHeader] = useState({
     docNo: '',
     journalDate: today(),
@@ -342,6 +400,7 @@ export function JournalsPage({
   linesRef.current = lines;
   const headerRef = useRef(header);
   headerRef.current = header;
+  currenciesRef.current = currencies;
   const accountCacheRef = useRef(new Map<string, Account>());
   const colSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -417,18 +476,16 @@ export function JournalsPage({
       if (!account) return;
       const preferredId = prefs.default_currency_id || '';
       const curId = account.currencyId || preferredId || '';
-      const cur = currencies.find((c) => c.id === curId);
-      const rate = cur?.exchangeRate != null ? Number(cur.exchangeRate) : headerRef.current.currRate;
-      const rate2 =
-        cur?.secondaryRate != null
-          ? Number(cur.secondaryRate)
-          : headerRef.current.rate2 != null
-            ? headerRef.current.rate2
-            : rate;
-      rowData.currencyId = curId;
+      const list = currenciesRef.current;
+      const cur =
+        list.find((c) => c.id === curId) ||
+        list.find((c) => c.code === account.currencyCode) ||
+        resolveCurrency(list, curId);
+      const { currRate, rate2 } = ratesFromCurrency(cur, headerRef.current);
+      rowData.currencyId = cur?.id || curId;
       rowData.currencyCode = cur?.code || account.currencyCode || '';
-      rowData.currRate = rate ?? null;
-      rowData.rate2 = rate2 ?? null;
+      rowData.currRate = currRate;
+      rowData.rate2 = rate2;
       if (!rowData.job && (account.defaultJob || headerRef.current.job)) {
         rowData.job = account.defaultJob || headerRef.current.job;
       }
@@ -436,8 +493,72 @@ export function JournalsPage({
         rowData.department = account.defaultDepartment;
       }
     },
-    [currencies, prefs.default_currency_id]
+    [prefs.default_currency_id]
   );
+
+  /** When currencies finish loading, backfill rates on lines that still lack them. */
+  useEffect(() => {
+    if (!currencies.length) return;
+    const t = window.setTimeout(() => {
+      setLines((prev) => {
+        if (!prev.length) return prev;
+        let changed = false;
+        const next = prev.map((l) => {
+          const hasRate = l.currRate != null && Number(l.currRate) > 0;
+          if (hasRate) return l;
+          const cur = resolveCurrency(currencies, l.currencyId || l.currencyCode);
+          if (!cur) return l;
+          const rates = ratesFromCurrency(cur, headerRef.current);
+          if (rates.currRate == null) return l;
+          changed = true;
+          return recomputeLine(
+            l,
+            {
+              currencyId: cur.id || l.currencyId,
+              currencyCode: cur.code || l.currencyCode,
+              ...rates,
+            },
+            headerRef.current.autoExchange
+          );
+        });
+        if (!changed) return prev;
+        linesRef.current = next;
+        return next;
+      });
+    }, 100);
+    return () => window.clearTimeout(t);
+  }, [currencies]);
+
+  const syncLinesGridDims = useCallback(() => {
+    const grid = linesGridRef.current?.instance?.();
+    if (!grid) return;
+    try {
+      grid.updateDimensions();
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode !== 'form' || !colsReady) return;
+    const el = linesBodyRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      const t = window.setTimeout(syncLinesGridDims, 50);
+      return () => window.clearTimeout(t);
+    }
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(syncLinesGridDims);
+    });
+    ro.observe(el);
+    const t = window.setTimeout(syncLinesGridDims, 40);
+    return () => {
+      ro.disconnect();
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+    };
+  }, [mode, colsReady, syncLinesGridDims, colVisible]);
 
   const applyAccountToLine = useCallback(
     (rowData: Record<string, unknown>, accountValue: unknown) => {
@@ -872,8 +993,69 @@ export function JournalsPage({
       const cached = accountCacheRef.current.get(String(carried.accountId));
       if (cached) void refreshAccInfo(cached);
     }
+    window.setTimeout(syncLinesGridDims, 30);
     return cur.length;
   };
+
+  const deleteFocusedLine = useCallback(() => {
+    if (posted) return;
+    const grid = linesGridRef.current?.instance?.();
+    let target: JeLine | undefined;
+    try {
+      const keys = grid?.getSelectedRowKeys?.() || [];
+      const focused = grid?.option?.('focusedRowKey');
+      const key = focused ?? keys[0];
+      if (key != null) {
+        target = linesRef.current.find((l) => l.lineNo === key);
+      }
+      if (!target) {
+        const rowIdx =
+          (grid as any)?.getController?.('keyboardNavigation')?.getVisibleRowIndex?.() ??
+          (grid as any)?.option?.('focusedRowIndex');
+        if (typeof rowIdx === 'number' && rowIdx >= 0) {
+          const vis = grid?.getVisibleRows?.()?.[rowIdx];
+          target = vis?.data as JeLine | undefined;
+        }
+      }
+    } catch {
+      /* fall through */
+    }
+    if (!target) {
+      const editorTd = document.querySelector(
+        '.atlas-je-lines .dx-datagrid-rowsview .dx-data-row td.dx-editor-cell'
+      ) as HTMLElement | null;
+      const rowEl = editorTd?.closest('.dx-data-row') as HTMLElement | null;
+      const idx = rowEl?.parentElement
+        ? [...rowEl.parentElement.querySelectorAll(':scope > .dx-data-row')].indexOf(rowEl)
+        : -1;
+      if (idx >= 0) target = linesRef.current[idx];
+    }
+    if (!target) return;
+    if (isJeLineEmpty(target) && linesRef.current.length <= 1) {
+      toast.message('Nothing to delete');
+      return;
+    }
+    try {
+      grid?.closeEditCell?.();
+    } catch {
+      /* ignore */
+    }
+    setLines((prev) => {
+      const next = prev.filter((l) => l.lineNo !== target!.lineNo);
+      const out = next.length
+        ? next
+        : [
+            blankLine(1, {
+              job: headerRef.current.job,
+              currRate: headerRef.current.currRate,
+              rate2: headerRef.current.rate2,
+            } as Partial<JeLine>),
+          ];
+      linesRef.current = out;
+      return out;
+    });
+    window.setTimeout(syncLinesGridDims, 30);
+  }, [posted, syncLinesGridDims]);
 
   const linesArrowOpts = {
     isPosted: posted,
@@ -1323,7 +1505,7 @@ export function JournalsPage({
             </div>
           </div>
 
-          <div className="atlas-so-body atlas-je-lines">
+          <div className="atlas-so-body atlas-je-lines" ref={linesBodyRef}>
             {colsReady ? (
             <DataGrid
               ref={linesGridRef}
@@ -1333,34 +1515,107 @@ export function JournalsPage({
               width="100%"
               showBorders
               columnAutoWidth={false}
+              allowColumnResizing
+              columnResizingMode="widget"
               repaintChangesOnly
               keyboardNavigation={{
                 editOnKeyPress: true,
                 enterKeyAction: 'moveFocus',
                 enterKeyDirection: 'column',
               }}
+              onContentReady={(e) => {
+                requestAnimationFrame(() => {
+                  try {
+                    e.component.updateDimensions();
+                  } catch {
+                    /* ignore */
+                  }
+                });
+              }}
+              onCellPrepared={(e) => {
+                if (e.rowType !== 'data' || !e.cellElement || !e.column) return;
+                if (e.column.type === 'buttons' || e.column.command) return;
+                const field = String(e.column.dataField || '');
+                const row = e.data as JeLine | undefined;
+                let locked =
+                  posted ||
+                  e.column.allowEditing === false ||
+                  (header.autoExchange &&
+                    ['debitLc', 'creditLc', 'debit2', 'credit2', 'amount2'].includes(field));
+                if (!locked && field === 'debit' && (Number(row?.credit) || 0) > 0) locked = true;
+                if (!locked && field === 'credit' && (Number(row?.debit) || 0) > 0) locked = true;
+                e.cellElement.classList.toggle('atlas-je-cell-locked', locked);
+                e.cellElement.classList.toggle('atlas-je-cell-edit', !locked);
+              }}
               onEditorPreparing={(e) => {
                 prepareLinesFilterEditors(e);
                 attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+                if (e.parentType !== 'dataRow') return;
+                const field = String(e.dataField || '');
+                const row = e.row?.data as JeLine | undefined;
+                if (field === 'debit' && (Number(row?.credit) || 0) > 0) {
+                  e.editorOptions = { ...(e.editorOptions || {}), disabled: true, readOnly: true };
+                }
+                if (field === 'credit' && (Number(row?.debit) || 0) > 0) {
+                  e.editorOptions = { ...(e.editorOptions || {}), disabled: true, readOnly: true };
+                }
               }}
-              onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
+              onEditingStart={(e) => {
+                const field = String(e.column?.dataField || '');
+                const row = e.data as JeLine | undefined;
+                if (field === 'debit' && (Number(row?.credit) || 0) > 0) e.cancel = true;
+                if (field === 'credit' && (Number(row?.debit) || 0) > 0) e.cancel = true;
+              }}
+              onKeyDown={(e) => {
+                const ev = e.event as KeyboardEvent | undefined;
+                const key = String(ev?.key || '');
+                if (
+                  !posted &&
+                  (ev?.ctrlKey || ev?.metaKey) &&
+                  (key === 'd' || key === 'D') &&
+                  !ev?.altKey
+                ) {
+                  ev?.preventDefault?.();
+                  ev?.stopPropagation?.();
+                  ev?.stopImmediatePropagation?.();
+                  if (ev) (ev as any).__atlasArrowHandled = true;
+                  deleteFocusedLine();
+                  return;
+                }
+                handleLinesArrowKey(e, linesArrowOpts);
+              }}
               onFocusedCellChanged={(e) => {
                 const row = e.row?.data as JeLine | undefined;
                 if (row?.accountId) {
                   void refreshAccInfo(accountCacheRef.current.get(String(row.accountId)));
                 }
               }}
-              onOptionChanged={onLinesOptionChanged}
+              onOptionChanged={(e) => {
+                onLinesOptionChanged(e);
+                if (
+                  typeof e?.fullName === 'string' &&
+                  (e.fullName.includes('visible') ||
+                    e.fullName.includes('width') ||
+                    e.name === 'dataSource')
+                ) {
+                  window.setTimeout(syncLinesGridDims, 20);
+                }
+              }}
               onRowUpdated={(e) => {
-                setLines((prev) => {
-                  const next = prev.map((l) =>
-                    l.lineNo === e.data.lineNo
-                      ? recomputeLine(e.data as JeLine, {}, headerRef.current.autoExchange)
-                      : l
-                  );
-                  linesRef.current = next;
-                  return next;
-                });
+                // Defer so DX finishes the edit cycle before we replace dataSource.
+                const row = e.data as JeLine;
+                window.setTimeout(() => {
+                  setLines((prev) => {
+                    const next = prev.map((l) =>
+                      l.lineNo === row.lineNo
+                        ? recomputeLine(row, {}, headerRef.current.autoExchange)
+                        : l
+                    );
+                    linesRef.current = next;
+                    return next;
+                  });
+                  window.setTimeout(syncLinesGridDims, 20);
+                }, 0);
               }}
               onRowInserted={(e) => {
                 const nextNo = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
@@ -1425,8 +1680,8 @@ export function JournalsPage({
                 dataField="accountId"
                 caption="Acc #"
                 cssClass="atlas-je-acc-col"
-                minWidth={220}
-                width={240}
+                minWidth={260}
+                width={280}
                 visible
                 allowHiding={false}
                 calculateDisplayValue={glLineDisplayValue}
@@ -1475,8 +1730,10 @@ export function JournalsPage({
               <Column
                 dataField="accountName"
                 caption="Name"
-                minWidth={140}
+                width={160}
+                minWidth={120}
                 allowEditing={false}
+                cssClass="atlas-je-cell-locked"
                 visible={colOn('accountName')}
               />
               <Column
@@ -1485,7 +1742,29 @@ export function JournalsPage({
                 visible={false}
                 showInColumnChooser={false}
               />
-              <Column dataField="currencyCode" caption="Cur" width={70} visible={colOn('currencyCode')}>
+              <Column
+                dataField="currencyCode"
+                caption="Cur"
+                width={70}
+                visible={colOn('currencyCode')}
+                setCellValue={(rowData, value) => {
+                  const rd = rowData as JeLine;
+                  const cur = resolveCurrency(currenciesRef.current, value);
+                  const rates = ratesFromCurrency(cur, headerRef.current);
+                  Object.assign(
+                    rd,
+                    recomputeLine(
+                      rd,
+                      {
+                        currencyId: cur?.id || '',
+                        currencyCode: cur?.code || String(value || ''),
+                        ...rates,
+                      },
+                      headerRef.current.autoExchange
+                    )
+                  );
+                }}
+              >
                 <Lookup
                   dataSource={currencies}
                   valueExpr="code"
@@ -1493,8 +1772,21 @@ export function JournalsPage({
                   allowClearing
                 />
               </Column>
-              <Column dataField="note" caption="Note" minWidth={140} visible={colOn('note')} />
-              <Column dataField="refNo" caption="REF" width={90} visible={colOn('refNo')} />
+              <Column
+                dataField="note"
+                caption="Note"
+                width={160}
+                minWidth={120}
+                cssClass="atlas-je-cell-edit"
+                visible={colOn('note')}
+              />
+              <Column
+                dataField="refNo"
+                caption="REF"
+                width={90}
+                cssClass="atlas-je-cell-edit"
+                visible={colOn('refNo')}
+              />
               {docType !== 'multi_credit' ? (
                 <Column
                   dataField="debit"
@@ -1502,14 +1794,16 @@ export function JournalsPage({
                   dataType="number"
                   width={96}
                   format="#,##0.00"
+                  cssClass="atlas-je-cell-edit"
                   visible={colOn('debit')}
                   setCellValue={(rowData, value) => {
                     const rd = rowData as JeLine;
                     Object.assign(
                       rd,
-                      recomputeLine(
+                      applyExclusiveAmount(
                         rd,
-                        { debit: Number(value) || 0 },
+                        'debit',
+                        Number(value) || 0,
                         headerRef.current.autoExchange
                       )
                     );
@@ -1523,14 +1817,16 @@ export function JournalsPage({
                   dataType="number"
                   width={96}
                   format="#,##0.00"
+                  cssClass="atlas-je-cell-edit"
                   visible={colOn('credit')}
                   setCellValue={(rowData, value) => {
                     const rd = rowData as JeLine;
                     Object.assign(
                       rd,
-                      recomputeLine(
+                      applyExclusiveAmount(
                         rd,
-                        { credit: Number(value) || 0 },
+                        'credit',
+                        Number(value) || 0,
                         headerRef.current.autoExchange
                       )
                     );
@@ -1544,6 +1840,7 @@ export function JournalsPage({
                 width={100}
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
+                cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
                 visible={colOn('debitLc')}
               />
               <Column
@@ -1553,6 +1850,7 @@ export function JournalsPage({
                 width={100}
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
+                cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
                 visible={colOn('creditLc')}
               />
               <Column
@@ -1562,6 +1860,7 @@ export function JournalsPage({
                 width={96}
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
+                cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
                 visible={colOn('debit2')}
               />
               <Column
@@ -1571,6 +1870,7 @@ export function JournalsPage({
                 width={96}
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
+                cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
                 visible={colOn('credit2')}
               />
               <Column dataField="job" caption="Job" width={100} visible={colOn('job')}>
@@ -1658,8 +1958,35 @@ export function JournalsPage({
                 width={100}
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
+                cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
                 visible={colOn('amount2')}
               />
+              <Summary recalculateWhileEditing>
+                <TotalItem
+                  column="debit"
+                  summaryType="sum"
+                  valueFormat="#,##0.00"
+                  displayFormat="{0}"
+                />
+                <TotalItem
+                  column="credit"
+                  summaryType="sum"
+                  valueFormat="#,##0.00"
+                  displayFormat="{0}"
+                />
+                <TotalItem
+                  column="debitLc"
+                  summaryType="sum"
+                  valueFormat="#,##0.00"
+                  displayFormat="{0}"
+                />
+                <TotalItem
+                  column="creditLc"
+                  summaryType="sum"
+                  valueFormat="#,##0.00"
+                  displayFormat="{0}"
+                />
+              </Summary>
             </DataGrid>
             ) : (
               <div className="flex h-full items-center justify-center text-xs text-slate-500">
