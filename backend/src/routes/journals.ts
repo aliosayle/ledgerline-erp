@@ -11,6 +11,10 @@ import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 import { assertAccountsTransactInScope, journalAccountIds } from '../utils/scopeAssert';
+import {
+  assertCreateBackdate,
+  assertUpdateWithOptionalNewDate,
+} from '../services/timeWindowService';
 
 const router = Router();
 router.use(authenticateToken);
@@ -47,6 +51,9 @@ router.post(
   requirePermission('journals:create'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertAccountsTransactInScope(req.access, journalAccountIds(req.body));
+    assertCreateBackdate(req.access, 'accounts', req.body?.journalDate, {
+      label: 'journal date',
+    });
     const row = await createJournal(req.body, req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,
@@ -67,6 +74,15 @@ router.put(
   requirePermission('journals:edit'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertAccountsTransactInScope(req.access, journalAccountIds(req.body));
+    const existing = await getJournalById(req.params.id);
+    if (existing) {
+      assertUpdateWithOptionalNewDate(
+        req.access,
+        'accounts',
+        existing.journalDate,
+        req.body?.journalDate
+      );
+    }
     res.json({ success: true, data: await updateJournal(req.params.id, req.body) });
   })
 );

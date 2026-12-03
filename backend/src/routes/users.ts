@@ -53,6 +53,7 @@ router.get(
         effectivePermissions: effective ? permissionNamesArray(effective) : [],
         effectiveIsAdmin: effective?.isAdmin ?? false,
         effectiveRoleCodes: effective?.roleCodes ?? [],
+        effectiveTimeWindows: effective?.timeWindows ?? [],
       },
     });
   })
@@ -82,6 +83,7 @@ router.put(
         roleIds: req.body?.roleIds,
         directPermissionNames: req.body?.directPermissionNames,
         scopeCount: req.body?.scopes?.length,
+        timeWindowCount: req.body?.timeWindows?.length,
       },
     });
     res.json({
@@ -90,6 +92,7 @@ router.put(
         ...access,
         effectivePermissions: effective ? permissionNamesArray(effective) : [],
         effectiveIsAdmin: effective?.isAdmin ?? false,
+        effectiveTimeWindows: effective?.timeWindows ?? [],
       },
     });
   })

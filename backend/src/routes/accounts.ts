@@ -23,6 +23,7 @@ import {
   scopeDeniedError,
   type AccountScopePurpose,
 } from '../services/effectiveAccessService';
+import { clampViewFrom } from '../services/timeWindowService';
 
 const router = Router();
 router.use(authenticateToken);
@@ -113,11 +114,16 @@ router.get(
 
     const sort = typeof req.query.sort === 'string' ? req.query.sort : '';
     const [sortField, sortDir] = sort.includes(':') ? sort.split(':') : [sort, 'asc'];
+    const clamped = clampViewFrom(
+      req.access,
+      'accounts',
+      typeof req.query.from === 'string' ? req.query.from : null
+    );
     const data = await listAccountMovements({
       accountId: req.params.id,
       includeChildren:
         req.query.includeChildren === '1' || req.query.includeChildren === 'true',
-      from: typeof req.query.from === 'string' ? req.query.from : null,
+      from: clamped.from,
       to: typeof req.query.to === 'string' ? req.query.to : null,
       q: typeof req.query.q === 'string' ? req.query.q : null,
       skip: req.query.skip ? Number(req.query.skip) : 0,
@@ -126,12 +132,20 @@ router.get(
       sortOrder: sortDir === 'desc' ? 'desc' : 'asc',
       // Intersect includeChildren expansion with user allowlist inside service when provided
       allowedAccountIds: await resolveAccountScopeIds(req.access),
+      openingFromFullHistory: true,
     });
     if (!data.account) {
       res.status(404).json({ success: false, error: 'Account not found' });
       return;
     }
-    res.json({ success: true, ...data });
+    res.json({
+      success: true,
+      ...data,
+      meta: {
+        viewFrom: clamped.viewFrom,
+        viewHistoryDays: clamped.viewHistoryDays,
+      },
+    });
   })
 );
 
@@ -181,12 +195,14 @@ async function handleStatementPdf(req: AuthRequest, res: Response) {
     body.includeChildren === 'true' ||
     req.query.includeChildren === '1' ||
     req.query.includeChildren === 'true';
-  const from =
+  const rawFrom =
     typeof body.from === 'string'
       ? body.from
       : typeof req.query.from === 'string'
         ? req.query.from
         : null;
+  const clamped = clampViewFrom(req.access, 'accounts', rawFrom);
+  const from = clamped.from;
   const to =
     typeof body.to === 'string'
       ? body.to

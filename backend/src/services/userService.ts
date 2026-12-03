@@ -13,7 +13,7 @@ import { setUserRoles } from './roleService';
 function mapUser(
   row: any,
   permissions: string[] = [],
-  extras?: { isAdmin?: boolean; roleCodes?: string[] }
+  extras?: { isAdmin?: boolean; roleCodes?: string[]; timeWindows?: User['timeWindows'] }
 ): User {
   return {
     id: row.id,
@@ -25,6 +25,7 @@ function mapUser(
     permissions,
     isAdmin: extras?.isAdmin,
     roleCodes: extras?.roleCodes,
+    timeWindows: extras?.timeWindows,
     isActive: Boolean(row.is_active),
     department: row.department,
     phoneNumber: row.phone_number,
@@ -50,6 +51,7 @@ export async function getUserById(id: string): Promise<User | null> {
   return mapUser(row, permissions, {
     isAdmin: access?.isAdmin,
     roleCodes: access?.roleCodes,
+    timeWindows: access?.timeWindows,
   });
 }
 
@@ -63,6 +65,7 @@ export async function listUsers(): Promise<User[]> {
       mapUser(row, permissions, {
         isAdmin: access?.isAdmin,
         roleCodes: access?.roleCodes,
+        timeWindows: access?.timeWindows,
       })
     );
   }
@@ -91,6 +94,7 @@ export async function authenticateUser(
   const user = mapUser(row, permissions, {
     isAdmin: access?.isAdmin,
     roleCodes: access?.roleCodes,
+    timeWindows: access?.timeWindows,
   });
 
   // Identity-only JWT — do not embed permissions/role for authz.

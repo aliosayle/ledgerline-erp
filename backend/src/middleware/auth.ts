@@ -52,6 +52,7 @@ export async function authenticateToken(
     user.role = access.dbRole;
     (user as any).isAdmin = access.isAdmin;
     (user as any).roleCodes = access.roleCodes;
+    (user as any).timeWindows = access.timeWindows;
 
     req.user = user;
     req.access = access;

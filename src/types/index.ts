@@ -15,6 +15,13 @@ export type Permission =
   | 'stock:write'
   | string;
 
+export type TimeWindowLimits = {
+  resource: 'stock' | 'accounts';
+  createBackdateDays: number | null;
+  updateMaxAgeDays: number | null;
+  viewHistoryDays: number | null;
+};
+
 export interface User {
   id: string;
   username: string;
@@ -26,6 +33,8 @@ export interface User {
   /** Server-computed from DB on profile — UX only; API re-checks. */
   isAdmin?: boolean;
   roleCodes?: string[];
+  /** Effective create/update/view day windows (UX hints; API enforces). */
+  timeWindows?: TimeWindowLimits[];
   isActive: boolean;
   department?: string | null;
   phoneNumber?: string | null;

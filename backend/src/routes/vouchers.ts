@@ -21,6 +21,10 @@ import {
   assertDocMasterFieldsInScope,
   voucherAccountIds,
 } from '../utils/scopeAssert';
+import {
+  assertCreateBackdate,
+  assertUpdateWithOptionalNewDate,
+} from '../services/timeWindowService';
 
 const router = Router();
 router.use(authenticateToken);
@@ -74,6 +78,9 @@ router.post(
     await assertAccountsTransactInScope(req.access, party);
     await assertAccountsInScope(req.access, nonParty);
     await assertDocMasterFieldsInScope(req.access, req.body);
+    assertCreateBackdate(req.access, 'accounts', req.body?.voucherDate, {
+      label: 'voucher date',
+    });
     const row = await createVoucher(req.body, req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,
@@ -99,6 +106,15 @@ router.put(
     await assertAccountsTransactInScope(req.access, party);
     await assertAccountsInScope(req.access, nonParty);
     await assertDocMasterFieldsInScope(req.access, req.body);
+    const existing = await getVoucherById(req.params.id);
+    if (existing) {
+      assertUpdateWithOptionalNewDate(
+        req.access,
+        'accounts',
+        existing.voucherDate,
+        req.body?.voucherDate
+      );
+    }
     const row = await updateVoucher(req.params.id, req.body);
     res.json({ success: true, data: row });
   })

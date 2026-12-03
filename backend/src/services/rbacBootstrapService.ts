@@ -2,6 +2,11 @@ import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { PERMISSION_SEED, SYSTEM_ROLE_SEEDS } from './permissionCatalog';
 import { invalidateEffectiveAccess } from './effectiveAccessService';
+import {
+  EXAMPLE_ACCOUNTS_WINDOWS,
+  EXAMPLE_STOCK_WINDOWS,
+  seedRoleTimeWindowIfEmpty,
+} from './timeWindowService';
 
 let ensured = false;
 
@@ -71,13 +76,75 @@ export async function ensureRbacSchema(): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS user_time_windows (
+      id CHAR(36) PRIMARY KEY,
+      user_id CHAR(36) NOT NULL,
+      resource VARCHAR(64) NOT NULL,
+      create_backdate_days INT NULL,
+      update_max_age_days INT NULL,
+      view_history_days INT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_user_tw (user_id, resource),
+      KEY idx_user_tw_user (user_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS role_time_windows (
+      id CHAR(36) PRIMARY KEY,
+      role_id CHAR(36) NOT NULL,
+      resource VARCHAR(64) NOT NULL,
+      create_backdate_days INT NULL,
+      update_max_age_days INT NULL,
+      view_history_days INT NULL,
+      UNIQUE KEY uq_role_tw (role_id, resource),
+      KEY idx_role_tw_role (role_id),
+      FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   await seedPermissionCatalog();
   await seedSystemRoles();
+  await seedRoleTimeWindows();
   await backfillAdminRoleMembership();
   await backfillLegacyVerbAliases();
 
   ensured = true;
   invalidateEffectiveAccess();
+}
+
+/** Ali example defaults on restricted roles (idempotent per role+resource). */
+async function seedRoleTimeWindows(): Promise<void> {
+  const stockClerk = await executeQuerySingle<{ id: string }>(
+    `SELECT id FROM roles WHERE code = 'stock_clerk' LIMIT 1`
+  );
+  if (stockClerk) {
+    await seedRoleTimeWindowIfEmpty(stockClerk.id, 'stock', EXAMPLE_STOCK_WINDOWS);
+  }
+  const cashier = await executeQuerySingle<{ id: string }>(
+    `SELECT id FROM roles WHERE code = 'cashier' LIMIT 1`
+  );
+  if (cashier) {
+    await seedRoleTimeWindowIfEmpty(cashier.id, 'accounts', EXAMPLE_ACCOUNTS_WINDOWS);
+  }
+  const auditor = await executeQuerySingle<{ id: string }>(
+    `SELECT id FROM roles WHERE code = 'auditor_readonly' LIMIT 1`
+  );
+  if (auditor) {
+    await seedRoleTimeWindowIfEmpty(auditor.id, 'accounts', {
+      createBackdateDays: 0,
+      updateMaxAgeDays: 0,
+      viewHistoryDays: 365,
+    });
+    await seedRoleTimeWindowIfEmpty(auditor.id, 'stock', {
+      createBackdateDays: 0,
+      updateMaxAgeDays: 0,
+      viewHistoryDays: 365,
+    });
+  }
 }
 
 async function seedPermissionCatalog(): Promise<void> {

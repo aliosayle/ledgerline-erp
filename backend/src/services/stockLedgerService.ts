@@ -167,40 +167,8 @@ export async function recomputeFreeQty(itemCode?: string) {
   await executeQuery(`UPDATE stock_items SET free_qty = GREATEST(0, qty - reserve_qty)`);
 }
 
-export async function listStockMovements(opts: {
-  itemCode?: string | null;
-  docId?: string | null;
-  limit?: number;
-  /** null = all; empty = none; Set = item_code allowlist */
-  allowedItemCodes?: Set<string> | null;
-}) {
-  await ensureStockLedgerSchema();
-  const where: string[] = [];
-  const params: any[] = [];
-  if (opts.allowedItemCodes) {
-    if (!opts.allowedItemCodes.size) return [];
-    const codes = [...opts.allowedItemCodes];
-    where.push(`item_code IN (${codes.map(() => '?').join(',')})`);
-    params.push(...codes);
-  }
-  if (opts.itemCode) {
-    where.push('item_code = ?');
-    params.push(String(opts.itemCode).trim());
-  }
-  if (opts.docId) {
-    where.push('doc_id = ?');
-    params.push(opts.docId);
-  }
-  const lim = Math.min(2000, Math.max(1, Number(opts.limit) || 200));
-  const sql = `
-    SELECT * FROM stock_movements
-    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-    ORDER BY moved_at DESC, created_at DESC
-    LIMIT ?
-  `;
-  params.push(lim);
-  const rows = await executeQuery(sql, params);
-  return rows.map((row: any) => ({
+function mapStockMovementRow(row: any, extras?: { balance?: number | null }) {
+  return {
     id: row.id,
     itemCode: row.item_code,
     movedAt: row.moved_at,
@@ -221,5 +189,121 @@ export async function listStockMovements(opts: {
     postedBy: row.posted_by,
     sourceItemId: row.source_item_id,
     createdAt: row.created_at,
-  }));
+    balance: extras?.balance ?? null,
+  };
+}
+
+/**
+ * List stock movements. When viewFrom is set, rows before that date are never returned.
+ * Opening qty before the window is computed from the full series (qty_delta sum) so
+ * running balances in the visible window stay correct without leaking old rows.
+ */
+export async function listStockMovements(opts: {
+  itemCode?: string | null;
+  docId?: string | null;
+  limit?: number;
+  /** null = all; empty = none; Set = item_code allowlist */
+  allowedItemCodes?: Set<string> | null;
+  /** Inclusive lower bound on moved_at (YYYY-MM-DD); from time-window clamp. */
+  viewFrom?: string | null;
+  /** When true and a single itemCode is set, attach running qty balance. */
+  withRunningBalance?: boolean;
+}): Promise<{
+  rows: ReturnType<typeof mapStockMovementRow>[];
+  meta: {
+    viewFrom: string | null;
+    openingQty: number | null;
+    /** Current on-hand from stock_items (full history aggregate) — never filtered. */
+    onHandQty: number | null;
+    freeQty: number | null;
+  };
+}> {
+  await ensureStockLedgerSchema();
+  const where: string[] = [];
+  const params: any[] = [];
+  if (opts.allowedItemCodes) {
+    if (!opts.allowedItemCodes.size) {
+      return {
+        rows: [],
+        meta: { viewFrom: opts.viewFrom || null, openingQty: null, onHandQty: null, freeQty: null },
+      };
+    }
+    const codes = [...opts.allowedItemCodes];
+    where.push(`item_code IN (${codes.map(() => '?').join(',')})`);
+    params.push(...codes);
+  }
+  if (opts.itemCode) {
+    where.push('item_code = ?');
+    params.push(String(opts.itemCode).trim());
+  }
+  if (opts.docId) {
+    where.push('doc_id = ?');
+    params.push(opts.docId);
+  }
+  if (opts.viewFrom) {
+    where.push('moved_at >= ?');
+    params.push(opts.viewFrom);
+  }
+
+  const itemCode = opts.itemCode ? String(opts.itemCode).trim() : '';
+  let openingQty: number | null = null;
+  let onHandQty: number | null = null;
+  let freeQty: number | null = null;
+
+  if (itemCode) {
+    const item = await executeQuerySingle<{ qty: number; free_qty: number }>(
+      `SELECT qty, free_qty FROM stock_items WHERE item_code = ? LIMIT 1`,
+      [itemCode]
+    );
+    if (item) {
+      onHandQty = Number(item.qty) || 0;
+      freeQty = Number(item.free_qty) || 0;
+    }
+    if (opts.viewFrom) {
+      const openRow = await executeQuerySingle<{ bal: number }>(
+        `SELECT COALESCE(SUM(qty_delta), 0) AS bal
+         FROM stock_movements
+         WHERE item_code = ? AND moved_at < ?`,
+        [itemCode, opts.viewFrom]
+      );
+      openingQty = Number(openRow?.bal || 0);
+    } else {
+      openingQty = 0;
+    }
+  }
+
+  const lim = Math.min(2000, Math.max(1, Number(opts.limit) || 200));
+  const sql = `
+    SELECT * FROM stock_movements
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY moved_at DESC, created_at DESC
+    LIMIT ?
+  `;
+  params.push(lim);
+  const rows = await executeQuery(sql, params);
+
+  // Running balance: compute ascending from opening, then re-order to match DESC list.
+  let mapped = rows.map((row: any) => mapStockMovementRow(row));
+  if (opts.withRunningBalance && itemCode && openingQty != null) {
+    const asc = [...rows].reverse();
+    let running = openingQty;
+    const balById = new Map<string, number>();
+    for (const row of asc) {
+      running = Math.round((running + Number(row.qty_delta || 0)) * 10000) / 10000;
+      balById.set(row.id, running);
+    }
+    mapped = rows.map((row: any) =>
+      mapStockMovementRow(row, { balance: balById.get(row.id) ?? null })
+    );
+  }
+
+  return {
+    rows: mapped,
+    meta: {
+      viewFrom: opts.viewFrom || null,
+      openingQty,
+      onHandQty,
+      freeQty,
+    },
+  };
 }

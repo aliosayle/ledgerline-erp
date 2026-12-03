@@ -10,6 +10,7 @@ import {
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 import { resolveAccountScopeIds } from '../services/effectiveAccessService';
+import { clampViewFrom } from '../services/timeWindowService';
 
 const router = Router();
 router.use(authenticateToken);
@@ -83,8 +84,13 @@ router.get(
     const allowedAccountIds = req.access
       ? await resolveAccountScopeIds(req.access)
       : new Set<string>();
+    const clamped = clampViewFrom(
+      req.access,
+      'accounts',
+      typeof req.query.from === 'string' ? req.query.from : null
+    );
     const data = await listJournalLedger({
-      from: typeof req.query.from === 'string' ? req.query.from : null,
+      from: clamped.from,
       to: typeof req.query.to === 'string' ? req.query.to : null,
       docType,
       q: typeof req.query.q === 'string' ? req.query.q : null,
@@ -94,6 +100,13 @@ router.get(
       sortOrder: sortDir === 'asc' ? 'asc' : 'desc',
       allowedAccountIds,
     });
+    // view meta via header — body stream starts immediately for large grids
+    if (clamped.viewFrom) {
+      res.setHeader('X-View-From', clamped.viewFrom);
+      if (clamped.viewHistoryDays != null) {
+        res.setHeader('X-View-History-Days', String(clamped.viewHistoryDays));
+      }
+    }
     sendJournalLedgerPayload(req, res, data);
   })
 );

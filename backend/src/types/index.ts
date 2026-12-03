@@ -1,3 +1,10 @@
+export type TimeWindowLimitsDto = {
+  resource: 'stock' | 'accounts';
+  createBackdateDays: number | null;
+  updateMaxAgeDays: number | null;
+  viewHistoryDays: number | null;
+};
+
 export interface User {
   id: string;
   username: string;
@@ -10,6 +17,8 @@ export interface User {
   /** Server-computed from DB — never trust client for elevation. */
   isAdmin?: boolean;
   roleCodes?: string[];
+  /** Effective time windows for create/update/view (UX + client hints). */
+  timeWindows?: TimeWindowLimitsDto[];
   isActive: boolean;
   department?: string | null;
   phoneNumber?: string | null;

@@ -259,6 +259,11 @@ export type MovementQuery = {
   sortOrder?: 'asc' | 'desc' | null;
   /** null = no extra filter; empty = deny; Set = intersect with includeChildren expansion. */
   allowedAccountIds?: Set<string> | null;
+  /**
+   * When true (default for date-bounded views), opening/running balance uses full history
+   * before `from`, while rows/summary stay inside the visible window.
+   */
+  openingFromFullHistory?: boolean;
 };
 
 const SORTABLE: Record<string, string> = {
@@ -290,14 +295,26 @@ export async function listAccountMovements(opts: MovementQuery) {
   await ensureAccountMovementsTable();
   const scope = await resolveAccountScope(opts.accountId, Boolean(opts.includeChildren));
   if (!scope.accountIds?.length) {
-    return { rows: [], totalCount: 0, summary: emptySummary(), account: null };
+    return {
+      rows: [],
+      totalCount: 0,
+      openingBalance: 0,
+      summary: emptySummary(),
+      account: null,
+    };
   }
 
   let accountIds = scope.accountIds;
   if (opts.allowedAccountIds) {
     accountIds = accountIds.filter((id) => opts.allowedAccountIds!.has(id));
     if (!accountIds.length) {
-      return { rows: [], totalCount: 0, summary: emptySummary(), account: scope.account };
+      return {
+        rows: [],
+        totalCount: 0,
+        openingBalance: 0,
+        summary: emptySummary(),
+        account: scope.account,
+      };
     }
   }
 
@@ -386,7 +403,34 @@ export async function listAccountMovements(opts: MovementQuery) {
   let opening = 0;
   const defaultSort =
     (!opts.sortField || opts.sortField === 'entryDate') && (opts.sortOrder || 'asc') === 'asc';
-  if (defaultSort && skip > 0) {
+  const useFullHistoryOpening =
+    opts.openingFromFullHistory !== false && Boolean(opts.from) && !ids.length;
+
+  if (useFullHistoryOpening) {
+    // Full-series opening before the visible window — never returns those rows.
+    const openRow = await executeQuerySingle<{ bal: number }>(
+      `SELECT COALESCE(SUM(m.debit - m.credit), 0) AS bal
+       FROM account_movements m
+       WHERE m.account_id IN (${accountIds.map(() => '?').join(',')})
+         AND m.entry_date < ?`,
+      [...accountIds, opts.from]
+    );
+    opening = Number(openRow?.bal || 0);
+    if (defaultSort && skip > 0) {
+      const pageOpen = await executeQuerySingle<{ bal: number }>(
+        `SELECT COALESCE(SUM(x.debit - x.credit), 0) AS bal
+         FROM (
+           SELECT m.debit, m.credit
+           FROM account_movements m
+           ${whereSql}
+           ORDER BY m.entry_date ASC, m.id ASC
+           LIMIT ?
+         ) x`,
+        [...params, skip]
+      );
+      opening = num(opening + Number(pageOpen?.bal || 0));
+    }
+  } else if (defaultSort && skip > 0) {
     const openRow = await executeQuerySingle<{ bal: number }>(
       `SELECT COALESCE(SUM(x.debit - x.credit), 0) AS bal
        FROM (
@@ -419,10 +463,12 @@ export async function listAccountMovements(opts: MovementQuery) {
     account: scope.account,
     rows: mapped,
     totalCount,
+    openingBalance: opening,
     summary: {
       debit,
       credit,
-      balance: num(debit - credit),
+      balance: num(opening + debit - credit),
+      periodBalance: num(debit - credit),
       debitLc,
       creditLc,
       balanceLc: num(debitLc - creditLc),

@@ -16,6 +16,11 @@ import {
   stockDocumentItemCodes,
   stockDocumentSiteCodes,
 } from '../utils/scopeAssert';
+import {
+  assertCreateBackdate,
+  assertUpdateMaxAge,
+  assertUpdateWithOptionalNewDate,
+} from '../services/timeWindowService';
 
 const router = Router();
 router.use(authenticateToken);
@@ -75,6 +80,7 @@ router.post(
   '/',
   requirePermission(...STOCK_OPS_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    assertCreateBackdate(req.access, 'stock', req.body?.docDate, { label: 'document date' });
     await assertDocLinesInScope(req, req.body);
     const row = await createStockDocument(req.body, req.user?.id);
     await writeAuditLog({
@@ -96,6 +102,10 @@ router.put(
   requirePermission(...STOCK_OPS_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertDocLinesInScope(req, req.body);
+    const existing = await getStockDocumentById(req.params.id);
+    if (existing) {
+      assertUpdateWithOptionalNewDate(req.access, 'stock', existing.docDate, req.body?.docDate);
+    }
     const row = await updateStockDocument(req.params.id, req.body);
     res.json({ success: true, data: row });
   })
@@ -106,7 +116,11 @@ router.post(
   requirePermission(...STOCK_OPS_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const existing = await getStockDocumentById(req.params.id);
-    if (existing) await assertDocLinesInScope(req, {}, existing);
+    if (existing) {
+      await assertDocLinesInScope(req, {}, existing);
+      assertUpdateMaxAge(req.access, 'stock', existing.docDate, { label: 'document' });
+      assertCreateBackdate(req.access, 'stock', existing.docDate, { label: 'document date' });
+    }
     const row = await postStockDocument(req.params.id, req.user?.username || req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,

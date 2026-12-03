@@ -24,6 +24,8 @@ import {
 import { setStockOpCloseGuard } from '../../lib/stockOpBus';
 import { cn, newClientId } from '../../lib/utils';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
+import { useAuth } from '../../contexts/AuthContext';
+import { earliestCreateDate, getUserTimeWindow } from '../../lib/timeWindows';
 import type { StockDocType } from './StockDocumentsPage';
 
 type SiteOpt = { id: string; code: string; name: string };
@@ -233,6 +235,9 @@ function Field({
 
 export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
   const { prefs } = useUserPreferences();
+  const { user } = useAuth();
+  const stockTw = getUserTimeWindow(user, 'stock');
+  const minDocDate = earliestCreateDate(stockTw.createBackdateDays);
   const dateFmt = prefs.date_display_format;
   const [header, setHeader] = useState<Header>(emptyHeader);
   const [siteTo, setSiteTo] = useState('');
@@ -599,7 +604,17 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
                 displayFormat={dateFmt}
                 stylingMode="outlined"
                 openOnFieldClick
-                onValueChanged={(e) => setH('docDate', (e.value as Date) || new Date())}
+                min={minDocDate || undefined}
+                onValueChanged={(e) => {
+                  let next = (e.value as Date) || new Date();
+                  if (minDocDate && next < minDocDate) {
+                    toast.error(
+                      `Document date cannot be older than ${stockTw.createBackdateDays} day(s)`
+                    );
+                    next = minDocDate;
+                  }
+                  setH('docDate', next);
+                }}
               />
             </Field>
             <Field label="Job">

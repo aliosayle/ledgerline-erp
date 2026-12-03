@@ -1,6 +1,14 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { invalidateEffectiveAccess } from './effectiveAccessService';
+import {
+  copyRoleTimeWindowsOntoUser,
+  loadRoleTimeWindowRows,
+  loadUserTimeWindowRows,
+  replaceRoleTimeWindows,
+  replaceUserTimeWindows,
+  type TimeWindowRow,
+} from './timeWindowService';
 
 export type RoleRow = {
   id: string;
@@ -16,6 +24,7 @@ export type RoleRow = {
     entityId: string | null;
     pageResource: string | null;
   }>;
+  timeWindows: TimeWindowRow[];
   userCount: number;
 };
 
@@ -75,6 +84,7 @@ export async function listRoles(): Promise<RoleRow[]> {
       isSystem: Boolean(r.is_system),
       permissionNames: await loadRolePermissions(r.id),
       scopes: await loadRoleScopes(r.id),
+      timeWindows: await loadRoleTimeWindowRows([r.id]),
       userCount: Number(r.user_count || 0),
     });
   }
@@ -102,6 +112,7 @@ export async function getRoleById(id: string): Promise<RoleRow | null> {
     isSystem: Boolean(r.is_system),
     permissionNames: await loadRolePermissions(r.id),
     scopes: await loadRoleScopes(r.id),
+    timeWindows: await loadRoleTimeWindowRows([r.id]),
     userCount: Number(count?.n || 0),
   };
 }
@@ -138,6 +149,12 @@ export async function updateRole(
       entityId?: string | null;
       pageResource?: string | null;
     }>;
+    timeWindows: Array<{
+      resource: string;
+      createBackdateDays?: number | null;
+      updateMaxAgeDays?: number | null;
+      viewHistoryDays?: number | null;
+    }>;
   }>
 ): Promise<RoleRow> {
   const existing = await getRoleById(id);
@@ -153,6 +170,14 @@ export async function updateRole(
   if (data.permissionNames) {
     await setRolePermissions(id, data.permissionNames);
     // Invalidate all users with this role
+    const users = await executeQuery<{ user_id: string }>(
+      `SELECT user_id FROM user_roles WHERE role_id = ?`,
+      [id]
+    );
+    for (const u of users) invalidateEffectiveAccess(u.user_id);
+  }
+  if (data.timeWindows) {
+    await replaceRoleTimeWindows(id, data.timeWindows as any);
     const users = await executeQuery<{ user_id: string }>(
       `SELECT user_id FROM user_roles WHERE role_id = ?`,
       [id]
@@ -241,6 +266,7 @@ export async function setUserRoles(
     );
     if (opts?.copyScopes !== false) {
       await copyRoleScopesToUser(userId, roleId);
+      await copyRoleTimeWindowsOntoUser(userId, roleId);
     }
   }
   invalidateEffectiveAccess(userId);
@@ -272,6 +298,7 @@ export async function getUserAccess(userId: string) {
      FROM user_entity_scopes WHERE user_id = ?`,
     [userId]
   );
+  const timeWindows = await loadUserTimeWindowRows(userId);
   return {
     roles,
     directPermissionNames: directPermissions.map((p) => p.name),
@@ -282,6 +309,7 @@ export async function getUserAccess(userId: string) {
       entityId: s.entity_id,
       pageResource: s.page_resource,
     })),
+    timeWindows,
   };
 }
 
@@ -295,6 +323,12 @@ export async function setUserAccess(
       scopeMode: 'all' | 'include' | 'include_subtree';
       entityId?: string | null;
       pageResource?: string | null;
+    }>;
+    timeWindows?: Array<{
+      resource: string;
+      createBackdateDays?: number | null;
+      updateMaxAgeDays?: number | null;
+      viewHistoryDays?: number | null;
     }>;
   },
   grantedBy?: string | null
@@ -334,11 +368,14 @@ export async function setUserAccess(
       );
     }
   }
+  if (data.timeWindows) {
+    await replaceUserTimeWindows(userId, data.timeWindows as any);
+  }
   invalidateEffectiveAccess(userId);
   return getUserAccess(userId);
 }
 
-/** Clone roles + direct perms + scopes from one user onto another. */
+/** Clone roles + direct perms + scopes + time windows from one user onto another. */
 export async function cloneUserAccess(
   fromUserId: string,
   toUserId: string,
@@ -356,6 +393,7 @@ export async function cloneUserAccess(
         entityId: s.entityId,
         pageResource: s.pageResource,
       })),
+      timeWindows: src.timeWindows,
     },
     grantedBy
   );

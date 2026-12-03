@@ -1,5 +1,9 @@
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { expandPermissionAliases, permissionsSatisfy } from './permissionCatalog';
+import {
+  resolveEffectiveTimeWindows,
+  type TimeWindowRow,
+} from './timeWindowService';
 
 export type EntityType =
   | 'account'
@@ -34,6 +38,8 @@ export type EffectiveAccess = {
     entityId: string | null;
     pageResource: string | null;
   }>;
+  /** Effective time windows (user override ∪ role defaults). */
+  timeWindows: TimeWindowRow[];
 };
 
 type CacheEntry = { access: EffectiveAccess; expiresAt: number };
@@ -144,6 +150,8 @@ export async function loadEffectiveAccess(userId: string, opts?: { bypassCache?:
     [userId]
   );
 
+  const timeWindows = await resolveEffectiveTimeWindows(userId, roleIds, isAdmin);
+
   const access: EffectiveAccess = {
     userId,
     dbRole,
@@ -157,6 +165,7 @@ export async function loadEffectiveAccess(userId: string, opts?: { bypassCache?:
       entityId: s.entity_id,
       pageResource: s.page_resource,
     })),
+    timeWindows,
   };
 
   cache.set(userId, { access, expiresAt: Date.now() + CACHE_TTL_MS });

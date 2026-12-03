@@ -8,6 +8,8 @@ import { toast } from 'sonner';
 import CustomStore from 'devextreme/data/custom_store';
 import apiService from '../../services/apiService';
 import type { StockItem } from '../../types';
+import { useAuth } from '../../contexts/AuthContext';
+import { earliestCreateDate, getUserTimeWindow } from '../../lib/timeWindows';
 import {
   attachLinesArrowOnEditorPreparing,
   handleLinesArrowKey,
@@ -67,6 +69,8 @@ function newLine(): Line {
 type Props = { docType: StockDocType; startNew?: boolean };
 
 export function StockDocumentsPage({ docType }: Props) {
+  const { user } = useAuth();
+  const minDocDate = earliestCreateDate(getUserTimeWindow(user, 'stock').createBackdateDays);
   const [docDate, setDocDate] = useState<Date>(new Date());
   const [siteFrom, setSiteFrom] = useState('');
   const [siteTo, setSiteTo] = useState('');
@@ -184,7 +188,11 @@ export function StockDocumentsPage({ docType }: Props) {
         <div className="text-sm font-medium text-slate-700">{LABELS[docType]}</div>
         <div className="w-40">
           <div className="mb-1 text-xs text-slate-500">Date</div>
-          <DateBox value={docDate} onValueChanged={(e) => setDocDate(e.value as Date)} />
+          <DateBox
+            value={docDate}
+            min={minDocDate || undefined}
+            onValueChanged={(e) => setDocDate((e.value as Date) || new Date())}
+          />
         </div>
         {(docType === 'stock_transfer' ||
           docType === 'stock_adjust_in' ||

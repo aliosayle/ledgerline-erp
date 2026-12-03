@@ -33,6 +33,7 @@ import {
   assertStockItemCodeInScope,
   assertStockItemIdInScope,
 } from '../utils/scopeAssert';
+import { clampViewFrom } from '../services/timeWindowService';
 
 const router = Router();
 router.use(authenticateToken);
@@ -64,13 +65,20 @@ router.get(
     const allowedItemCodes = req.access
       ? await resolveStockItemScopeCodes(req.access)
       : new Set<string>();
-    const data = await listStockMovements({
+    const { from: viewFrom, viewHistoryDays } = clampViewFrom(req.access, 'stock', null);
+    const result = await listStockMovements({
       itemCode: typeof req.query.itemCode === 'string' ? req.query.itemCode : null,
       docId: typeof req.query.docId === 'string' ? req.query.docId : null,
       limit: req.query.limit ? Number(req.query.limit) : 200,
       allowedItemCodes,
+      viewFrom,
+      withRunningBalance: true,
     });
-    res.json({ success: true, data });
+    res.json({
+      success: true,
+      data: result.rows,
+      meta: { ...result.meta, viewHistoryDays },
+    });
   })
 );
 
@@ -83,12 +91,19 @@ router.get(
     const allowedItemCodes = req.access
       ? await resolveStockItemScopeCodes(req.access)
       : new Set<string>();
-    const data = await listStockMovements({
+    const { from: viewFrom, viewHistoryDays } = clampViewFrom(req.access, 'stock', null);
+    const result = await listStockMovements({
       itemCode: code,
       limit: req.query.limit ? Number(req.query.limit) : 200,
       allowedItemCodes,
+      viewFrom,
+      withRunningBalance: true,
     });
-    res.json({ success: true, data });
+    res.json({
+      success: true,
+      data: result.rows,
+      meta: { ...result.meta, viewHistoryDays },
+    });
   })
 );
 
