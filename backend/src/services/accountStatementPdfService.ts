@@ -30,9 +30,9 @@ const C = {
   headerBg: '#f3f4f6', // light gray only — not ink-heavy
 };
 
-/** ~0.5" margins → A4 content width ≈ 523.28pt (595.28 - 72). */
-const MARGIN = 36;
-const FOOTER_H = 28;
+/** ~0.45" margins → A4 content width ≈ 530.28pt (595.28 - 65). */
+const MARGIN = 32;
+const FOOTER_H = 24;
 
 function money(n: number) {
   const v = Number.isFinite(n) ? n : 0;
@@ -75,10 +75,10 @@ type Col = {
   align?: 'left' | 'right';
 };
 
-/** Body ledger type — 8pt keeps amounts readable while freeing Description width. */
-const BODY_PT = 8;
-const BODY_LH = 10; // line box for wrapped text
-const ROW_PAD_Y = 3;
+/** Body ledger type — compact for print density; amounts stay readable. */
+const BODY_PT = 7.5;
+const BODY_LH = 8.5; // line box for wrapped text
+const ROW_PAD_Y = 1.5;
 
 /**
  * Date | Doc/Ref | Description | Debit | Credit | Balance
@@ -88,11 +88,11 @@ const ROW_PAD_Y = 3;
 function buildColumns(pageWidth: number): Col[] {
   // Tight floors at BODY_PT Helvetica (never truncate dates/amounts):
   // "2026-02-01"≈41, "Payment"≈31, money≈63, bold "-1,399,413,184.52"≈65.
-  const dateW = 48;
-  const docRefW = 64;
-  const debitW = 64;
-  const creditW = 64;
-  const balanceW = 66;
+  const dateW = 46;
+  const docRefW = 72; // fits typical "Payment / 11106800" on one line at BODY_PT
+  const debitW = 62;
+  const creditW = 62;
+  const balanceW = 64;
   const fixed = dateW + docRefW + debitW + creditW + balanceW;
   // Exact leftover — no Math.max that could overflow pageWidth.
   const noteW = Math.max(1, pageWidth - fixed);
@@ -200,11 +200,21 @@ function wrapLinesFull(
   return lines.length ? lines : [raw];
 }
 
-function formatDocRef(docType: string, ref: string): string[] {
+function formatDocRef(
+  docType: string,
+  ref: string,
+  opts?: { doc?: PDFKit.PDFDocument; width?: number; fontSize?: number }
+): string[] {
   const d = pdfSafe(docType).trim();
   const r = pdfSafe(ref).trim();
   if (d && r) {
-    // Prefer stacked: document, then reference
+    // Prefer one line when it fits the Doc/Ref column — halves row height for typical Payment/ref pairs.
+    const one = `${d} / ${r}`;
+    if (opts?.doc && opts.width && opts.width > 0) {
+      const fontSize = opts.fontSize ?? BODY_PT;
+      opts.doc.font('Helvetica').fontSize(fontSize);
+      if (opts.doc.widthOfString(one) <= opts.width) return [one];
+    }
     return [d, r];
   }
   if (d) return [d];
@@ -267,7 +277,7 @@ function cellWrapFull(
   return Math.max(1, lines.length) * BODY_LH;
 }
 
-/** Draw stacked Doc / Ref lines (wrap each fully if needed). */
+/** Draw Doc / Ref (single line when it fits; otherwise stacked / wrapped). */
 function cellDocRef(
   doc: PDFKit.PDFDocument,
   docType: string,
@@ -276,7 +286,7 @@ function cellDocRef(
   y: number,
   width: number
 ) {
-  const parts = formatDocRef(docType, ref);
+  const parts = formatDocRef(docType, ref, { doc, width, fontSize: BODY_PT });
   let yCursor = y;
   let totalH = 0;
   for (const part of parts) {
@@ -387,10 +397,15 @@ function drawFooter(
   pageCount: number,
   meta: { code: string; period: string }
 ) {
-  const left = doc.page.margins.left;
-  const right = doc.page.width - doc.page.margins.right;
+  // PDFKit auto-paginates when text is written past bottom margin — zero margins
+  // while drawing the footer so we never spawn empty trailing pages.
+  const saved = { ...doc.page.margins };
+  doc.page.margins = { top: 0, bottom: 0, left: 0, right: 0 };
+
+  const left = saved.left;
+  const right = doc.page.width - saved.right;
   const pageWidth = right - left;
-  const y = doc.page.height - doc.page.margins.bottom + 8;
+  const y = doc.page.height - saved.bottom + 6;
 
   doc
     .moveTo(left, y - 6)
@@ -401,10 +416,10 @@ function drawFooter(
 
   doc
     .font('Helvetica')
-    .fontSize(7.5)
+    .fontSize(7)
     .fillColor(C.mute)
     .text(
-      fitText(doc, `Confidential  |  Account ${meta.code}  |  ${meta.period}`, pageWidth * 0.7, 7.5),
+      fitText(doc, `Confidential  |  Account ${meta.code}  |  ${meta.period}`, pageWidth * 0.7, 7),
       left,
       y,
       { width: pageWidth * 0.7, lineBreak: false }
@@ -414,6 +429,8 @@ function drawFooter(
     align: 'right',
     lineBreak: false,
   });
+
+  doc.page.margins = saved;
 }
 
 /** Two-column meta rows with guaranteed vertical clearance (no overlap). */
@@ -434,7 +451,7 @@ function drawIdentityBlock(
 ) {
   const labelW = 72;
   const colW = pageWidth / 2;
-  const rowH = 15;
+  const rowH = 12;
   let y = startY;
 
   const drawPair = (label: string, value: string, col: 0 | 1, rowY: number) => {
@@ -600,9 +617,8 @@ export async function buildAccountStatementPdf(
   const periodLabel = gridFiltered
     ? `Filtered lines ${rowFrom} to ${rowTo}`
     : `Period ${ymd(from)} to ${ymd(to)}`;
-  const filterNote =
-    filters.filterNote ||
-    (gridFiltered ? `Grid filters applied (${rows.length.toLocaleString()} lines)` : null);
+  // Prefer the client-supplied query-builder / filter-panel description.
+  const filterNote = filters.filterNote ? String(filters.filterNote).trim() : null;
   const accountType = acctDetail?.is_header
     ? 'Main / header'
     : acctDetail?.control_type
@@ -639,7 +655,7 @@ export async function buildAccountStatementPdf(
       );
     }
     const singleRowH = ROW_PAD_Y * 2 + BODY_LH;
-    const headerRowH = 16;
+    const headerRowH = 14;
     const contMeta = { code, name, period: periodLabel };
     const noteIdx = cols.findIndex((c) => c.key === 'note');
     const docRefIdx = cols.findIndex((c) => c.key === 'docRef');
@@ -650,7 +666,11 @@ export async function buildAccountStatementPdf(
     };
 
     const measureDocRefH = (docType: string, ref: string, colW: number) => {
-      const parts = formatDocRef(docType, ref);
+      const parts = formatDocRef(docType, ref, {
+        doc,
+        width: colW - 6,
+        fontSize: BODY_PT,
+      });
       let lines = 0;
       for (const p of parts) {
         lines += Math.max(1, wrapLinesFull(doc, p, colW - 6, BODY_PT, 'Helvetica').length);
@@ -709,7 +729,7 @@ export async function buildAccountStatementPdf(
         width: pageWidth,
         lineBreak: false,
       });
-    doc.y += 20;
+    doc.y += 12;
 
     doc.y = drawIdentityBlock(doc, left, doc.y, pageWidth, {
       code,
@@ -741,52 +761,52 @@ export async function buildAccountStatementPdf(
       doc.y += 12;
     }
 
-    // Filters
-    const extraFilterLine = filterNote || filters.q || null;
-    const filterH = extraFilterLine ? 34 : 26;
+    // Filters — period/scope row + wrapped query-builder / text filters (no vague "grid" label).
+    const scopeLine = gridFiltered
+      ? `Export mode: matching grid rows (${rows.length.toLocaleString()})     |     Include children: ${
+          includeChildren ? 'Yes' : 'No'
+        }`
+      : `From  ${ymd(from)}     To  ${ymd(to)}     |     Include children: ${
+          includeChildren ? 'Yes' : 'No'
+        }`;
+    const detailRaw =
+      (filterNote && String(filterNote).trim()) ||
+      (filters.q ? `Text filter: ${filters.q}` : '');
+    const detailLines = detailRaw
+      ? wrapLinesFull(doc, detailRaw, pageWidth - 12, 8, 'Helvetica')
+      : [];
+    const filterPadTop = 4;
+    const filterTitleH = 11;
+    const filterScopeH = 11;
+    const filterDetailH = detailLines.length ? detailLines.length * 10 + 2 : 0;
+    const filterH = filterPadTop + filterTitleH + filterScopeH + filterDetailH + 4;
     const filterY = doc.y;
     doc.rect(left, filterY, pageWidth, filterH).fillAndStroke(C.tint, C.ruleSoft);
     doc
       .font('Helvetica-Bold')
       .fontSize(7)
       .fillColor(C.mute)
-      .text('STATEMENT FILTERS', left + 6, filterY + 5, { lineBreak: false });
+      .text('STATEMENT FILTERS', left + 6, filterY + filterPadTop, { lineBreak: false });
     doc
       .font('Helvetica')
-      .fontSize(8.5)
+      .fontSize(8)
       .fillColor(C.ink)
-      .text(
-        pdfSafe(
-          gridFiltered
-            ? `Grid-filtered export     |     Include children: ${includeChildren ? 'Yes' : 'No'}`
-            : `From  ${ymd(from)}     To  ${ymd(to)}     |     Include children: ${
-                includeChildren ? 'Yes' : 'No'
-              }`
-        ),
-        left + 6,
-        filterY + 15,
-        { width: pageWidth - 12, lineBreak: false }
-      );
-    if (extraFilterLine) {
-      doc
-        .fontSize(8)
-        .fillColor(C.slate)
-        .text(
-          fitText(
-            doc,
-            filterNote || `Text filter: ${filters.q}`,
-            pageWidth - 12,
-            8
-          ),
-          left + 6,
-          filterY + 24,
-          {
-            width: pageWidth - 12,
-            lineBreak: false,
-          }
-        );
+      .text(pdfSafe(scopeLine), left + 6, filterY + filterPadTop + filterTitleH, {
+        width: pageWidth - 12,
+        lineBreak: false,
+      });
+    if (detailLines.length) {
+      let dy = filterY + filterPadTop + filterTitleH + filterScopeH;
+      doc.font('Helvetica').fontSize(8).fillColor(C.slate);
+      for (const ln of detailLines) {
+        doc.text(ln, left + 6, dy, {
+          width: pageWidth - 12,
+          lineBreak: false,
+        });
+        dy += 10;
+      }
     }
-    doc.y = filterY + filterH + 10;
+    doc.y = filterY + filterH + 6;
 
     // Summary
     doc
@@ -804,7 +824,7 @@ export async function buildAccountStatementPdf(
       { label: 'Closing balance', value: money(closing) },
     ];
     const sumW = pageWidth / 4;
-    const sumH = 32;
+    const sumH = 28;
     doc.rect(left, sumY, pageWidth, 14).fill(C.headerBg);
     sumCols.forEach((s, i) => {
       doc
@@ -858,7 +878,7 @@ export async function buildAccountStatementPdf(
         doc.y,
         { width: pageWidth, lineBreak: false }
       );
-    doc.y += 12;
+    doc.y += 9;
 
     drawTableHeader();
 

@@ -66,31 +66,215 @@ function withRunningBalance(rows: AccountMovement[]): AccountMovement[] {
   });
 }
 
+const DX_OP_LABELS: Record<string, string> = {
+  '=': 'equals',
+  '<>': 'does not equal',
+  '!=': 'does not equal',
+  '<': 'is less than',
+  '>': 'is greater than',
+  '<=': 'is less than or equal to',
+  '>=': 'is greater than or equal to',
+  contains: 'contains',
+  notcontains: 'does not contain',
+  startswith: 'starts with',
+  endswith: 'ends with',
+  between: 'is between',
+  anyof: 'is any of',
+  noneof: 'is none of',
+};
+
+function formatFilterOperand(v: unknown): string {
+  if (v == null) return '(blank)';
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    return toYmd(v) || String(v);
+  }
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+    return String(v);
+  }
+  if (Array.isArray(v)) return v.map(formatFilterOperand).join(', ');
+  return String(v);
+}
+
+/** Best-effort humanization of a DevExtreme filter expression (FilterBuilder / combined). */
+function humanizeDxFilter(
+  expr: unknown,
+  captionOf: (field: string) => string
+): string {
+  if (expr == null || expr === '' || expr === false) return '';
+  if (!Array.isArray(expr)) return String(expr);
+
+  // Unary NOT: ['!', nested]
+  if (expr[0] === '!' && expr.length === 2) {
+    const inner = humanizeDxFilter(expr[1], captionOf);
+    return inner ? `Not (${inner})` : '';
+  }
+
+  // Condition: [field, op, value] or [field, 'between', from, to]
+  if (
+    typeof expr[0] === 'string' &&
+    expr.length >= 2 &&
+    typeof expr[1] === 'string' &&
+    !['and', 'or', '!'].includes(String(expr[1]).toLowerCase())
+  ) {
+    const field = captionOf(String(expr[0]));
+    const opRaw = String(expr[1]).toLowerCase();
+    const op = DX_OP_LABELS[opRaw] || DX_OP_LABELS[String(expr[1])] || String(expr[1]);
+    if (opRaw === 'between' && expr.length >= 4) {
+      return `${field} ${op} ${formatFilterOperand(expr[2])} and ${formatFilterOperand(expr[3])}`;
+    }
+    if (opRaw === 'isblank' || opRaw === 'isnull') return `${field} is blank`;
+    if (opRaw === 'isnotblank' || opRaw === 'isnotnull') return `${field} is not blank`;
+    if (expr.length >= 3) return `${field} ${op} '${formatFilterOperand(expr[2])}'`;
+    return `${field} ${op}`;
+  }
+
+  // Group: [cond, 'and'|'or', cond, ...]
+  const parts: string[] = [];
+  let joiner = 'And';
+  for (const item of expr) {
+    if (typeof item === 'string' && ['and', 'or'].includes(item.toLowerCase())) {
+      joiner = item.toLowerCase() === 'or' ? 'Or' : 'And';
+      continue;
+    }
+    const piece = humanizeDxFilter(item, captionOf);
+    if (piece) parts.push(piece);
+  }
+  if (!parts.length) return '';
+  if (parts.length === 1) return parts[0];
+  return parts.join(` ${joiner} `);
+}
+
+function awaitDx<T>(value: unknown): Promise<T | null> {
+  if (value == null) return Promise.resolve(null);
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === 'function'
+  ) {
+    return Promise.resolve(value as Promise<T>).catch(() => null);
+  }
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { done?: unknown }).done === 'function'
+  ) {
+    return new Promise((resolve) => {
+      try {
+        (value as { done: (fn: (v: T) => void) => { fail?: (fn: () => void) => void } })
+          .done((v) => resolve(v))
+          .fail?.(() => resolve(null));
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return Promise.resolve(value as T);
+}
+
+/**
+ * Readable filter text as shown under the grid (Filter Panel / FilterBuilder),
+ * with a humanized fallback for combined column/header filters.
+ */
+async function describeActiveGridFilters(grid: {
+  element?: () => unknown;
+  option?: (name: string) => unknown;
+  getCombinedFilter?: (withFilterRow?: boolean) => unknown;
+  getController?: (name: string) => any;
+  getVisibleColumns?: () => Array<{ dataField?: string; caption?: string; name?: string }>;
+}): Promise<string | null> {
+  const rootRaw = grid.element?.();
+  const root: HTMLElement | null =
+    rootRaw instanceof HTMLElement
+      ? rootRaw
+      : Array.isArray(rootRaw) && rootRaw[0] instanceof HTMLElement
+        ? (rootRaw[0] as HTMLElement)
+        : rootRaw &&
+            typeof rootRaw === 'object' &&
+            typeof (rootRaw as { get?: unknown }).get === 'function'
+          ? (((rootRaw as { get: (i: number) => HTMLElement }).get(0) as HTMLElement) ?? null)
+          : null;
+
+  const panelText = root
+    ?.querySelector?.('.dx-datagrid-filter-panel-text')
+    ?.textContent?.replace(/\s+/g, ' ')
+    .trim();
+  if (panelText && !/create\s+filter/i.test(panelText)) {
+    return panelText;
+  }
+
+  const captionOf = (field: string) => {
+    try {
+      const cols = grid.getVisibleColumns?.() || [];
+      const hit = cols.find(
+        (c) => c.dataField === field || c.name === field || c.caption === field
+      );
+      if (hit?.caption) return hit.caption;
+      const all = grid.getController?.('columns')?.getFilteringColumns?.() || [];
+      const hit2 = (all as Array<{ dataField?: string; caption?: string }>).find(
+        (c) => c.dataField === field
+      );
+      if (hit2?.caption) return hit2.caption;
+    } catch {
+      /* ignore */
+    }
+    return field;
+  };
+
+  const filterValue = grid.option?.('filterValue');
+  const combined = (() => {
+    try {
+      return grid.getCombinedFilter?.(true) ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  const expr = filterValue || combined;
+  if (!expr) return null;
+
+  try {
+    const panel = grid.getController?.('filterPanel');
+    const sync = grid.getController?.('filterSync');
+    if (panel?.getFilterText) {
+      const customOps = sync?.getCustomFilterOperations?.() ?? [];
+      const text = await awaitDx<string>(panel.getFilterText(expr, customOps));
+      if (text && String(text).trim()) return String(text).trim();
+    }
+  } catch {
+    /* fall through */
+  }
+
+  const human = humanizeDxFilter(expr, captionOf).trim();
+  return human || null;
+}
+
 async function loadGridFilteredRows(
   gridRef: RefObject<DataGridRef | null>,
   allRows: AccountMovement[]
-): Promise<{ rows: AccountMovement[]; hasFilter: boolean }> {
+): Promise<{ rows: AccountMovement[]; hasFilter: boolean; filterDescription: string | null }> {
   const grid = gridRef.current?.instance?.();
-  if (!grid) return { rows: allRows.slice(), hasFilter: false };
+  if (!grid) return { rows: allRows.slice(), hasFilter: false, filterDescription: null };
   let filter: unknown = null;
   try {
     filter = grid.getCombinedFilter?.(true) ?? null;
   } catch {
     filter = null;
   }
-  if (!filter) return { rows: allRows.slice(), hasFilter: false };
+  if (!filter) return { rows: allRows.slice(), hasFilter: false, filterDescription: null };
+  const filterDescription = await describeActiveGridFilters(grid);
   try {
     const store = grid.getDataSource()?.store?.();
-    if (!store?.load) return { rows: allRows.slice(), hasFilter: true };
+    if (!store?.load) {
+      return { rows: allRows.slice(), hasFilter: true, filterDescription };
+    }
     const result = await store.load({ filter });
     const rows = Array.isArray(result)
       ? result
       : Array.isArray((result as { data?: AccountMovement[] })?.data)
         ? (result as { data: AccountMovement[] }).data
         : [];
-    return { rows: rows as AccountMovement[], hasFilter: true };
+    return { rows: rows as AccountMovement[], hasFilter: true, filterDescription };
   } catch {
-    return { rows: allRows.slice(), hasFilter: true };
+    return { rows: allRows.slice(), hasFilter: true, filterDescription };
   }
 }
 
@@ -236,14 +420,19 @@ export function AccountMovementsPage({
         let ids: string[] | null = null;
         let filterNote: string | null = null;
         if (mode === 'gridFilters') {
-          const { rows, hasFilter } = await loadGridFilteredRows(gridRef, storeDataRef.current);
+          const { rows, hasFilter, filterDescription } = await loadGridFilteredRows(
+            gridRef,
+            storeDataRef.current
+          );
           if (hasFilter) {
             if (!rows.length) {
               toast.message('No rows match the current grid filters');
               return;
             }
             ids = rows.map((r) => String(r.id)).filter(Boolean);
-            filterNote = `Grid filters applied (${ids.length.toLocaleString()} lines)`;
+            filterNote = filterDescription
+              ? `Query builder: ${filterDescription}`
+              : `Active grid filters (${ids.length.toLocaleString()} matching lines)`;
           }
         }
         const { blob, filename } = await apiService.downloadAccountStatementPdf(accountId, {
