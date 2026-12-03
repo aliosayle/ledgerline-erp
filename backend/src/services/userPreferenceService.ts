@@ -35,6 +35,7 @@ export const PREF_DEFAULTS: Record<string, unknown> = {
   je_line_columns: {
     visible: {
       accountId: true,
+      accountName: true,
       currencyCode: true,
       note: true,
       refNo: false,

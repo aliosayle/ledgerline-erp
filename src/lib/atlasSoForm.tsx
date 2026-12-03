@@ -21,7 +21,17 @@ export function AtlasSoLinesFilter() {
 export function prepareLinesFilterEditors(e: DataGridTypes.EditorPreparingEvent): void {
   if (e.parentType !== 'filterRow') return;
   const field = String(e.dataField || '');
-  if (field === 'itemCode' || field === 'accountId' || field === 'accountCode' || field === 'warehouse') {
+  // Lookups + date columns: force TextBox. DX DateBox mask in the filter row can throw
+  // getComputedStyle(null) during clear-button measure and leave the lines grid blank.
+  if (
+    field === 'itemCode' ||
+    field === 'accountId' ||
+    field === 'accountCode' ||
+    field === 'warehouse' ||
+    field === 'dueDate' ||
+    field === 'lineDate' ||
+    e.editorName === 'dxDateBox'
+  ) {
     e.editorName = 'dxTextBox';
   }
   e.editorOptions = {

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import DataGrid, {
   Column,
   ColumnChooser,
+  ColumnChooserSearch,
+  ColumnChooserSelection,
   Editing,
   FilterRow,
   HeaderFilter,
@@ -75,8 +77,10 @@ function dual(a: ReactNode, b?: ReactNode) {
   );
 }
 
+/** Minerva-like JE line columns (chooser + `je_line_columns` pref). */
 const DEFAULT_COL_VISIBLE: Record<string, boolean> = {
   accountId: true,
+  accountName: true,
   currencyCode: true,
   note: true,
   refNo: false,
@@ -148,11 +152,11 @@ function blankLine(n: number, defaults?: Partial<JeLine>): JeLine {
   const d = today();
   return {
     lineNo: n,
-    accountId: '',
-    accountCode: '',
-    accountName: '',
-    currencyId: '',
-    currencyCode: '',
+    accountId: defaults?.accountId ?? '',
+    accountCode: defaults?.accountCode ?? '',
+    accountName: defaults?.accountName ?? '',
+    currencyId: defaults?.currencyId ?? '',
+    currencyCode: defaults?.currencyCode ?? '',
     currRate: defaults?.currRate ?? null,
     rate2: defaults?.rate2 ?? null,
     debit: 0,
@@ -165,10 +169,49 @@ function blankLine(n: number, defaults?: Partial<JeLine>): JeLine {
     refNo: '',
     note: '',
     job: defaults?.job ?? '',
-    contact: '',
-    department: '',
-    dueDate: d,
-    lineDate: d,
+    contact: defaults?.contact ?? '',
+    department: defaults?.department ?? '',
+    dueDate: defaults?.dueDate ?? d,
+    lineDate: defaults?.lineDate ?? d,
+  };
+}
+
+type JeHeaderCarry = {
+  job: string;
+  currRate: number | null;
+  rate2: number | null;
+  journalDate: string;
+};
+
+/**
+ * Minerva-style new JE line: copy context from the row above.
+ * Copies Acc# / Cur / Job / Depart / Contact / rates / dates — not debit/credit
+ * amounts (or note/ref, which are usually line-specific).
+ */
+function carryForwardFromPrev(prev: JeLine | undefined, header: JeHeaderCarry): Partial<JeLine> {
+  const headerDate = header.journalDate || today();
+  if (!prev) {
+    return {
+      job: header.job || '',
+      currRate: header.currRate,
+      rate2: header.rate2,
+      lineDate: headerDate,
+      dueDate: headerDate,
+    };
+  }
+  return {
+    accountId: prev.accountId || '',
+    accountCode: prev.accountCode || '',
+    accountName: prev.accountName || '',
+    currencyId: prev.currencyId || '',
+    currencyCode: prev.currencyCode || '',
+    currRate: prev.currRate ?? header.currRate,
+    rate2: prev.rate2 ?? header.rate2,
+    job: prev.job || header.job || '',
+    department: prev.department || '',
+    contact: prev.contact || '',
+    dueDate: prev.dueDate || headerDate,
+    lineDate: prev.lineDate || headerDate,
   };
 }
 
@@ -805,29 +848,16 @@ export function JournalsPage({
   const appendLine = () => {
     const cur = linesRef.current;
     const nextNo = Math.max(0, ...cur.map((l) => l.lineNo)) + 1;
-    const newIndex = cur.length;
-    const next = [
-      ...cur,
-      blankLine(nextNo, {
-        job: headerRef.current.job,
-        currRate: headerRef.current.currRate,
-        rate2: headerRef.current.rate2,
-        lineDate: headerRef.current.journalDate,
-        dueDate: headerRef.current.journalDate,
-      } as Partial<JeLine>),
-    ];
-    // stamp header defaults onto the new blank line
-    next[newIndex] = {
-      ...next[newIndex],
-      job: headerRef.current.job || '',
-      currRate: headerRef.current.currRate,
-      rate2: headerRef.current.rate2,
-      lineDate: headerRef.current.journalDate || today(),
-      dueDate: headerRef.current.journalDate || today(),
-    };
+    const prev = cur.length ? cur[cur.length - 1] : undefined;
+    const carried = carryForwardFromPrev(prev, headerRef.current);
+    const next = [...cur, blankLine(nextNo, carried)];
     linesRef.current = next;
     setLines(next);
-    return newIndex;
+    if (carried.accountId) {
+      const cached = accountCacheRef.current.get(String(carried.accountId));
+      if (cached) void refreshAccInfo(cached);
+    }
+    return cur.length;
   };
 
   const linesArrowOpts = {
@@ -1276,7 +1306,7 @@ export function JournalsPage({
             </div>
           </div>
 
-          <div className="atlas-so-body">
+          <div className="atlas-so-body atlas-je-lines">
             {colsReady ? (
             <DataGrid
               ref={linesGridRef}
@@ -1359,7 +1389,14 @@ export function JournalsPage({
               <Toolbar>
                 <GridItem name="columnChooserButton" location="after" />
               </Toolbar>
-              <ColumnChooser enabled mode="select" height={360} title="Columns" />
+              <ColumnChooser enabled mode="select" height={420} title="Columns">
+                <ColumnChooserSearch
+                  enabled
+                  timeout={200}
+                  editorOptions={{ placeholder: 'Search columns…', mode: 'text' }}
+                />
+                <ColumnChooserSelection allowSelectAll selectByClick />
+              </ColumnChooser>
               <AtlasSoLinesFilter />
               <Editing
                 mode="cell"
@@ -1408,15 +1445,26 @@ export function JournalsPage({
                   allowClearing
                 />
               </Column>
-              <Column dataField="accountCode" caption="Code" visible={false} allowEditing={false} />
+              <Column
+                dataField="accountCode"
+                caption="Code"
+                visible={false}
+                allowEditing={false}
+                showInColumnChooser={false}
+              />
               <Column
                 dataField="accountName"
                 caption="Name"
                 minWidth={140}
                 allowEditing={false}
-                visible={colOn('accountId')}
+                visible={colOn('accountName')}
               />
-              <Column dataField="currencyId" caption="Currency Id" visible={false} />
+              <Column
+                dataField="currencyId"
+                caption="Currency Id"
+                visible={false}
+                showInColumnChooser={false}
+              />
               <Column dataField="currencyCode" caption="Cur" width={70} visible={colOn('currencyCode')}>
                 <Lookup
                   dataSource={currencies}
@@ -1558,7 +1606,7 @@ export function JournalsPage({
               />
               <Column
                 dataField="rate2"
-                caption="Rate2"
+                caption="Rate 2"
                 dataType="number"
                 width={80}
                 format="#,##0.####"

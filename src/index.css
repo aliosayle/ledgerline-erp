@@ -716,6 +716,26 @@ body {
   padding: 0 !important;
   margin: 0 !important;
 }
+/* JE lines: slim toolbar so Column Chooser stays reachable (prefs: je_line_columns) */
+.atlas-so-body.atlas-je-lines .dx-datagrid-header-panel {
+  display: block !important;
+  height: auto !important;
+  min-height: 28px !important;
+  padding: 0 4px !important;
+  margin: 0 !important;
+  border-bottom: 1px solid #d7dee7;
+  background: #f7f8fa;
+}
+.atlas-so-body.atlas-je-lines .dx-datagrid-header-panel .dx-toolbar {
+  height: 28px !important;
+  min-height: 28px !important;
+  background: transparent;
+  padding: 0 !important;
+}
+.atlas-so-body.atlas-je-lines .dx-datagrid-column-chooser-button {
+  height: 24px !important;
+  min-height: 24px !important;
+}
 /* Filter row = search chrome (not data-entry) */
 .atlas-so-body .dx-datagrid-filter-row {
   background: #eef1f5 !important;
