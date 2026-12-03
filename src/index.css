@@ -325,6 +325,128 @@ body {
   gap: 0 !important;
 }
 
+/* ATLAS Stock Item form — dense Identity + List prices (no scroll for main fields) */
+.ledgerline-stock-item-popup.dx-overlay-wrapper .dx-popup-content,
+.ledgerline-stock-item-popup .dx-popup-content {
+  padding: 4px 8px 2px !important;
+  min-width: 880px;
+  background: #f4f6f8;
+}
+.ledgerline-stock-item-popup .dx-form-group-content,
+.ledgerline-stock-item-popup .dx-layout-manager,
+.ledgerline-stock-item-popup .dx-box-item-content {
+  padding: 0 !important;
+}
+.ledgerline-stock-item-popup .atlas-stock-form-group {
+  margin: 0 0 4px !important;
+  padding: 2px 4px 3px !important;
+  border: 1px solid #c5d0db;
+  background: #fff;
+}
+.ledgerline-stock-item-popup .atlas-stock-form-group .dx-form-group-caption {
+  color: #141820;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 2px 2px !important;
+  font-family: 'Archivo', system-ui, sans-serif;
+  border-bottom: 1px solid #c5d0db;
+  margin-bottom: 2px;
+}
+.ledgerline-stock-item-popup .dx-field-item {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin: 0 !important;
+  align-items: center !important;
+  min-height: 22px !important;
+}
+.ledgerline-stock-item-popup .dx-field-item-label {
+  background: transparent !important;
+  margin-right: 0 !important;
+  padding: 0 !important;
+  display: flex !important;
+  align-items: center;
+  min-height: 22px;
+}
+.ledgerline-stock-item-popup .dx-field-item-label-text {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #141820 !important;
+  padding: 0 6px 0 0;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.ledgerline-stock-item-popup .dx-field-item-label-location-left {
+  width: 78px;
+  min-width: 78px;
+  max-width: 78px;
+  padding-right: 4px !important;
+}
+.ledgerline-stock-item-popup .dx-field-item-content {
+  padding-left: 0 !important;
+  padding-right: 2px !important;
+}
+.ledgerline-stock-item-popup .dx-field-item-content > .dx-field-item-content-wrapper {
+  padding: 0 !important;
+}
+.ledgerline-stock-item-popup .dx-textbox,
+.ledgerline-stock-item-popup .dx-numberbox,
+.ledgerline-stock-item-popup .dx-selectbox {
+  height: 22px !important;
+  min-height: 22px !important;
+}
+.ledgerline-stock-item-popup .dx-textbox .dx-texteditor-input,
+.ledgerline-stock-item-popup .dx-numberbox .dx-texteditor-input,
+.ledgerline-stock-item-popup .dx-selectbox .dx-texteditor-input {
+  min-height: 20px !important;
+  height: 20px !important;
+  padding: 0 5px !important;
+  font-size: 11px;
+  line-height: 20px;
+  font-family: 'Source Sans 3', system-ui, sans-serif;
+  background: #fff;
+}
+.ledgerline-stock-item-popup .dx-placeholder,
+.ledgerline-stock-item-popup .dx-placeholder::before {
+  display: none !important;
+  content: none !important;
+  visibility: hidden !important;
+}
+.ledgerline-stock-item-popup input::placeholder {
+  color: transparent !important;
+  opacity: 0 !important;
+}
+.ledgerline-stock-item-popup .dx-texteditor {
+  border-radius: 2px !important;
+  border-color: #9aabbc !important;
+}
+.ledgerline-stock-item-popup .dx-texteditor.dx-state-focused {
+  border-color: #3a6d9b !important;
+}
+.ledgerline-stock-item-popup .dx-checkbox {
+  margin: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  min-height: 22px;
+}
+.ledgerline-stock-item-popup .dx-checkbox-icon {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.ledgerline-stock-item-popup .dx-toolbar.dx-widget {
+  padding: 3px 8px !important;
+  min-height: 0 !important;
+  background: #f4f6f8;
+  border-top: 1px solid #c5d0db;
+}
+.ledgerline-stock-item-popup .dx-toolbar .dx-button {
+  height: 26px !important;
+}
+.ledgerline-stock-item-popup .dx-form .dx-box-flex {
+  gap: 0 !important;
+}
+
 /* Shell tabs: equal browser-like chips; active opens down into the page.
    Strip rule is a full-width layer; .atlas-shell-tab-notch (outside overflow-x)
    paints white over the rule under the active tab only. */

@@ -6,10 +6,25 @@ let ensured = false;
 export async function ensureStockSitesSchema() {
   if (ensured) return;
   await executeQuery(`
+    CREATE TABLE IF NOT EXISTS stock_sites (
+      site_code VARCHAR(64) NOT NULL PRIMARY KEY,
+      site_name VARCHAR(120) NOT NULL,
+      warehouse_code VARCHAR(32) NULL,
+      source VARCHAR(32) NULL,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      sort_order INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_stock_sites_name (site_name),
+      INDEX idx_stock_sites_active_sort (is_active, sort_order, site_name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await executeQuery(`
     CREATE TABLE IF NOT EXISTS stock_item_sites (
       id VARCHAR(36) PRIMARY KEY,
       item_code VARCHAR(64) NOT NULL,
       site_code VARCHAR(64) NOT NULL,
+      sub_item VARCHAR(64) NOT NULL DEFAULT '-',
       qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
       min_qty DECIMAL(18, 4) NULL,
       max_qty DECIMAL(18, 4) NULL,
@@ -21,6 +36,23 @@ export async function ensureStockSitesSchema() {
       INDEX idx_sis_item (item_code)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  // Older DBs created without sub_item
+  try {
+    const cols = await executeQuery<{ COLUMN_NAME: string }>(
+      `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'stock_item_sites'
+         AND COLUMN_NAME = 'sub_item'`
+    );
+    if (!cols.length) {
+      await executeQuery(
+        `ALTER TABLE stock_item_sites
+         ADD COLUMN sub_item VARCHAR(64) NOT NULL DEFAULT '-' AFTER site_code`
+      );
+    }
+  } catch {
+    /* ignore race / privilege */
+  }
   ensured = true;
 }
 
@@ -46,37 +78,63 @@ export async function applySiteQtyDelta(itemCode: string, siteCode: string, qtyD
   }
   const id = uuidv4();
   await executeQuery(
-    `INSERT INTO stock_item_sites (id, item_code, site_code, qty) VALUES (?,?,?,?)`,
-    [id, item, site, round4(qtyDelta)]
+    `INSERT INTO stock_item_sites (id, item_code, site_code, sub_item, qty) VALUES (?,?,?,?,?)`,
+    [id, item, site, '-', round4(qtyDelta)]
   );
   return id;
 }
 
-export async function listItemSites(
-  itemCode: string,
-  opts?: { allowedSiteCodes?: Set<string> | null }
-) {
+export type ListItemSitesOpts = {
+  allowedSiteCodes?: Set<string> | null;
+  /** When true (default), omit zero on-hand rows — Minerva Qty Detailed style. */
+  nonzeroOnly?: boolean;
+};
+
+/**
+ * Qty Detailed rows for an item.
+ * Balances live in stock_item_sites (Minerva SITES parity; maintained by stock docs).
+ * Site labels prefer stock_sites, then stock_intprice_sites, then the raw code.
+ */
+export async function listItemSites(itemCode: string, opts?: ListItemSitesOpts) {
   await ensureStockSitesSchema();
   const code = String(itemCode || '').trim();
   if (!code) return [];
   const allowed = opts?.allowedSiteCodes;
   if (allowed !== undefined && allowed !== null && !allowed.size) return [];
+  const nonzeroOnly = opts?.nonzeroOnly !== false;
+
   const rows = await executeQuery(
-    `SELECT * FROM stock_item_sites WHERE item_code = ? ORDER BY site_code`,
+    `SELECT
+       sis.*,
+       COALESCE(NULLIF(ss.site_name, ''), NULLIF(ips.site_name, ''), sis.site_code) AS site_name,
+       COALESCE(ss.sort_order, ips.sort_order, 9999) AS site_sort
+     FROM stock_item_sites sis
+     LEFT JOIN stock_sites ss ON ss.site_code = sis.site_code
+     LEFT JOIN stock_intprice_sites ips ON ips.site_code = sis.site_code
+     WHERE sis.item_code = ?
+     ORDER BY site_sort ASC, site_name ASC, sis.site_code ASC`,
     [code]
   );
+
   let mapped = rows.map((r: any) => ({
     id: r.id,
     itemCode: r.item_code,
     siteCode: r.site_code,
+    siteName: r.site_name || r.site_code,
+    subItem: r.sub_item != null && String(r.sub_item).trim() !== '' ? String(r.sub_item) : '-',
     qty: Number(r.qty ?? 0),
+    onHand: Number(r.qty ?? 0),
     minQty: r.min_qty != null ? Number(r.min_qty) : null,
     maxQty: r.max_qty != null ? Number(r.max_qty) : null,
     note: r.note || null,
     updatedAt: r.updated_at,
   }));
+
   if (allowed) {
     mapped = mapped.filter((r) => allowed.has(String(r.siteCode || '').trim()));
+  }
+  if (nonzeroOnly) {
+    mapped = mapped.filter((r) => Math.abs(Number(r.qty) || 0) > 1e-9);
   }
   return mapped;
 }
@@ -89,13 +147,27 @@ export async function listDistinctSiteCodes(q?: string | null, limit = 80) {
   const params: any[] = [];
   let filter = '';
   if (needle) {
-    filter = 'WHERE site_code LIKE ?';
-    params.push(`%${needle}%`);
+    filter = 'WHERE site_code LIKE ? OR site_name LIKE ?';
+    params.push(`%${needle}%`, `%${needle}%`);
+  }
+  // Prefer named master; fall back to codes seen on balances
+  const named = await executeQuery<{ site_code: string; site_name: string }>(
+    `SELECT site_code, site_name FROM stock_sites ${filter}
+     ORDER BY sort_order ASC, site_name ASC LIMIT ?`,
+    [...params, lim]
+  );
+  if (named.length) {
+    return named.map((r) => ({
+      id: r.site_code,
+      code: r.site_code,
+      name: r.site_name || r.site_code,
+    }));
   }
   const rows = await executeQuery<{ site_code: string }>(
-    `SELECT DISTINCT site_code FROM stock_item_sites ${filter}
-     ORDER BY site_code ASC LIMIT ?`,
-    [...params, lim]
+    `SELECT DISTINCT site_code FROM stock_item_sites ${
+      needle ? 'WHERE site_code LIKE ?' : ''
+    } ORDER BY site_code ASC LIMIT ?`,
+    needle ? [`%${needle}%`, lim] : [lim]
   );
   return rows
     .map((r) => String(r.site_code || '').trim())
@@ -138,6 +210,7 @@ export async function upsertSiteRow(opts: {
   itemCode: string;
   siteCode: string;
   qty?: number;
+  subItem?: string | null;
   minQty?: number | null;
   maxQty?: number | null;
   note?: string | null;
@@ -146,6 +219,10 @@ export async function upsertSiteRow(opts: {
   const item = String(opts.itemCode || '').trim();
   const site = String(opts.siteCode || '').trim();
   if (!item || !site) return null;
+  const sub =
+    opts.subItem != null && String(opts.subItem).trim() !== ''
+      ? String(opts.subItem).trim()
+      : '-';
   const existing = await executeQuerySingle<{ id: string }>(
     `SELECT id FROM stock_item_sites WHERE item_code = ? AND site_code = ? LIMIT 1`,
     [item, site]
@@ -154,12 +231,14 @@ export async function upsertSiteRow(opts: {
     await executeQuery(
       `UPDATE stock_item_sites SET
         qty = COALESCE(?, qty),
+        sub_item = COALESCE(?, sub_item),
         min_qty = COALESCE(?, min_qty),
         max_qty = COALESCE(?, max_qty),
         note = COALESCE(?, note)
        WHERE id = ?`,
       [
         opts.qty != null ? round4(opts.qty) : null,
+        sub,
         opts.minQty ?? null,
         opts.maxQty ?? null,
         opts.note ?? null,
@@ -170,12 +249,13 @@ export async function upsertSiteRow(opts: {
   }
   const id = uuidv4();
   await executeQuery(
-    `INSERT INTO stock_item_sites (id, item_code, site_code, qty, min_qty, max_qty, note)
-     VALUES (?,?,?,?,?,?,?)`,
+    `INSERT INTO stock_item_sites (id, item_code, site_code, sub_item, qty, min_qty, max_qty, note)
+     VALUES (?,?,?,?,?,?,?,?)`,
     [
       id,
       item,
       site,
+      sub,
       round4(Number(opts.qty) || 0),
       opts.minQty ?? null,
       opts.maxQty ?? null,

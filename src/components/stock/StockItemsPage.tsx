@@ -15,6 +15,8 @@ import DataGrid, {
   Lookup,
   Popup,
   Selection,
+  Summary,
+  TotalItem,
   Toolbar,
   Item as GridItem,
 } from 'devextreme-react/data-grid';
@@ -570,32 +572,41 @@ export function StockItemsPage() {
               <Popup
                 title="Stock Item"
                 showTitle
-                width={860}
+                width={920}
                 height="auto"
                 maxHeight="92vh"
                 dragEnabled
                 showCloseButton
+                wrapperAttr={{ class: 'ledgerline-stock-item-popup' }}
               />
-              <Form colCount={2} labelLocation="left" labelMode="outside" showColonAfterLabel={false}>
-                <GroupItem caption="Identity" colCount={2} colSpan={2}>
-                  <FormItem dataField="itemCode" isRequired editorOptions={{ maxLength: 64 }}>
+              <Form
+                colCount={2}
+                labelLocation="left"
+                labelMode="outside"
+                showColonAfterLabel={false}
+                alignItemLabels
+                minColWidth={260}
+              >
+                <GroupItem caption="Identity" colCount={4} colSpan={2} cssClass="atlas-stock-form-group">
+                  <FormItem dataField="itemCode" isRequired colSpan={2} editorOptions={{ maxLength: 64 }}>
                     <Label text="ITEM" />
                     <RequiredRule message="Required" />
                   </FormItem>
-                  <FormItem dataField="isActive" editorType="dxCheckBox">
+                  <FormItem dataField="isActive" editorType="dxCheckBox" colSpan={2}>
                     <Label text="Active" />
                   </FormItem>
-                  <FormItem dataField="description" isRequired colSpan={2} editorOptions={{ maxLength: 500 }}>
+                  <FormItem dataField="description" isRequired colSpan={4} editorOptions={{ maxLength: 500 }}>
                     <Label text="Description" />
                     <RequiredRule message="Required" />
                   </FormItem>
-                  <FormItem dataField="description2" colSpan={2} editorOptions={{ maxLength: 500 }}>
+                  <FormItem dataField="description2" colSpan={4} editorOptions={{ maxLength: 500 }}>
                     <Label text="Description 2" />
                   </FormItem>
                   <FormItem
                     dataField="categoryId"
                     editorType="dxSelectBox"
                     editorOptions={categoryEditorOptions}
+                    colSpan={2}
                   >
                     <Label text="CATEGORY" />
                   </FormItem>
@@ -603,35 +614,42 @@ export function StockItemsPage() {
                     dataField="subcategoryId"
                     editorType="dxSelectBox"
                     editorOptions={subcategoryEditorOptions}
+                    colSpan={2}
                   >
                     <Label text="SUBCAT1" />
                   </FormItem>
-                  <FormItem dataField="stockType" editorOptions={{ maxLength: 32 }}>
+                  <FormItem dataField="stockType" colSpan={1} editorOptions={{ maxLength: 32 }}>
                     <Label text="STYPE" />
                   </FormItem>
-                  <FormItem dataField="salesUnit" editorOptions={{ maxLength: 64 }}>
+                  <FormItem dataField="salesUnit" colSpan={1} editorOptions={{ maxLength: 64 }}>
                     <Label text="SUNIT" />
                   </FormItem>
-                  <FormItem dataField="supplierCode" editorOptions={{ maxLength: 64 }}>
+                  <FormItem dataField="supplierCode" colSpan={1} editorOptions={{ maxLength: 64 }}>
                     <Label text="Supplier" />
                   </FormItem>
-                  <FormItem dataField="masdar" editorOptions={{ maxLength: 64 }}>
+                  <FormItem dataField="masdar" colSpan={1} editorOptions={{ maxLength: 64 }}>
                     <Label text="MASDAR" />
                   </FormItem>
-                  <FormItem dataField="warehouse" editorOptions={{ maxLength: 64 }}>
+                  <FormItem dataField="warehouse" colSpan={2} editorOptions={{ maxLength: 64 }}>
                     <Label text="WHEREIS" />
                   </FormItem>
-                  <FormItem dataField="vatRaison" editorOptions={{ maxLength: 64 }}>
+                  <FormItem dataField="vatRaison" colSpan={2} editorOptions={{ maxLength: 64 }}>
                     <Label text="VAT raison" />
                   </FormItem>
                 </GroupItem>
 
-                <GroupItem caption="List prices (POS / A–F)" colCount={2} colSpan={2}>
+                <GroupItem caption="List prices (POS / A–F)" colCount={4} colSpan={2} cssClass="atlas-stock-form-group">
                   <FormItem dataField="price" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
                     <Label text="Prix (POS)" />
                   </FormItem>
                   <FormItem dataField="oldPrice" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
-                    <Label text="Old price" />
+                    <Label text="Old" />
+                  </FormItem>
+                  <FormItem dataField="profitPct" editorType="dxNumberBox" editorOptions={{ format: '#0.##' }}>
+                    <Label text="Profit %" />
+                  </FormItem>
+                  <FormItem dataField="vatPct" editorType="dxNumberBox">
+                    <Label text="VAT" />
                   </FormItem>
                   <FormItem dataField="priceA" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
                     <Label text="PRICEA" />
@@ -651,19 +669,14 @@ export function StockItemsPage() {
                   <FormItem dataField="priceF" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
                     <Label text="PRICEF" />
                   </FormItem>
-                  <FormItem dataField="profitPct" editorType="dxNumberBox" editorOptions={{ format: '#0.##' }}>
-                    <Label text="Profit %" />
-                  </FormItem>
-                  <FormItem dataField="vatPct" editorType="dxNumberBox">
-                    <Label text="VAT" />
-                  </FormItem>
+                  <EmptyItem />
+                  <EmptyItem />
                 </GroupItem>
 
-                <GroupItem caption="Pack prices / packs" colCount={2} colSpan={2}>
+                <GroupItem caption="Pack prices / packs" colCount={4} colSpan={2} cssClass="atlas-stock-form-group">
                   <FormItem dataField="pack" editorType="dxNumberBox">
                     <Label text="PACK" />
                   </FormItem>
-                  <EmptyItem />
                   <FormItem dataField="price1" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
                     <Label text="PRICE1" />
                   </FormItem>
@@ -690,7 +703,7 @@ export function StockItemsPage() {
                   </FormItem>
                 </GroupItem>
 
-                <GroupItem caption="Qty / cost / barcodes" colCount={2} colSpan={2}>
+                <GroupItem caption="Qty / cost / barcodes" colCount={4} colSpan={2} cssClass="atlas-stock-form-group">
                   <FormItem dataField="qty" editorType="dxNumberBox">
                     <Label text="QTY" />
                   </FormItem>
@@ -715,16 +728,16 @@ export function StockItemsPage() {
                   <FormItem dataField="costLc" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
                     <Label text="COSTLC" />
                   </FormItem>
-                  <FormItem dataField="barcode" editorOptions={{ maxLength: 64 }}>
+                  <FormItem dataField="barcode" colSpan={1} editorOptions={{ maxLength: 64 }}>
                     <Label text="BARCODE1" />
                   </FormItem>
-                  <FormItem dataField="barcode2" editorOptions={{ maxLength: 64 }}>
+                  <FormItem dataField="barcode2" colSpan={1} editorOptions={{ maxLength: 64 }}>
                     <Label text="BARCODE2" />
                   </FormItem>
-                  <FormItem dataField="barcode3" editorOptions={{ maxLength: 64 }}>
+                  <FormItem dataField="barcode3" colSpan={1} editorOptions={{ maxLength: 64 }}>
                     <Label text="BARCODE3" />
                   </FormItem>
-                  <FormItem dataField="barcode4" editorOptions={{ maxLength: 64 }}>
+                  <FormItem dataField="barcode4" colSpan={1} editorOptions={{ maxLength: 64 }}>
                     <Label text="BARCODE4" />
                   </FormItem>
                 </GroupItem>
@@ -905,12 +918,28 @@ export function StockItemsPage() {
               <GridItem widget="dxButton" location="after" options={sitesLayout.resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshSitesToolbar} />
             </Toolbar>
-            <Column dataField="siteCode" caption="SITE" width={100} allowSearch />
-            <Column dataField="qty" caption="QTY" dataType="number" format="#,##0.###" width={120} />
-            <Column dataField="minQty" caption="MIN" dataType="number" format="#,##0.###" width={100} />
-            <Column dataField="maxQty" caption="MAX" dataType="number" format="#,##0.###" width={100} />
-            <Column dataField="note" caption="Note" allowSearch />
-            <Column dataField="updatedAt" caption="Updated" dataType="datetime" width={160} />
+            <Column
+              dataField="siteName"
+              caption="Site"
+              minWidth={160}
+              allowSearch
+              calculateDisplayValue={(row: any) => row.siteName || row.siteCode || ''}
+            />
+            <Column dataField="siteCode" caption="Code" width={80} allowSearch visible={false} />
+            <Column dataField="subItem" caption="Sub Item" width={100} allowSearch />
+            <Column dataField="qty" caption="On Hand" dataType="number" format="#,##0.00" width={120} />
+            <Column dataField="minQty" caption="MIN" dataType="number" format="#,##0.###" width={90} visible={false} />
+            <Column dataField="maxQty" caption="MAX" dataType="number" format="#,##0.###" width={90} visible={false} />
+            <Column dataField="note" caption="Note" allowSearch visible={false} />
+            <Column dataField="updatedAt" caption="Updated" dataType="datetime" width={160} visible={false} />
+            <Summary>
+              <TotalItem
+                column="qty"
+                summaryType="sum"
+                displayFormat="{0}"
+                valueFormat="#,##0.00"
+              />
+            </Summary>
           </DataGrid>
         )}
       </div>

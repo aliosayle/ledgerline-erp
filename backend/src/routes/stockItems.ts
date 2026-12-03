@@ -116,9 +116,16 @@ router.get(
     const code = decodeURIComponent(req.params.code);
     await assertStockItemCodeInScope(req.access, code);
     const allowedSiteCodes = req.access ? await resolveSiteScopeCodes(req.access) : null;
+    const all = String(req.query.all || '').trim() === '1' || String(req.query.all || '').toLowerCase() === 'true';
+    const data = await listItemSites(code, {
+      allowedSiteCodes,
+      nonzeroOnly: !all,
+    });
+    const totalOnHand = data.reduce((s, r) => s + (Number(r.qty) || 0), 0);
     res.json({
       success: true,
-      data: await listItemSites(code, { allowedSiteCodes }),
+      data,
+      meta: { totalOnHand, rowCount: data.length },
     });
   })
 );
