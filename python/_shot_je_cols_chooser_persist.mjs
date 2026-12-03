@@ -1,5 +1,6 @@
 /**
- * TONP-237: Columns chooser stays open, Name hidden by default, je_line_columns persists.
+ * TONP-237: Columns chooser truly stays open (no close/reopen flicker),
+ * Name hidden by default, je_line_columns persists.
  * Usage: node python/_shot_je_cols_chooser_persist.mjs [outDir]
  */
 import { chromium } from 'playwright';
@@ -64,12 +65,42 @@ async function headerCaptions(page) {
   );
 }
 
-async function chooserOpen(page) {
-  return page.evaluate(() => {
-    const el = document.querySelector(
+function isChooserDomOpen() {
+  return Boolean(
+    document.querySelector(
       '.dx-datagrid-column-chooser.dx-overlay-wrapper:not(.dx-state-invisible), .dx-datagrid-column-chooser .dx-overlay-content:not(.dx-state-invisible)'
-    );
-    return Boolean(el);
+    )
+  );
+}
+
+async function chooserOpen(page) {
+  return page.evaluate(isChooserDomOpen);
+}
+
+async function startFlickerWatch(page) {
+  await page.evaluate(() => {
+    window.__jeChooserFlicker = { samples: 0, closedSamples: 0, closedOnce: false };
+    if (window.__jeChooserTimer) clearInterval(window.__jeChooserTimer);
+    window.__jeChooserTimer = setInterval(() => {
+      const open = Boolean(
+        document.querySelector(
+          '.dx-datagrid-column-chooser.dx-overlay-wrapper:not(.dx-state-invisible), .dx-datagrid-column-chooser .dx-overlay-content:not(.dx-state-invisible)'
+        )
+      );
+      window.__jeChooserFlicker.samples += 1;
+      if (!open) {
+        window.__jeChooserFlicker.closedSamples += 1;
+        window.__jeChooserFlicker.closedOnce = true;
+      }
+    }, 16);
+  });
+}
+
+async function stopFlickerWatch(page) {
+  return page.evaluate(() => {
+    if (window.__jeChooserTimer) clearInterval(window.__jeChooserTimer);
+    window.__jeChooserTimer = null;
+    return window.__jeChooserFlicker || { samples: 0, closedSamples: 0, closedOnce: true };
   });
 }
 
@@ -80,7 +111,7 @@ async function toggleChooserItem(page, labelRe) {
     .first();
   await item.waitFor({ state: 'visible', timeout: 10000 });
   await item.click();
-  await page.waitForTimeout(450);
+  await page.waitForTimeout(350);
 }
 
 async function main() {
@@ -93,6 +124,8 @@ async function main() {
     ok: false,
     nameHiddenByDefault: false,
     chooserStayedOpen: false,
+    noFlicker: false,
+    flicker: null,
     togglesWhileOpen: 0,
     prefAfterToggle: null,
     prefAfterReload: null,
@@ -107,7 +140,6 @@ async function main() {
     if (!token) throw new Error('No auth token after login');
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
-    // Reset to defaults so Name starts hidden (accountName: false).
     const defaults = {
       accountId: true,
       accountName: false,
@@ -151,27 +183,26 @@ async function main() {
     await page.waitForTimeout(700);
     if (!(await chooserOpen(page))) throw new Error('chooser did not open');
 
-    // Toggle REF on, then Job on — chooser must stay open between toggles.
+    await startFlickerWatch(page);
+
     await toggleChooserItem(page, /^REF$/i);
-    const openAfter1 = await chooserOpen(page);
-    if (openAfter1) result.togglesWhileOpen += 1;
+    if (await chooserOpen(page)) result.togglesWhileOpen += 1;
 
     await toggleChooserItem(page, /^Job$/i);
-    const openAfter2 = await chooserOpen(page);
-    if (openAfter2) result.togglesWhileOpen += 1;
+    if (await chooserOpen(page)) result.togglesWhileOpen += 1;
 
-    // Also show Name via chooser (proves toggleable).
     await toggleChooserItem(page, /^Name$/i);
-    const openAfter3 = await chooserOpen(page);
-    if (openAfter3) result.togglesWhileOpen += 1;
+    if (await chooserOpen(page)) result.togglesWhileOpen += 1;
 
-    result.chooserStayedOpen = result.togglesWhileOpen >= 2 && openAfter3;
+    await page.waitForTimeout(200);
+    result.flicker = await stopFlickerWatch(page);
+    result.noFlicker = result.flicker.closedOnce === false && result.flicker.closedSamples === 0;
+    result.chooserStayedOpen = result.togglesWhileOpen >= 3 && result.noFlicker;
 
     const openShot = path.join(OUT_DIR, 'atlas-je-cols-chooser-stays-open.png');
     await page.screenshot({ path: openShot, fullPage: false });
     result.shots.chooserOpen = openShot;
 
-    // Wait for debounce persist.
     await page.waitForTimeout(800);
 
     async function fetchPref() {
@@ -189,7 +220,6 @@ async function main() {
       vis.refNo === true &&
       vis.job === true;
 
-    // Hard refresh — Name/REF/Job should restore from DB.
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForTimeout(1500);
     await openJournalEntry(page);
@@ -208,12 +238,18 @@ async function main() {
     await page.screenshot({ path: reloadShot, fullPage: false });
     result.shots.restored = reloadShot;
 
-    result.ok = result.nameHiddenByDefault && result.chooserStayedOpen && result.persistOk;
+    result.ok =
+      result.nameHiddenByDefault && result.chooserStayedOpen && result.noFlicker && result.persistOk;
     fs.writeFileSync(path.join(OUT_DIR, 'je-cols-chooser-persist-verify.json'), JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
   } catch (e) {
     result.errors.push(String(e?.stack || e));
+    try {
+      result.flicker = await stopFlickerWatch(page);
+    } catch {
+      /* ignore */
+    }
     const errShot = path.join(OUT_DIR, 'atlas-je-cols-chooser-persist-error.png');
     try {
       await page.screenshot({ path: errShot, fullPage: false });

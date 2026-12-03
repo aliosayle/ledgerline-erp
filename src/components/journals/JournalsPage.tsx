@@ -101,26 +101,6 @@ const DEFAULT_COL_VISIBLE: Record<string, boolean> = {
   amount2: false,
 };
 
-function isJeColumnChooserOpen(grid: { getView?: (name: string) => any } | null | undefined): boolean {
-  try {
-    const view = grid?.getView?.('columnChooserView');
-    const popup = view?._popup || view?.option?.('overlay');
-    if (popup?.option) return Boolean(popup.option('visible'));
-    if (typeof view?.isVisible === 'function') return Boolean(view.isVisible());
-  } catch {
-    /* fall through */
-  }
-  try {
-    return Boolean(
-      document.querySelector(
-        '.dx-datagrid-column-chooser.dx-overlay-wrapper:not(.dx-state-invisible), .dx-datagrid-column-chooser .dx-overlay-content:not(.dx-state-invisible)'
-      )
-    );
-  } catch {
-    return false;
-  }
-}
-
 function readJeColumnVisibility(grid: {
   columnOption: (field: string, opt: string) => unknown;
 }): Record<string, boolean> {
@@ -395,7 +375,6 @@ export function JournalsPage({
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
-  const [colVisible, setColVisible] = useState<Record<string, boolean>>({ ...DEFAULT_COL_VISIBLE });
   const [colsReady, setColsReady] = useState(false);
   const [accInfo, setAccInfo] = useState<{
     code: string;
@@ -440,9 +419,6 @@ export function JournalsPage({
   const accountCacheRef = useRef(new Map<string, Account>());
   const colSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const colVisibleRef = useRef<Record<string, boolean>>({ ...DEFAULT_COL_VISIBLE });
-  /** Keep DX select-mode chooser open across React column remounts after a toggle. */
-  const chooserKeepOpenRef = useRef(false);
-  const chooserReopenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const jobStore = useMemo(() => lookupStore('jobs'), []);
   const contactStore = useMemo(() => lookupStore('contacts'), []);
@@ -598,7 +574,7 @@ export function JournalsPage({
       cancelAnimationFrame(raf);
       window.clearTimeout(t);
     };
-  }, [mode, colsReady, syncLinesGridDims, colVisible]);
+  }, [mode, colsReady, syncLinesGridDims]);
 
   const applyAccountToLine = useCallback(
     (rowData: Record<string, unknown>, accountValue: unknown) => {
@@ -740,9 +716,7 @@ export function JournalsPage({
             ? (raw as Record<string, boolean>)
             : null;
       if (visible && typeof visible === 'object') {
-        const merged = { ...DEFAULT_COL_VISIBLE, ...visible };
-        colVisibleRef.current = merged;
-        setColVisible(merged);
+        colVisibleRef.current = { ...DEFAULT_COL_VISIBLE, ...visible };
       } else {
         colVisibleRef.current = { ...DEFAULT_COL_VISIBLE };
       }
@@ -764,54 +738,8 @@ export function JournalsPage({
     }, 300);
   }, []);
 
-  const reopenColumnChooserIfNeeded = useCallback((grid: { showColumnChooser?: () => void } | null | undefined) => {
-    if (!chooserKeepOpenRef.current || !grid?.showColumnChooser) return;
-    if (chooserReopenTimer.current) clearTimeout(chooserReopenTimer.current);
-    // React remount from controlled `visible` closes DX chooser; reopen after paint.
-    chooserReopenTimer.current = setTimeout(() => {
-      if (!chooserKeepOpenRef.current) return;
-      try {
-        grid.showColumnChooser?.();
-      } catch {
-        /* ignore */
-      }
-    }, 30);
-  }, []);
-
   useEffect(() => {
-    const clearKeepOpenIfClosed = () => {
-      window.setTimeout(() => {
-        const grid = linesGridRef.current?.instance();
-        if (!isJeColumnChooserOpen(grid)) chooserKeepOpenRef.current = false;
-      }, 80);
-    };
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') clearKeepOpenIfClosed();
-    };
-    const onPointer = (ev: Event) => {
-      const t = ev.target as HTMLElement | null;
-      if (!t || !chooserKeepOpenRef.current) return;
-      if (
-        t.closest(
-          '.dx-datagrid-column-chooser .dx-closebutton, .dx-datagrid-column-chooser .dx-popup-cancel, .dx-datagrid-column-chooser .dx-icon-close'
-        )
-      ) {
-        chooserKeepOpenRef.current = false;
-        return;
-      }
-      if (
-        !t.closest('.dx-datagrid-column-chooser') &&
-        !t.closest('.atlas-so-cols-btn, [title="Columns"]')
-      ) {
-        clearKeepOpenIfClosed();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    document.addEventListener('mousedown', onPointer, true);
     return () => {
-      document.removeEventListener('keydown', onKey);
-      document.removeEventListener('mousedown', onPointer, true);
-      if (chooserReopenTimer.current) clearTimeout(chooserReopenTimer.current);
       if (colSaveTimer.current) clearTimeout(colSaveTimer.current);
     };
   }, []);
@@ -1169,21 +1097,16 @@ export function JournalsPage({
     onAppend: appendLine,
   };
 
-  const colOn = (key: string) => colVisible[key] !== false;
+  /** Initial visibility only (`defaultVisible`) — do not drive controlled `visible` or the chooser closes. */
+  const colOn = (key: string) => colVisibleRef.current[key] !== false;
 
   const onLinesOptionChanged = (e: any) => {
     if (typeof e?.fullName === 'string' && e.fullName.includes('visible') && e.name === 'columns') {
       const grid = linesGridRef.current?.instance();
       if (!grid) return;
-      const keepOpen = chooserKeepOpenRef.current || isJeColumnChooserOpen(grid);
-      if (keepOpen) chooserKeepOpenRef.current = true;
+      // Persist only — never setColVisible here (React remount closes the chooser).
       const next = readJeColumnVisibility(grid);
-      colVisibleRef.current = next;
-      // Sync React controlled `visible={colOn(...)}` so remounts don't restore stale prefs.
-      // That remount closes the chooser — reopen immediately while the user is still choosing.
-      setColVisible(next);
       persistColumnPrefs(next);
-      if (keepOpen) reopenColumnChooserIfNeeded(grid);
     }
   };
 
@@ -1801,7 +1724,6 @@ export function JournalsPage({
                     title: 'Add line',
                     columnsTitle: 'Columns',
                     onColumns: () => {
-                      chooserKeepOpenRef.current = true;
                       linesGridRef.current?.instance()?.showColumnChooser();
                     },
                   })
@@ -1834,7 +1756,7 @@ export function JournalsPage({
                 minWidth={120}
                 allowEditing={false}
                 cssClass="atlas-je-cell-locked"
-                visible={colOn('accountName')}
+                defaultVisible={colOn('accountName')}
               />
               <Column
                 dataField="currencyId"
@@ -1846,7 +1768,7 @@ export function JournalsPage({
                 dataField="currencyCode"
                 caption="Cur"
                 width={70}
-                visible={colOn('currencyCode')}
+                defaultVisible={colOn('currencyCode')}
                 setCellValue={(rowData, value) => {
                   const rd = rowData as JeLine;
                   const cur = resolveCurrency(currenciesRef.current, value);
@@ -1878,14 +1800,14 @@ export function JournalsPage({
                 width={160}
                 minWidth={120}
                 cssClass="atlas-je-cell-edit"
-                visible={colOn('note')}
+                defaultVisible={colOn('note')}
               />
               <Column
                 dataField="refNo"
                 caption="REF"
                 width={90}
                 cssClass="atlas-je-cell-edit"
-                visible={colOn('refNo')}
+                defaultVisible={colOn('refNo')}
               />
               {docType !== 'multi_credit' ? (
                 <Column
@@ -1895,7 +1817,7 @@ export function JournalsPage({
                   width={96}
                   format="#,##0.00"
                   cssClass="atlas-je-cell-edit"
-                  visible={colOn('debit')}
+                  defaultVisible={colOn('debit')}
                   setCellValue={(rowData, value) => {
                     const rd = rowData as JeLine;
                     Object.assign(
@@ -1918,7 +1840,7 @@ export function JournalsPage({
                   width={96}
                   format="#,##0.00"
                   cssClass="atlas-je-cell-edit"
-                  visible={colOn('credit')}
+                  defaultVisible={colOn('credit')}
                   setCellValue={(rowData, value) => {
                     const rd = rowData as JeLine;
                     Object.assign(
@@ -1941,7 +1863,7 @@ export function JournalsPage({
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
                 cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
-                visible={colOn('debitLc')}
+                defaultVisible={colOn('debitLc')}
               />
               <Column
                 dataField="creditLc"
@@ -1951,7 +1873,7 @@ export function JournalsPage({
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
                 cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
-                visible={colOn('creditLc')}
+                defaultVisible={colOn('creditLc')}
               />
               <Column
                 dataField="debit2"
@@ -1961,7 +1883,7 @@ export function JournalsPage({
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
                 cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
-                visible={colOn('debit2')}
+                defaultVisible={colOn('debit2')}
               />
               <Column
                 dataField="credit2"
@@ -1971,9 +1893,9 @@ export function JournalsPage({
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
                 cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
-                visible={colOn('credit2')}
+                defaultVisible={colOn('credit2')}
               />
-              <Column dataField="job" caption="Job" width={100} visible={colOn('job')}>
+              <Column dataField="job" caption="Job" width={100} defaultVisible={colOn('job')}>
                 <Lookup
                   dataSource={jobStore}
                   valueExpr="id"
@@ -1981,7 +1903,7 @@ export function JournalsPage({
                   allowClearing
                 />
               </Column>
-              <Column dataField="department" caption="Depart" width={100} visible={colOn('department')}>
+              <Column dataField="department" caption="Depart" width={100} defaultVisible={colOn('department')}>
                 <Lookup
                   dataSource={departStore}
                   valueExpr="id"
@@ -1989,7 +1911,7 @@ export function JournalsPage({
                   allowClearing
                 />
               </Column>
-              <Column dataField="contact" caption="Contact" width={110} visible={colOn('contact')}>
+              <Column dataField="contact" caption="Contact" width={110} defaultVisible={colOn('contact')}>
                 <Lookup
                   dataSource={contactStore}
                   valueExpr="id"
@@ -2003,7 +1925,7 @@ export function JournalsPage({
                 dataType="date"
                 width={100}
                 format={dateFmt}
-                visible={colOn('dueDate')}
+                defaultVisible={colOn('dueDate')}
               />
               <Column
                 dataField="currRate"
@@ -2011,7 +1933,7 @@ export function JournalsPage({
                 dataType="number"
                 width={80}
                 format="#,##0.####"
-                visible={colOn('currRate')}
+                defaultVisible={colOn('currRate')}
                 setCellValue={(rowData, value) => {
                   const rd = rowData as JeLine;
                   Object.assign(
@@ -2030,7 +1952,7 @@ export function JournalsPage({
                 dataType="number"
                 width={80}
                 format="#,##0.####"
-                visible={colOn('rate2')}
+                defaultVisible={colOn('rate2')}
                 setCellValue={(rowData, value) => {
                   const rd = rowData as JeLine;
                   Object.assign(
@@ -2049,7 +1971,7 @@ export function JournalsPage({
                 dataType="date"
                 width={100}
                 format={dateFmt}
-                visible={colOn('lineDate')}
+                defaultVisible={colOn('lineDate')}
               />
               <Column
                 dataField="amount2"
@@ -2059,7 +1981,7 @@ export function JournalsPage({
                 format="#,##0.00"
                 allowEditing={!header.autoExchange}
                 cssClass={header.autoExchange ? 'atlas-je-cell-locked' : 'atlas-je-cell-edit'}
-                visible={colOn('amount2')}
+                defaultVisible={colOn('amount2')}
               />
               <Summary recalculateWhileEditing>
                 <TotalItem
