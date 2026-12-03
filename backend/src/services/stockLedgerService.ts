@@ -282,15 +282,27 @@ export async function listStockMovements(opts: {
   params.push(lim);
   const rows = await executeQuery(sql, params);
 
-  // Running balance: compute ascending from opening, then re-order to match DESC list.
+  // Running balance on the returned page.
+  // Anchor from current on-hand and walk DESC (newest→oldest) so a LIMIT that truncates
+  // the view window still yields correct per-row balances. Opening qty remains the
+  // full-history aggregate before viewFrom for the statement header.
   let mapped = rows.map((row: any) => mapStockMovementRow(row));
-  if (opts.withRunningBalance && itemCode && openingQty != null) {
-    const asc = [...rows].reverse();
-    let running = openingQty;
+  if (opts.withRunningBalance && itemCode) {
     const balById = new Map<string, number>();
-    for (const row of asc) {
-      running = Math.round((running + Number(row.qty_delta || 0)) * 10000) / 10000;
-      balById.set(row.id, running);
+    if (onHandQty != null) {
+      let running = onHandQty;
+      for (const row of rows) {
+        // rows are DESC: balance after this movement = running, then step back
+        balById.set(row.id, running);
+        running = Math.round((running - Number(row.qty_delta || 0)) * 10000) / 10000;
+      }
+    } else if (openingQty != null) {
+      const asc = [...rows].reverse();
+      let running = openingQty;
+      for (const row of asc) {
+        running = Math.round((running + Number(row.qty_delta || 0)) * 10000) / 10000;
+        balById.set(row.id, running);
+      }
     }
     mapped = rows.map((row: any) =>
       mapStockMovementRow(row, { balance: balById.get(row.id) ?? null })

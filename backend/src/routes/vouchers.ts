@@ -23,6 +23,7 @@ import {
 } from '../utils/scopeAssert';
 import {
   assertCreateBackdate,
+  assertUpdateMaxAge,
   assertUpdateWithOptionalNewDate,
 } from '../services/timeWindowService';
 
@@ -133,6 +134,10 @@ router.post(
         req.access,
         [existing.cashAccountId, existing.cashAccount2Id].filter(Boolean) as string[]
       );
+      assertUpdateMaxAge(req.access, 'accounts', existing.voucherDate, { label: 'voucher' });
+      assertCreateBackdate(req.access, 'accounts', existing.voucherDate, {
+        label: 'voucher date',
+      });
     }
     const row = await postVoucher(req.params.id, req.user?.username || req.user?.id);
     res.json({ success: true, data: row });

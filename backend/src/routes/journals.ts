@@ -13,6 +13,7 @@ import { asyncHandler } from '../middleware/errorHandler';
 import { assertAccountsTransactInScope, journalAccountIds } from '../utils/scopeAssert';
 import {
   assertCreateBackdate,
+  assertUpdateMaxAge,
   assertUpdateWithOptionalNewDate,
 } from '../services/timeWindowService';
 
@@ -91,6 +92,13 @@ router.post(
   '/:id/post',
   requirePermission('journals:post'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    const existing = await getJournalById(req.params.id);
+    if (existing) {
+      assertUpdateMaxAge(req.access, 'accounts', existing.journalDate, { label: 'journal' });
+      assertCreateBackdate(req.access, 'accounts', existing.journalDate, {
+        label: 'journal date',
+      });
+    }
     res.json({
       success: true,
       data: await postGlJournal(req.params.id, req.user?.username || req.user?.id),

@@ -214,7 +214,14 @@ export function assertUpdateWithOptionalNewDate(
   newDate: Date | string | null | undefined
 ): void {
   assertUpdateMaxAge(access, resource, existingDate);
-  if (newDate != null && String(newDate).trim() !== '') {
+  if (newDate == null || String(newDate).trim() === '') return;
+  const existing = parseDateOnly(existingDate);
+  const next = parseDateOnly(newDate);
+  // Resubmitting the same calendar date (typical form save) must not re-apply create-backdate;
+  // that would block note-only edits on docs still inside update_max_age but outside create_backdate.
+  const dateChanged =
+    !existing || !next || existing.getTime() !== next.getTime();
+  if (dateChanged) {
     assertCreateBackdate(access, resource, newDate, { label: 'new date' });
     // Also ensure the new date itself would still be editable under update window
     assertUpdateMaxAge(access, resource, newDate, { label: 'new date' });
