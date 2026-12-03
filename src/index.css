@@ -775,8 +775,50 @@ body {
   gap: 6px;
   max-width: 100%;
 }
+.atlas-so-col-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .atlas-so-col-head-label {
   font-weight: 600;
+}
+/* Acc # header: Acc #+ left; Columns centered in the full header cell */
+.atlas-so-body .dx-datagrid-headers td.atlas-je-acc-col,
+.atlas-so-body .dx-datagrid-headers td:has(.atlas-so-col-head--cols) {
+  vertical-align: middle;
+}
+.atlas-so-body .dx-datagrid-headers td.atlas-je-acc-col .dx-datagrid-text-content,
+.atlas-so-body .dx-datagrid-headers td:has(.atlas-so-col-head--cols) .dx-datagrid-text-content {
+  display: block !important;
+  width: 100% !important;
+  max-width: none !important;
+  box-sizing: border-box;
+  padding-inline: 4px !important;
+}
+.atlas-so-col-head--cols {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 22px;
+  gap: 0;
+  box-sizing: border-box;
+}
+.atlas-so-col-head--cols .atlas-so-col-head-left {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  background: inherit;
+}
+.atlas-so-col-head--cols .atlas-so-cols-btn {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 0;
 }
 .atlas-so-add-btn {
   display: inline-flex;
@@ -823,6 +865,26 @@ body {
 .atlas-so-cols-btn:hover {
   background: #eef1f5;
   border-color: #5b6573;
+}
+/* Live JE Debit=Credit balance indicator (near Diff) */
+.atlas-je-balance-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.atlas-je-balance-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.atlas-je-balance-dot--ok {
+  background: #12b76a;
+}
+.atlas-je-balance-dot--bad {
+  background: #f04438;
 }
 .atlas-so-body .dx-datagrid,
 .atlas-so-body .dx-datagrid-rowsview,

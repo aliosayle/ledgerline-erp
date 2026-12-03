@@ -159,15 +159,15 @@ function blankLine(n: number, defaults?: Partial<JeLine>): JeLine {
     currencyCode: defaults?.currencyCode ?? '',
     currRate: defaults?.currRate ?? null,
     rate2: defaults?.rate2 ?? null,
-    debit: 0,
-    credit: 0,
-    debitLc: 0,
-    creditLc: 0,
-    debit2: 0,
-    credit2: 0,
-    amount2: 0,
-    refNo: '',
-    note: '',
+    debit: defaults?.debit ?? 0,
+    credit: defaults?.credit ?? 0,
+    debitLc: defaults?.debitLc ?? 0,
+    creditLc: defaults?.creditLc ?? 0,
+    debit2: defaults?.debit2 ?? 0,
+    credit2: defaults?.credit2 ?? 0,
+    amount2: defaults?.amount2 ?? 0,
+    refNo: defaults?.refNo ?? '',
+    note: defaults?.note ?? '',
     job: defaults?.job ?? '',
     contact: defaults?.contact ?? '',
     department: defaults?.department ?? '',
@@ -184,9 +184,9 @@ type JeHeaderCarry = {
 };
 
 /**
- * Minerva-style new JE line: copy context from the row above.
- * Copies Acc# / Cur / Job / Depart / Contact / rates / dates — not debit/credit
- * amounts (or note/ref, which are usually line-specific).
+ * Minerva-style new JE line: copy the whole previous row.
+ * Acc# / Cur / Job / Depart / Contact / rates / dates / Note / REF and amounts
+ * (Debit/Credit/LC/2/Amount 2) when present on the source row.
  */
 function carryForwardFromPrev(prev: JeLine | undefined, header: JeHeaderCarry): Partial<JeLine> {
   const headerDate = header.journalDate || today();
@@ -212,6 +212,15 @@ function carryForwardFromPrev(prev: JeLine | undefined, header: JeHeaderCarry): 
     contact: prev.contact || '',
     dueDate: prev.dueDate || headerDate,
     lineDate: prev.lineDate || headerDate,
+    note: prev.note || '',
+    refNo: prev.refNo || '',
+    debit: Number(prev.debit) || 0,
+    credit: Number(prev.credit) || 0,
+    debitLc: Number(prev.debitLc) || 0,
+    creditLc: Number(prev.creditLc) || 0,
+    debit2: Number(prev.debit2) || 0,
+    credit2: Number(prev.credit2) || 0,
+    amount2: Number(prev.amount2) || 0,
   };
 }
 
@@ -844,13 +853,19 @@ export function JournalsPage({
   const sumC = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
   const sumDLc = lines.reduce((s, l) => s + (Number(l.debitLc) || 0), 0);
   const sumCLc = lines.reduce((s, l) => s + (Number(l.creditLc) || 0), 0);
+  const linesBalanced = Math.abs(sumD - sumC) <= 0.001;
 
   const appendLine = () => {
     const cur = linesRef.current;
     const nextNo = Math.max(0, ...cur.map((l) => l.lineNo)) + 1;
     const prev = cur.length ? cur[cur.length - 1] : undefined;
     const carried = carryForwardFromPrev(prev, headerRef.current);
-    const next = [...cur, blankLine(nextNo, carried)];
+    const newLine = recomputeLine(
+      blankLine(nextNo, carried),
+      {},
+      headerRef.current.autoExchange
+    );
+    const next = [...cur, newLine];
     linesRef.current = next;
     setLines(next);
     if (carried.accountId) {
@@ -1409,7 +1424,9 @@ export function JournalsPage({
               <Column
                 dataField="accountId"
                 caption="Acc #"
-                minWidth={200}
+                cssClass="atlas-je-acc-col"
+                minWidth={220}
+                width={240}
                 visible
                 allowHiding={false}
                 calculateDisplayValue={glLineDisplayValue}
@@ -1735,11 +1752,21 @@ export function JournalsPage({
                 <span className="tabular-nums v">{sumDLc.toFixed(3)}</span>
                 <span className="k">Credit LC</span>
                 <span className="tabular-nums v">{sumCLc.toFixed(3)}</span>
-                <span className="k net">Diff</span>
+                <span className="k net atlas-je-balance-label">
+                  <span
+                    className={cn(
+                      'atlas-je-balance-dot',
+                      linesBalanced ? 'atlas-je-balance-dot--ok' : 'atlas-je-balance-dot--bad'
+                    )}
+                    title={linesBalanced ? 'Balanced' : 'Out of balance'}
+                    aria-label={linesBalanced ? 'Balanced' : 'Out of balance'}
+                  />
+                  Diff
+                </span>
                 <span
                   className={cn(
                     'tabular-nums v net',
-                    Math.abs(sumD - sumC) > 0.001 && !isMulti ? 'text-red-600' : ''
+                    !linesBalanced && !isMulti ? 'text-red-600' : linesBalanced ? 'text-emerald-700' : ''
                   )}
                 >
                   {(sumD - sumC).toFixed(3)}

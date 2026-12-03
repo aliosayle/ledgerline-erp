@@ -73,23 +73,26 @@ export function atlasSoAddLineHeader(
   onAdd: () => void,
   opts?: { disabled?: boolean; title?: string; onColumns?: () => void; columnsTitle?: string }
 ) {
+  const withColumns = Boolean(opts?.onColumns);
   return (
-    <div className="atlas-so-col-head">
-      <span className="atlas-so-col-head-label">{caption}</span>
-      {opts?.disabled ? null : (
-        <button
-          type="button"
-          className="atlas-so-add-btn"
-          title={opts?.title || 'Add line'}
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onAdd();
-          }}
-        >
-          +
-        </button>
-      )}
+    <div className={cn('atlas-so-col-head', withColumns && 'atlas-so-col-head--cols')}>
+      <span className="atlas-so-col-head-left">
+        <span className="atlas-so-col-head-label">{caption}</span>
+        {opts?.disabled ? null : (
+          <button
+            type="button"
+            className="atlas-so-add-btn"
+            title={opts?.title || 'Add line'}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onAdd();
+            }}
+          >
+            +
+          </button>
+        )}
+      </span>
       {opts?.onColumns ? (
         <button
           type="button"
