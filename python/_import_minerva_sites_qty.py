@@ -178,12 +178,18 @@ def main():
 
     print(f"stock_sites upserted~ {upserted_sites}")
 
-    # Replace balances from Minerva SITES (truth for Qty Detailed)
-    # Keep ATLAS-only rows that aren't in import? Safer: upsert all Minerva rows; leave extras.
+    # Replace balances from Minerva SITES (truth for Qty Detailed).
+    # For Minerva-sourced items, drop ATLAS-only site leftovers (test transfers etc.)
+    # so Qty Detailed matches Minerva; keep rows for ATLAS-native items.
+    cur.execute("SELECT item_code FROM stock_items WHERE source_item IS NOT NULL")
+    minerva_items = {r[0] for r in cur.fetchall()}
+    imported_keys: set[tuple[str, str]] = set()
+
     upserted = 0
     for item, site, sub, qty in site_rows:
         if not item or not site:
             continue
+        imported_keys.add((item, site))
         cur.execute(
             "SELECT id FROM stock_item_sites WHERE item_code=%s AND site_code=%s LIMIT 1",
             (item, site),
@@ -212,6 +218,20 @@ def main():
             print(f"  …{upserted}")
 
     cn.commit()
+
+    # Remove leftover site rows on Minerva items not present in current SITES snapshot
+    cur.execute("SELECT id, item_code, site_code FROM stock_item_sites")
+    removed = 0
+    for sid, item, site in cur.fetchall():
+        if item not in minerva_items:
+            continue
+        if (item, site) in imported_keys:
+            continue
+        cur.execute("DELETE FROM stock_item_sites WHERE id=%s", (sid,))
+        removed += 1
+    cn.commit()
+    print(f"removed ATLAS-only site leftovers on Minerva items: {removed}")
+
     cur.execute("SELECT COUNT(*) FROM stock_item_sites")
     print("stock_item_sites total", cur.fetchone()[0])
     cur.execute(

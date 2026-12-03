@@ -10,6 +10,9 @@ Usage (from ledgerline-erp root on DESKTOP-PDTR5PI):
   python python/minerva_atlas_sync.py                  # all slices
   python python/minerva_atlas_sync.py --slice movements
   python python/minerva_atlas_sync.py --slice masters,stock
+  python python/minerva_atlas_sync.py --slice stock --sites   # STOCK + SITES qty
+  python python/minerva_atlas_sync.py --slice stock_moves     # STMOVE history
+  python python/minerva_atlas_sync.py --slice stock_moves --delta
   python python/minerva_atlas_sync.py --slice movements --since-id 777874011
   python python/minerva_atlas_sync.py --dry-run --slice movements
   python python/minerva_atlas_sync.py --status
@@ -295,6 +298,11 @@ def show_status() -> int:
         ("contacts(minerva)", "SELECT COUNT(*) FROM contacts WHERE source_system='minerva'"),
         ("stock_items", "SELECT COUNT(*) FROM stock_items"),
         ("stock (ATLAS-native)", "SELECT COUNT(*) FROM stock_items WHERE source_item IS NULL"),
+        ("stock_sites", "SELECT COUNT(*) FROM stock_sites"),
+        ("stock_item_sites", "SELECT COUNT(*) FROM stock_item_sites"),
+        ("stock_movements", "SELECT COUNT(*) FROM stock_movements"),
+        ("stock_movements sourced", "SELECT COUNT(*) FROM stock_movements WHERE source_item_id IS NOT NULL"),
+        ("stock_documents sourced", "SELECT COUNT(*) FROM stock_documents WHERE source_id IS NOT NULL"),
         ("sales source_id", "SELECT COUNT(*) FROM sales_orders WHERE source_id IS NOT NULL"),
         ("purchase source_id", "SELECT COUNT(*) FROM purchase_orders WHERE source_id IS NOT NULL"),
         ("vouchers source_id", "SELECT COUNT(*) FROM vouchers WHERE source_id IS NOT NULL"),
@@ -702,10 +710,21 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
         stock_rows = [dict(zip(cols, r)) for r in ibc.fetchall()]
 
         site_rows = []
+        warehouse_rows = []
         if include_sites:
-            ibc.execute("SELECT ITEM, SITE, QTY, MINQTY, MAXQTY, MYNOTE FROM DETSTOCK")
+            # Qty Detailed truth is SITES (not DETSTOCK skeleton)
+            ibc.execute("SELECT ITEM, SITE, STTYPE, QTY FROM SITES")
             scols = [d[0].upper() for d in ibc.description]
             site_rows = [dict(zip(scols, r)) for r in ibc.fetchall()]
+            try:
+                ibc.execute(
+                    "SELECT WAREHOUSE_CODE, WAREHOUSE_NAME, MINERVA_CODE "
+                    "FROM DOLPHIN_BISCOF_WAREHOUSES"
+                )
+                wcols = [d[0].upper() for d in ibc.description]
+                warehouse_rows = [dict(zip(wcols, r)) for r in ibc.fetchall()]
+            except Exception as e:
+                log(f"[stock] warehouse master skip: {e}")
         ib.close()
 
         cn = atlas_connect()
@@ -818,47 +837,135 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
                 log(f"[stock] upserted items {min(i + BATCH, len(batch))}/{len(batch)}")
             cn.commit()
 
+        sites_master = 0
         if include_sites and not dry_run:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS stock_sites (
+                  site_code VARCHAR(64) NOT NULL PRIMARY KEY,
+                  site_name VARCHAR(120) NOT NULL,
+                  warehouse_code VARCHAR(32) NULL,
+                  source VARCHAR(32) NULL,
+                  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                  sort_order INT NOT NULL DEFAULT 0,
+                  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                  UNIQUE KEY uq_stock_sites_name (site_name),
+                  INDEX idx_stock_sites_active_sort (is_active, sort_order, site_name)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+            )
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS stock_item_sites (
                   id VARCHAR(36) PRIMARY KEY,
                   item_code VARCHAR(64) NOT NULL,
                   site_code VARCHAR(64) NOT NULL,
+                  sub_item VARCHAR(64) NOT NULL DEFAULT '-',
                   qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
                   min_qty DECIMAL(18, 4) NULL,
                   max_qty DECIMAL(18, 4) NULL,
                   note VARCHAR(500) NULL,
                   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                  UNIQUE KEY uq_sis_item_site (item_code, site_code)
+                  UNIQUE KEY uq_sis_item_site (item_code, site_code),
+                  INDEX idx_sis_site (site_code),
+                  INDEX idx_sis_item (item_code)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """
             )
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'stock_item_sites'
+                  AND COLUMN_NAME = 'sub_item'
+                """
+            )
+            if cur.fetchone()[0] == 0:
+                cur.execute(
+                    "ALTER TABLE stock_item_sites "
+                    "ADD COLUMN sub_item VARCHAR(64) NOT NULL DEFAULT '-' AFTER site_code"
+                )
+
+            for i, w in enumerate(warehouse_rows):
+                scode = s(w.get("MINERVA_CODE"))
+                sname = s(w.get("WAREHOUSE_NAME"))
+                wcode = s(w.get("WAREHOUSE_CODE")) or None
+                if not scode or not sname:
+                    continue
+                name = sname
+                cur.execute(
+                    "SELECT site_code FROM stock_sites WHERE site_name=%s AND site_code<>%s",
+                    (name, scode),
+                )
+                if cur.fetchone():
+                    name = f"{sname} ({scode})"
+                cur.execute(
+                    """
+                    INSERT INTO stock_sites
+                      (site_code, site_name, warehouse_code, source, is_active, sort_order)
+                    VALUES (%s,%s,%s,'minerva-dolphin',1,%s)
+                    ON DUPLICATE KEY UPDATE
+                      site_name=VALUES(site_name),
+                      warehouse_code=VALUES(warehouse_code),
+                      source=VALUES(source),
+                      sort_order=VALUES(sort_order)
+                    """,
+                    (scode, name, wcode, (i + 1) * 10),
+                )
+                sites_master += 1
+
             cur.execute("SELECT item_code FROM stock_items WHERE source_item IS NOT NULL")
-            have = {r[0] for r in cur.fetchall()}
+            minerva_items = {r[0] for r in cur.fetchall()}
+            imported_keys: set[tuple[str, str]] = set()
             for r in site_rows:
                 item = s(r.get("ITEM"))
                 site = s(r.get("SITE"))
-                if not item or not site or item not in have:
+                if not item or not site:
                     continue
+                imported_keys.add((item, site))
                 qty = float(r["QTY"]) if r.get("QTY") is not None else 0.0
-                minq = float(r["MINQTY"]) if r.get("MINQTY") is not None else None
-                maxq = float(r["MAXQTY"]) if r.get("MAXQTY") is not None else None
-                note = (s(r.get("MYNOTE")) or "minerva DETSTOCK")[:500]
+                sub = s(r.get("STTYPE")) or "-"
                 cur.execute(
-                    """
-                    INSERT INTO stock_item_sites (id, item_code, site_code, qty, min_qty, max_qty, note)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s)
-                    ON DUPLICATE KEY UPDATE
-                      min_qty = COALESCE(VALUES(min_qty), min_qty),
-                      max_qty = COALESCE(VALUES(max_qty), max_qty),
-                      note = COALESCE(VALUES(note), note)
-                    """,
-                    (str(uuid.uuid4()), item, site, qty, minq, maxq, note),
+                    "SELECT id FROM stock_item_sites WHERE item_code=%s AND site_code=%s LIMIT 1",
+                    (item, site),
                 )
+                existing = cur.fetchone()
+                if existing:
+                    cur.execute(
+                        """
+                        UPDATE stock_item_sites
+                        SET sub_item=%s, qty=%s, note='minerva SITES'
+                        WHERE id=%s
+                        """,
+                        (sub, qty, existing[0]),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO stock_item_sites
+                          (id, item_code, site_code, sub_item, qty, note)
+                        VALUES (%s,%s,%s,%s,%s,'minerva SITES')
+                        """,
+                        (str(uuid.uuid4()), item, site, sub, qty),
+                    )
                 sites_upserted += 1
+                if sites_upserted % 2000 == 0:
+                    cn.commit()
+                    log(f"[stock] SITES …{sites_upserted}")
+            # Drop ATLAS-only leftovers on Minerva items so Qty Detailed matches
+            cur.execute("SELECT id, item_code, site_code FROM stock_item_sites")
+            removed = 0
+            for sid, item, site in cur.fetchall():
+                if item not in minerva_items:
+                    continue
+                if (item, site) in imported_keys:
+                    continue
+                cur.execute("DELETE FROM stock_item_sites WHERE id=%s", (sid,))
+                removed += 1
             cn.commit()
+            log(f"[stock] removed leftover site rows={removed}")
 
         cur.close()
         cn.close()
@@ -870,10 +977,96 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
                 "skipped": skipped,
                 "protected_atlas_native": protected,
                 "sites_upserted": sites_upserted,
+                "sites_master": sites_master,
                 "dry_run": dry_run,
             },
             elapsed_s=time.time() - t0,
         )
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+
+
+# ─── stock_moves (STMOVE history) ───────────────────────────────────────────
+
+
+def run_stock_moves(
+    dry_run: bool,
+    since_id: int | None,
+    delta: bool,
+    limit: int | None,
+) -> SliceResult:
+    """Import Minerva STMOVE → stock_movements (+ stock INVOICE headers)."""
+    t0 = time.time()
+    name = "stock_moves"
+    try:
+        from _import_minerva_stmove import import_stmove
+
+        if dry_run:
+            ib = connect_readonly(timeout=60)
+            ibc = ib.cursor()
+            ibc.execute("SELECT MAX(ID2), COUNT(*) FROM STMOVE")
+            mx, cnt = ibc.fetchone()
+            ib.close()
+            cn = atlas_connect()
+            cur = cn.cursor()
+            cur.execute(
+                "SELECT COUNT(*), COALESCE(MAX(CAST(source_item_id AS UNSIGNED)),0) "
+                "FROM stock_movements WHERE source_item_id REGEXP '^[0-9]+$'"
+            )
+            atlas_n, atlas_mx = cur.fetchone()
+            cur.close()
+            cn.close()
+            return SliceResult(
+                name=name,
+                ok=True,
+                stats={
+                    "dry_run": True,
+                    "ib_stmove": int(cnt or 0),
+                    "ib_max_id2": int(mx or 0),
+                    "atlas_sourced": int(atlas_n or 0),
+                    "atlas_max_source": int(atlas_mx or 0),
+                },
+                elapsed_s=time.time() - t0,
+            )
+
+        # Prefer bulk path for full catch-up; delta/limit use row importer
+        use_bulk = since_id is None and not delta and limit is None
+        if use_bulk:
+            from _import_minerva_stmove_bulk import main as bulk_main
+
+            code = bulk_main([])
+            if code != 0:
+                return SliceResult(
+                    name=name,
+                    ok=False,
+                    error=f"bulk exit {code}",
+                    elapsed_s=time.time() - t0,
+                )
+            cn = atlas_connect()
+            cur = cn.cursor()
+            cur.execute("SELECT COUNT(*) FROM stock_movements")
+            total = cur.fetchone()[0]
+            cur.execute(
+                "SELECT COUNT(*) FROM stock_movements WHERE source_item_id IS NOT NULL"
+            )
+            sourced = cur.fetchone()[0]
+            cur.close()
+            cn.close()
+            return SliceResult(
+                name=name,
+                ok=True,
+                stats={"mode": "bulk", "movements_total": total, "sourced": sourced},
+                elapsed_s=time.time() - t0,
+            )
+
+        stats = import_stmove(
+            dry_run=False,
+            delta=delta,
+            since_id=since_id,
+            limit=limit,
+            skip_docs=False,
+        )
+        return SliceResult(name=name, ok=True, stats=stats, elapsed_s=time.time() - t0)
     except Exception as e:
         return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
 
@@ -1339,13 +1532,14 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
 # ─── CLI ───────────────────────────────────────────────────────────────────
 
 
-SLICES = ("masters", "stock", "movements", "docs")
+SLICES = ("masters", "stock", "stock_moves", "movements", "docs")
 
 
 def parse_slices(raw: str) -> list[str]:
     raw = (raw or "all").strip().lower()
     if raw in ("all", "*"):
-        return list(SLICES)
+        # stock_moves is opt-in (large); default all keeps prior behaviour
+        return ["masters", "stock", "movements", "docs"]
     parts = [p.strip() for p in raw.split(",") if p.strip()]
     bad = [p for p in parts if p not in SLICES]
     if bad:
@@ -1360,12 +1554,26 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--slice",
         default="all",
-        help="Comma list: masters,stock,movements,docs or all (default all)",
+        help="Comma list: masters,stock,stock_moves,movements,docs or all (default all)",
     )
-    ap.add_argument("--since-id", type=int, default=None, help="Override SACCOUNT ID watermark")
+    ap.add_argument(
+        "--since-id",
+        type=int,
+        default=None,
+        help="Override SACCOUNT / STMOVE ID watermark",
+    )
     ap.add_argument("--dry-run", action="store_true", help="Read + plan only; no ATLAS writes / state update")
-    ap.add_argument("--sites", action="store_true", help="Also upsert DETSTOCK → stock_item_sites")
-    ap.add_argument("--limit", type=int, default=None, help="Cap rows/groups (movements/docs) for smoke tests")
+    ap.add_argument(
+        "--sites",
+        action="store_true",
+        help="With stock slice: upsert SITES → stock_item_sites + warehouse names",
+    )
+    ap.add_argument(
+        "--delta",
+        action="store_true",
+        help="With stock_moves: only STMOVE.ID2 > ATLAS max source_item_id",
+    )
+    ap.add_argument("--limit", type=int, default=None, help="Cap rows/groups (movements/docs/stock_moves) for smoke tests")
     ap.add_argument("--status", action="store_true", help="Print watermarks/counts and exit")
     args = ap.parse_args(argv)
 
@@ -1390,6 +1598,11 @@ def main(argv: list[str] | None = None) -> int:
     if "stock" in slices:
         log("--- stock ---")
         results.append(run_stock(args.dry_run, include_sites=args.sites))
+    if "stock_moves" in slices:
+        log("--- stock_moves ---")
+        results.append(
+            run_stock_moves(args.dry_run, args.since_id, args.delta, args.limit)
+        )
     if "movements" in slices:
         log("--- movements ---")
         results.append(run_movements(args.dry_run, args.since_id, state, args.limit))
