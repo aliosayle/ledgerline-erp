@@ -80,7 +80,8 @@ function dual(a: ReactNode, b?: ReactNode) {
 /** Minerva-like JE line columns (chooser + `je_line_columns` pref). */
 const DEFAULT_COL_VISIBLE: Record<string, boolean> = {
   accountId: true,
-  accountName: true,
+  /** Name is already in Acc # display — hidden by default, still chooser-toggleable. */
+  accountName: false,
   currencyCode: true,
   note: true,
   refNo: false,
@@ -99,6 +100,41 @@ const DEFAULT_COL_VISIBLE: Record<string, boolean> = {
   lineDate: false,
   amount2: false,
 };
+
+function isJeColumnChooserOpen(grid: { getView?: (name: string) => any } | null | undefined): boolean {
+  try {
+    const view = grid?.getView?.('columnChooserView');
+    const popup = view?._popup || view?.option?.('overlay');
+    if (popup?.option) return Boolean(popup.option('visible'));
+    if (typeof view?.isVisible === 'function') return Boolean(view.isVisible());
+  } catch {
+    /* fall through */
+  }
+  try {
+    return Boolean(
+      document.querySelector(
+        '.dx-datagrid-column-chooser.dx-overlay-wrapper:not(.dx-state-invisible), .dx-datagrid-column-chooser .dx-overlay-content:not(.dx-state-invisible)'
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+function readJeColumnVisibility(grid: {
+  columnOption: (field: string, opt: string) => unknown;
+}): Record<string, boolean> {
+  const next = { ...DEFAULT_COL_VISIBLE };
+  for (const key of Object.keys(DEFAULT_COL_VISIBLE)) {
+    try {
+      const vis = grid.columnOption(key, 'visible');
+      if (typeof vis === 'boolean') next[key] = vis;
+    } catch {
+      /* skip unknown / unbound fields */
+    }
+  }
+  return next;
+}
 
 type JeLine = {
   lineNo: number;
@@ -403,6 +439,10 @@ export function JournalsPage({
   currenciesRef.current = currencies;
   const accountCacheRef = useRef(new Map<string, Account>());
   const colSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const colVisibleRef = useRef<Record<string, boolean>>({ ...DEFAULT_COL_VISIBLE });
+  /** Keep DX select-mode chooser open across React column remounts after a toggle. */
+  const chooserKeepOpenRef = useRef(false);
+  const chooserReopenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const jobStore = useMemo(() => lookupStore('jobs'), []);
   const contactStore = useMemo(() => lookupStore('contacts'), []);
@@ -692,24 +732,88 @@ export function JournalsPage({
   const loadColumnPrefs = useCallback(async () => {
     try {
       const res = await apiService.getUserPreference(PREF_JE_COLUMNS);
-      const visible = (res.data?.value as any)?.visible;
+      const raw = res.data?.value as { visible?: Record<string, boolean> } | Record<string, boolean> | null;
+      const visible =
+        raw && typeof raw === 'object' && (raw as { visible?: unknown }).visible
+          ? (raw as { visible: Record<string, boolean> }).visible
+          : raw && typeof raw === 'object'
+            ? (raw as Record<string, boolean>)
+            : null;
       if (visible && typeof visible === 'object') {
-        setColVisible({ ...DEFAULT_COL_VISIBLE, ...visible });
+        const merged = { ...DEFAULT_COL_VISIBLE, ...visible };
+        colVisibleRef.current = merged;
+        setColVisible(merged);
+      } else {
+        colVisibleRef.current = { ...DEFAULT_COL_VISIBLE };
       }
     } catch {
-      /* defaults */
+      colVisibleRef.current = { ...DEFAULT_COL_VISIBLE };
     } finally {
       setColsReady(true);
     }
   }, []);
 
   const persistColumnPrefs = useCallback((next: Record<string, boolean>) => {
+    colVisibleRef.current = next;
     if (colSaveTimer.current) clearTimeout(colSaveTimer.current);
     colSaveTimer.current = setTimeout(() => {
-      void apiService.setUserPreference(PREF_JE_COLUMNS, { visible: next }).catch(() => {
+      const payload = { visible: { ...colVisibleRef.current } };
+      void apiService.setUserPreference(PREF_JE_COLUMNS, payload).catch(() => {
         /* non-blocking */
       });
-    }, 400);
+    }, 300);
+  }, []);
+
+  const reopenColumnChooserIfNeeded = useCallback((grid: { showColumnChooser?: () => void } | null | undefined) => {
+    if (!chooserKeepOpenRef.current || !grid?.showColumnChooser) return;
+    if (chooserReopenTimer.current) clearTimeout(chooserReopenTimer.current);
+    // React remount from controlled `visible` closes DX chooser; reopen after paint.
+    chooserReopenTimer.current = setTimeout(() => {
+      if (!chooserKeepOpenRef.current) return;
+      try {
+        grid.showColumnChooser?.();
+      } catch {
+        /* ignore */
+      }
+    }, 30);
+  }, []);
+
+  useEffect(() => {
+    const clearKeepOpenIfClosed = () => {
+      window.setTimeout(() => {
+        const grid = linesGridRef.current?.instance();
+        if (!isJeColumnChooserOpen(grid)) chooserKeepOpenRef.current = false;
+      }, 80);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') clearKeepOpenIfClosed();
+    };
+    const onPointer = (ev: Event) => {
+      const t = ev.target as HTMLElement | null;
+      if (!t || !chooserKeepOpenRef.current) return;
+      if (
+        t.closest(
+          '.dx-datagrid-column-chooser .dx-closebutton, .dx-datagrid-column-chooser .dx-popup-cancel, .dx-datagrid-column-chooser .dx-icon-close'
+        )
+      ) {
+        chooserKeepOpenRef.current = false;
+        return;
+      }
+      if (
+        !t.closest('.dx-datagrid-column-chooser') &&
+        !t.closest('.atlas-so-cols-btn, [title="Columns"]')
+      ) {
+        clearKeepOpenIfClosed();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onPointer, true);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onPointer, true);
+      if (chooserReopenTimer.current) clearTimeout(chooserReopenTimer.current);
+      if (colSaveTimer.current) clearTimeout(colSaveTimer.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -1068,23 +1172,18 @@ export function JournalsPage({
   const colOn = (key: string) => colVisible[key] !== false;
 
   const onLinesOptionChanged = (e: any) => {
-    if (e?.fullName?.startsWith?.('columns[') && e.name === 'columns' && e.value != null) {
-      /* DX column visibility changes also fire via columnOption */
-    }
     if (typeof e?.fullName === 'string' && e.fullName.includes('visible') && e.name === 'columns') {
       const grid = linesGridRef.current?.instance();
       if (!grid) return;
-      const next = { ...colVisible };
-      for (const key of Object.keys(DEFAULT_COL_VISIBLE)) {
-        try {
-          const vis = grid.columnOption(key, 'visible');
-          if (typeof vis === 'boolean') next[key] = vis;
-        } catch {
-          /* skip */
-        }
-      }
+      const keepOpen = chooserKeepOpenRef.current || isJeColumnChooserOpen(grid);
+      if (keepOpen) chooserKeepOpenRef.current = true;
+      const next = readJeColumnVisibility(grid);
+      colVisibleRef.current = next;
+      // Sync React controlled `visible={colOn(...)}` so remounts don't restore stale prefs.
+      // That remount closes the chooser — reopen immediately while the user is still choosing.
       setColVisible(next);
       persistColumnPrefs(next);
+      if (keepOpen) reopenColumnChooserIfNeeded(grid);
     }
   };
 
@@ -1702,6 +1801,7 @@ export function JournalsPage({
                     title: 'Add line',
                     columnsTitle: 'Columns',
                     onColumns: () => {
+                      chooserKeepOpenRef.current = true;
                       linesGridRef.current?.instance()?.showColumnChooser();
                     },
                   })

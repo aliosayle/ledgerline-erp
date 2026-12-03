@@ -35,7 +35,8 @@ export const PREF_DEFAULTS: Record<string, unknown> = {
   je_line_columns: {
     visible: {
       accountId: true,
-      accountName: true,
+      /** Name already shown in Acc # — off by default. */
+      accountName: false,
       currencyCode: true,
       note: true,
       refNo: false,
@@ -98,6 +99,21 @@ export function normalizePrefValue(prefKey: string, value: unknown): unknown {
         ? raw.hidden.map((p) => String(p).slice(0, 120)).filter(Boolean).slice(0, 48)
         : [];
       return { order, hidden };
+    }
+    case 'je_line_columns': {
+      const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+      const src =
+        raw.visible && typeof raw.visible === 'object'
+          ? (raw.visible as Record<string, unknown>)
+          : (raw as Record<string, unknown>);
+      const defaults =
+        ((PREF_DEFAULTS.je_line_columns as { visible?: Record<string, boolean> })?.visible) || {};
+      const visible: Record<string, boolean> = { ...defaults };
+      for (const [k, v] of Object.entries(src)) {
+        if (k === 'visible') continue;
+        if (typeof v === 'boolean') visible[k] = v;
+      }
+      return { visible };
     }
     default:
       return value;
