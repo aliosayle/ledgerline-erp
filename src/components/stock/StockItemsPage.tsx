@@ -98,6 +98,31 @@ export function StockItemsPage() {
   const subcategoriesRef = useRef(subcategories);
   itemCategoriesRef.current = itemCategories;
   subcategoriesRef.current = subcategories;
+  /** Warm masters cache — avoid setState (and 965-row Lookup remount) while the edit popup opens. */
+  const mastersLoadedAtRef = useRef(0);
+  const mastersInflightRef = useRef<Promise<{
+    cats: { id: string; code?: string | null; name: string }[];
+    subs: {
+      id: string;
+      categoryId: string;
+      categoryName?: string | null;
+      code?: string | null;
+      name: string;
+    }[];
+  }> | null>(null);
+  const MASTERS_TTL_MS = 120_000;
+
+  const sameIdList = (
+    a: { id: string }[] | null | undefined,
+    b: { id: string }[] | null | undefined
+  ) => {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i]?.id !== b[i]?.id) return false;
+    }
+    return true;
+  };
   const [tab, setTab] = useState<StockTab>('list');
   const [selected, setSelected] = useState<StockItem | null>(null);
   const [movements, setMovements] = useState<any[]>([]);
@@ -133,28 +158,52 @@ export function StockItemsPage() {
     }
   }, []);
 
-  const loadCategoryMasters = useCallback(async () => {
-    try {
-      const [cats, subs] = await Promise.all([
-        apiService.getCategories({ kind: 'item', activeOnly: true }),
-        apiService.getSubcategories({ activeOnly: true }),
-      ]);
-      setItemCategories(cats.data || []);
-      setSubcategories(subs.data || []);
-      return {
-        cats: (cats.data || []) as { id: string; code?: string | null; name: string }[],
-        subs: (subs.data || []) as {
+  const loadCategoryMasters = useCallback(async (opts?: { force?: boolean }) => {
+    const warm =
+      !opts?.force &&
+      itemCategoriesRef.current.length > 0 &&
+      Date.now() - mastersLoadedAtRef.current < MASTERS_TTL_MS;
+    if (warm) {
+      return { cats: itemCategoriesRef.current, subs: subcategoriesRef.current };
+    }
+    if (mastersInflightRef.current) return mastersInflightRef.current;
+
+    const run = (async () => {
+      try {
+        const [cats, subs] = await Promise.all([
+          apiService.getCategories({ kind: 'item', activeOnly: true }),
+          apiService.getSubcategories({ activeOnly: true }),
+        ]);
+        const nextCats = (cats.data || []) as {
+          id: string;
+          code?: string | null;
+          name: string;
+        }[];
+        const nextSubs = (subs.data || []) as {
           id: string;
           categoryId: string;
           categoryName?: string | null;
           code?: string | null;
           name: string;
-        }[],
-      };
-    } catch (e: any) {
-      toast.error(e.message || 'Failed to load categories');
-      return { cats: itemCategoriesRef.current, subs: subcategoriesRef.current };
-    }
+        }[];
+        // Skip setState when lists are unchanged — prevents DataGrid Lookup remount jank.
+        if (!sameIdList(itemCategoriesRef.current, nextCats)) {
+          setItemCategories(nextCats);
+        }
+        if (!sameIdList(subcategoriesRef.current, nextSubs)) {
+          setSubcategories(nextSubs);
+        }
+        mastersLoadedAtRef.current = Date.now();
+        return { cats: nextCats, subs: nextSubs };
+      } catch (e: any) {
+        toast.error(e.message || 'Failed to load categories');
+        return { cats: itemCategoriesRef.current, subs: subcategoriesRef.current };
+      } finally {
+        mastersInflightRef.current = null;
+      }
+    })();
+    mastersInflightRef.current = run;
+    return run;
   }, []);
 
   const loadMovements = useCallback(async (itemCode: string) => {
@@ -227,42 +276,38 @@ export function StockItemsPage() {
     void loadCategoryMasters();
   }, [load, loadCategoryMasters]);
 
+  // Stable editorOptions — dataSource is applied in onEditorPreparing from refs.
+  // Changing these objects on every masters fetch remounts the 47-field popup.
   const categoryEditorOptions = useMemo(
     () => ({
-      dataSource: itemCategories,
+      dataSource: [] as { id: string; code?: string | null; name: string }[],
       valueExpr: 'id',
       displayExpr: 'name',
       searchEnabled: true,
       searchExpr: ['name', 'code'],
       showClearButton: true,
       placeholder: '',
-      onFocusIn: () => {
-        void loadCategoryMasters();
-      },
-      onOpened: () => {
-        void loadCategoryMasters();
-      },
     }),
-    [itemCategories, loadCategoryMasters]
+    []
   );
 
   const subcategoryEditorOptions = useMemo(
     () => ({
-      dataSource: subcategories,
+      dataSource: [] as {
+        id: string;
+        categoryId: string;
+        categoryName?: string | null;
+        code?: string | null;
+        name: string;
+      }[],
       valueExpr: 'id',
       displayExpr: 'name',
       searchEnabled: true,
       searchExpr: ['name', 'code', 'categoryName'],
       showClearButton: true,
       placeholder: '',
-      onFocusIn: () => {
-        void loadCategoryMasters();
-      },
-      onOpened: () => {
-        void loadCategoryMasters();
-      },
     }),
-    [subcategories, loadCategoryMasters]
+    []
   );
 
   useEffect(
@@ -454,7 +499,10 @@ export function StockItemsPage() {
               }
             }}
             onEditingStart={() => {
-              void loadCategoryMasters();
+              // Use warm cache for snappy open; soft-refresh after paint if TTL expired.
+              window.setTimeout(() => {
+                void loadCategoryMasters();
+              }, 0);
             }}
             onInitNewRow={(e) => {
               e.data.isActive = true;
@@ -464,7 +512,9 @@ export function StockItemsPage() {
               e.data.orderQty = 0;
               e.data.bQty = 0;
               e.data.pack = 1;
-              void loadCategoryMasters();
+              window.setTimeout(() => {
+                void loadCategoryMasters();
+              }, 0);
             }}
             onEditorPreparing={(e) => {
               if (e.parentType !== 'dataRow' && e.parentType !== 'form') return;
@@ -479,10 +529,8 @@ export function StockItemsPage() {
                   searchExpr: ['name', 'code'],
                   showClearButton: true,
                   placeholder: '',
-                  onFocusIn: () => {
-                    void loadCategoryMasters();
-                  },
                   onOpened: () => {
+                    // Dropdown open only — refresh list into this editor without grid remount.
                     void loadCategoryMasters().then((res) => {
                       if (!e.editorElement || !res?.cats) return;
                       const inst = SelectBox.getInstance(e.editorElement) as
@@ -508,9 +556,6 @@ export function StockItemsPage() {
                   searchExpr: ['name', 'code'],
                   showClearButton: true,
                   placeholder: '',
-                  onFocusIn: () => {
-                    void loadCategoryMasters();
-                  },
                   onOpened: () => {
                     void loadCategoryMasters().then((res) => {
                       const parentId = String(e.row?.data?.categoryId || '').trim();
@@ -577,12 +622,14 @@ export function StockItemsPage() {
                 maxHeight="92vh"
                 dragEnabled
                 showCloseButton
-                wrapperAttr={{ class: 'ledgerline-stock-item-popup' }}
+                animation={null}
+                wrapperAttr={{ class: 'ledgerline-stock-item-popup atlas-stock-item-form' }}
               />
               <Form
                 colCount={2}
                 labelLocation="left"
                 labelMode="outside"
+                showRequiredMark
                 showColonAfterLabel={false}
                 alignItemLabels
                 minColWidth={260}

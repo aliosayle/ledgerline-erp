@@ -325,12 +325,54 @@ body {
   gap: 0 !important;
 }
 
-/* ATLAS Stock Item form — dense Identity + List prices (no scroll for main fields) */
+/* ATLAS Stock Item form — same chrome as Account popup (ink title, dense groups). */
 .ledgerline-stock-item-popup.dx-overlay-wrapper .dx-popup-content,
 .ledgerline-stock-item-popup .dx-popup-content {
   padding: 4px 8px 2px !important;
   min-width: 880px;
+  max-height: none !important;
+  overflow: visible !important;
   background: #f4f6f8;
+}
+.ledgerline-stock-item-popup .dx-scrollable,
+.ledgerline-stock-item-popup .dx-scrollable-wrapper,
+.ledgerline-stock-item-popup .dx-scrollable-container,
+.ledgerline-stock-item-popup .dx-scrollview-content {
+  overflow: visible !important;
+  max-height: none !important;
+  height: auto !important;
+}
+.ledgerline-stock-item-popup .dx-scrollbar-vertical,
+.ledgerline-stock-item-popup .dx-scrollable-scroll {
+  display: none !important;
+}
+.ledgerline-stock-item-popup .dx-popup-title {
+  background: #141820 !important;
+  color: #f4f6f8 !important;
+  font-family: 'Archivo', system-ui, sans-serif;
+  font-size: 12px !important;
+  font-weight: 600;
+  padding: 5px 10px !important;
+  min-height: 0 !important;
+  border-bottom: 1px solid #2a3340;
+}
+.ledgerline-stock-item-popup .dx-popup-title .dx-closebutton,
+.ledgerline-stock-item-popup .dx-popup-title .dx-closebutton .dx-button-content,
+.ledgerline-stock-item-popup .dx-popup-title .dx-toolbar-button .dx-button {
+  color: #f4f6f8 !important;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+.ledgerline-stock-item-popup .dx-popup-title .dx-closebutton .dx-icon,
+.ledgerline-stock-item-popup .dx-popup-title .dx-closebutton .dx-icon-close,
+.ledgerline-stock-item-popup .dx-popup-title .dx-icon-close::before,
+.ledgerline-stock-item-popup .dx-popup-title .dx-closebutton .dx-icon::before {
+  color: #f4f6f8 !important;
+  opacity: 1 !important;
+}
+.ledgerline-stock-item-popup .dx-popup-title .dx-closebutton:hover,
+.ledgerline-stock-item-popup .dx-popup-title .dx-closebutton.dx-state-hover {
+  background: rgba(255, 255, 255, 0.12) !important;
 }
 .ledgerline-stock-item-popup .dx-form-group-content,
 .ledgerline-stock-item-popup .dx-layout-manager,
@@ -434,6 +476,14 @@ body {
   height: 14px;
   margin: 0;
 }
+.ledgerline-stock-item-popup .dx-checkbox-text {
+  font-size: 11px;
+  font-weight: 600;
+  color: #141820 !important;
+  padding-left: 6px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
 .ledgerline-stock-item-popup .dx-toolbar.dx-widget {
   padding: 3px 8px !important;
   min-height: 0 !important;
@@ -442,6 +492,7 @@ body {
 }
 .ledgerline-stock-item-popup .dx-toolbar .dx-button {
   height: 26px !important;
+  border-radius: 2px !important;
 }
 .ledgerline-stock-item-popup .dx-form .dx-box-flex {
   gap: 0 !important;
