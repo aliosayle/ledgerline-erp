@@ -863,6 +863,8 @@ export function JournalsPage({
   const linesArrowOpts = {
     isPosted: posted,
     leftmostDataField: 'accountId',
+    // Enter opens these SelectBox/lookup columns (also auto-detected via atlasLinesNav).
+    lookupDataFields: ['accountId', 'currencyCode', 'job', 'department', 'contact'],
     onAppend: appendLine,
   };
 

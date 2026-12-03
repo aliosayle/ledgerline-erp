@@ -1,15 +1,13 @@
 /**
  * Shared ATLAS document line-grid keyboard navigation (Sales Order / JE / stock / vouchers).
  *
- * Fresh rewrite — not an incremental patch of the old hop/caret spaghetti.
- *
- * Keys:
- * - Tab / Shift+Tab → next / previous editable cell; wraps to next/prev row;
- *   Tab on last cell of last row appends (same as ArrowDown).
- * - ← / → → same row only; leave lookup/number (or text at caret edge) for neighbor.
+ * Production Excel/ERP behavior:
+ * - Tab / Shift+Tab → next / previous editable cell; wraps rows; Tab on last appends.
+ * - ← / → → same row only; leave lookup/number (or text at caret edge / full selection).
  * - ↑ / ↓ → same column; ↓ on last row appends and focuses leftmostDataField.
- * - Enter on lookup → open list (non-lookup Enter left to DX column moveFocus).
- * - Number + lookup cells select-all on focus so typing replaces.
+ * - Enter on SelectBox/lookup → open list (never moveFocus / never append).
+ * - Arrow/Tab land once — no BODY flash, no bounce to a neighbor then snap-back.
+ * - Number + lookup select-on-focus; timers cancel on first key so DX isn't fought.
  */
 import type { DataGridTypes } from 'devextreme-react/data-grid';
 import type dxDataGrid from 'devextreme/ui/data_grid';
@@ -23,8 +21,9 @@ export type LinesArrowOpts = {
   leftmostDataField: string;
   /**
    * Columns where Enter opens the lookup dropdown.
-   * Defaults to `[leftmostDataField]`.
-   * (Arrow Down never opens the list — it moves / appends a row.)
+   * Defaults to `[leftmostDataField]`. Auto-augmented with columns that use
+   * DX Lookup / dxSelectBox (Cur, Job, Depart, Contact, etc.).
+   * Arrow Down never opens the list — it moves / appends a row.
    */
   lookupDataFields?: string[];
   /** @deprecated use lookupDataFields */
@@ -50,17 +49,68 @@ let activeLinesGrid: dxDataGrid | null = null;
 let activeLinesOpts: LinesArrowOpts | null = null;
 let documentKeyBound = false;
 const gridKeyBound = new WeakSet<object>();
+/** Lookup fields discovered from editor preparing / column.lookup. */
+const discoveredLookups = new WeakMap<object, Set<string>>();
 const HOP_CHAIN_MS = 280;
+/** Cancelable arrival / select-on-focus timers — cleared on nav bump or typing. */
+let caretTimerIds: number[] = [];
 
-function lookupFields(opts: LinesArrowOpts): string[] {
+function configuredLookupFields(opts: LinesArrowOpts): string[] {
   if (opts.lookupDataFields?.length) return opts.lookupDataFields;
   if (opts.dropdownDataFields?.length) return opts.dropdownDataFields;
   return [opts.leftmostDataField];
 }
 
+function noteLookupField(grid: dxDataGrid, field: string) {
+  if (!field) return;
+  const key = grid as unknown as object;
+  let set = discoveredLookups.get(key);
+  if (!set) {
+    set = new Set();
+    discoveredLookups.set(key, set);
+  }
+  set.add(field);
+}
+
+function columnHasLookup(grid: dxDataGrid, field: string): boolean {
+  if (!field) return false;
+  try {
+    const cols = (grid.getVisibleColumns() || []) as any[];
+    const col = cols.find((c) => c?.dataField === field);
+    if (col?.lookup) return true;
+    // Hidden columns (still editable via chooser) aren't always in visible set.
+    const all = (grid.getColumns?.() || cols) as any[];
+    return !!all.find((c) => c?.dataField === field && c?.lookup);
+  } catch {
+    return false;
+  }
+}
+
+function isLookupField(grid: dxDataGrid, field: string | number | null | undefined, opts: LinesArrowOpts): boolean {
+  const f = String(field || '');
+  if (!f) return false;
+  if (configuredLookupFields(opts).includes(f)) return true;
+  if (discoveredLookups.get(grid as unknown as object)?.has(f)) return true;
+  if (columnHasLookup(grid, f)) {
+    noteLookupField(grid, f);
+    return true;
+  }
+  return false;
+}
+
 function bumpNavGen(): number {
+  clearCaretTimers();
   navGen += 1;
   return navGen;
+}
+
+function clearCaretTimers() {
+  for (const id of caretTimerIds) window.clearTimeout(id);
+  caretTimerIds = [];
+}
+
+function scheduleCaret(fn: () => void, ms: number) {
+  caretTimerIds.push(window.setTimeout(fn, ms));
 }
 
 function setSyncNav(row: number, field: string, hopDir: -1 | 1 | null, gen = navGen) {
@@ -78,6 +128,8 @@ function hopArmed(direction: -1 | 1): boolean {
 }
 
 function stopKey(args: any) {
+  const ev = args?.event as (KeyboardEvent & { __atlasArrowHandled?: boolean }) | undefined;
+  if (ev) ev.__atlasArrowHandled = true;
   args?.event?.preventDefault?.();
   args?.event?.stopPropagation?.();
   args?.event?.stopImmediatePropagation?.();
@@ -216,10 +268,8 @@ function placeCaretInInput(input: HTMLInputElement | null | undefined, mode: Car
 
 function placeEditorCaret(editor: any, mode: CaretMode, element?: HTMLElement | null) {
   const run = () => placeCaretInInput(resolveEditorInput(editor, element), mode);
-  if (!run()) requestAnimationFrame(() => run());
-  window.setTimeout(run, 0);
-  window.setTimeout(run, 40);
-  window.setTimeout(run, 120);
+  run();
+  requestAnimationFrame(() => run());
 }
 
 function selectEditorContents(editor: any, element?: HTMLElement | null) {
@@ -311,9 +361,12 @@ function openLookupInCell(grid: dxDataGrid, rowIndex: number, dataField: string)
     }
     return false;
   };
-  requestAnimationFrame(() => {
-    if (!tryOpen()) requestAnimationFrame(() => tryOpen());
-  });
+  // Sync first — avoids Enter→moveFocus race — then one rAF retry if editor not ready.
+  if (!tryOpen()) {
+    requestAnimationFrame(() => {
+      if (!tryOpen()) requestAnimationFrame(() => tryOpen());
+    });
+  }
 }
 
 function focusRowsEditorInput(
@@ -326,13 +379,17 @@ function focusRowsEditorInput(
     if (!cell?.closest?.('.dx-datagrid-rowsview')) return false;
     const input = cell.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null;
     if (!input) return false;
-    input.focus();
+    if (document.activeElement !== input) input.focus({ preventScroll: true } as FocusOptions);
     return document.activeElement === input;
   } catch {
     return false;
   }
 }
 
+/**
+ * Land on a cell once. Never grid.focus(td) — that flashes a non-editor cell.
+ * Only retry when the target row is not mounted yet (append) or editor input missing.
+ */
 function focusEditCell(
   grid: dxDataGrid,
   rowIndex: number,
@@ -341,32 +398,27 @@ function focusEditCell(
   retries = 0
 ) {
   if (gen !== navGen) return;
-  const run = () => {
-    if (gen !== navGen) return;
-    const rows = dataRowCount(grid);
-    if (rowIndex >= rows && retries < 8) {
-      window.setTimeout(() => focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1), 30);
-      return;
+  const rows = dataRowCount(grid);
+  if (rowIndex >= rows) {
+    if (retries < 10) {
+      scheduleCaret(() => focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1), 30);
     }
-    try {
-      grid.editCell(rowIndex, dataFieldOrCol as any);
-    } catch {
-      if (retries < 8) {
-        window.setTimeout(() => focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1), 30);
-      }
-      return;
+    return;
+  }
+  try {
+    grid.editCell(rowIndex, dataFieldOrCol as any);
+  } catch {
+    if (retries < 6) {
+      scheduleCaret(() => focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1), 30);
     }
-    focusRowsEditorInput(grid, rowIndex, dataFieldOrCol);
-    if (retries < 4) {
-      window.setTimeout(() => {
-        if (gen !== navGen) return;
-        if (!focusRowsEditorInput(grid, rowIndex, dataFieldOrCol)) {
-          focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1);
-        }
-      }, 30);
-    }
-  };
-  requestAnimationFrame(run);
+    return;
+  }
+  if (!focusRowsEditorInput(grid, rowIndex, dataFieldOrCol) && retries < 2) {
+    scheduleCaret(() => {
+      if (gen !== navGen) return;
+      focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1);
+    }, 16);
+  }
 }
 
 function editorInstanceInCell(grid: dxDataGrid, rowIndex: number, dataField: string): any | null {
@@ -448,29 +500,13 @@ function flushEditorValueToGrid(
   }
 }
 
-function closeEditCellSaving(
-  grid: dxDataGrid,
-  editor?: any | null,
-  dataField?: string | null,
-  rowIndex?: number | null
-) {
-  if (editor && dataField != null && rowIndex != null && rowIndex >= 0) {
-    flushEditorValueToGrid(grid, editor, dataField, rowIndex);
-  }
-  try {
-    grid.closeEditCell();
-  } catch {
-    /* ignore */
-  }
-}
-
 function caretModeForArrival(
   grid: dxDataGrid,
   opts: LinesArrowOpts,
   field: string | number,
   direction: -1 | 1
 ): CaretMode {
-  const isLookup = lookupFields(opts).includes(String(field));
+  const isLookup = isLookupField(grid, field, opts);
   const isNumber = isNumberDataField(grid, field);
   if (isLookup || isNumber) return 'select';
   return direction === -1 ? 'end' : 'start';
@@ -490,14 +526,18 @@ function applyArrivalCaret(
     focusRowsEditorInput(grid, rowIndex, field);
     placeCaretInInput(rowsViewInput(), caretMode);
   };
-  for (const ms of [0, 16, 40, 90, 160]) {
-    window.setTimeout(apply, ms);
-  }
-  window.setTimeout(() => {
+  apply();
+  requestAnimationFrame(apply);
+  // One short delayed paint for NumberBox — not a retry storm.
+  scheduleCaret(apply, 40);
+  scheduleCaret(() => {
     if (gen === navGen && pendingCaretMode === caretMode) pendingCaretMode = null;
   }, HOP_CHAIN_MS);
 }
 
+/**
+ * Switch cells without closeEditCell when possible — avoids BODY/neighbor flash.
+ */
 function moveToCell(
   grid: dxDataGrid,
   opts: LinesArrowOpts,
@@ -509,7 +549,7 @@ function moveToCell(
   editor: any | null | undefined
 ): boolean {
   const selects =
-    lookupFields(opts).includes(String(field)) || isNumberDataField(grid, field);
+    isLookupField(grid, field, opts) || isNumberDataField(grid, field);
   const caretMode: CaretMode =
     direction == null
       ? selects
@@ -523,22 +563,29 @@ function moveToCell(
 
   if (fromField != null && fromRow != null && fromRow >= 0) {
     const editorToFlush = editor || editorInstanceInCell(grid, fromRow, fromField);
-    if (editorToFlush) flushEditorValueToGrid(grid, editorToFlush, fromField, fromRow);
+    if (editorToFlush) {
+      closeEditorDropdown(editorToFlush);
+      flushEditorValueToGrid(grid, editorToFlush, fromField, fromRow);
+    }
   }
 
+  // Direct editCell switch (no closeEditCell / no focus(td)) — one land, no bounce.
   try {
     grid.editCell(rowIndex, field as any);
   } catch {
-    /* retry via focusEditCell */
+    /* append path retries via focusEditCell */
   }
-  focusRowsEditorInput(grid, rowIndex, field);
-  focusEditCell(grid, rowIndex, field, gen);
+  const landed = focusRowsEditorInput(grid, rowIndex, field);
+  if (!landed) {
+    focusEditCell(grid, rowIndex, field, gen);
+  }
   applyArrivalCaret(grid, rowIndex, field, caretMode, gen);
   return true;
 }
 
 /**
- * Arrow Up/Down (and Enter-as-down): same column, or append + leftmost.
+ * Arrow Up/Down: same column, or append + leftmost.
+ * Flush then editCell — do not closeEditCell (that flashes through body).
  */
 export function navigateLinesArrow(
   grid: dxDataGrid,
@@ -562,19 +609,22 @@ export function navigateLinesArrow(
     activeDataField || (pos ? columnField(grid, pos.columnIndex) : '') || opts.leftmostDataField;
   const targetField = field || opts.leftmostDataField;
 
+  if (editor) closeEditorDropdown(editor);
+  if (editor && field) flushEditorValueToGrid(grid, editor, field, rowIndex);
+  else if (field) {
+    const ed = editorInstanceInCell(grid, rowIndex, String(field));
+    if (ed) flushEditorValueToGrid(grid, ed, String(field), rowIndex);
+  }
+
   if (key === 'ArrowUp') {
     if (rowIndex <= 0) return false;
-    closeEditCellSaving(grid, editor, field, rowIndex);
-    return moveToCell(grid, opts, rowIndex - 1, targetField, null, null, null, null);
+    return moveToCell(grid, opts, rowIndex - 1, targetField, null, rowIndex, field, null);
   }
 
-  // ArrowDown — same column below, or append + leftmost
   if (rowIndex < rows - 1) {
-    closeEditCellSaving(grid, editor, field, rowIndex);
-    return moveToCell(grid, opts, rowIndex + 1, targetField, null, null, null, null);
+    return moveToCell(grid, opts, rowIndex + 1, targetField, null, rowIndex, field, null);
   }
 
-  closeEditCellSaving(grid, editor, field, rowIndex);
   const newIndex = opts.onAppend();
   return moveToCell(grid, opts, newIndex, opts.leftmostDataField, null, null, null, null);
 }
@@ -638,30 +688,25 @@ export function navigateLinesHorizontal(
 
   const rows = dataRowCount(grid);
   if (direction === 1) {
-    // Last cell → next row first, or append
     if (rowIndex < rows - 1) {
       if (editorToFlush) flushEditorValueToGrid(grid, editorToFlush, fromField, rowIndex);
-      closeEditCellSaving(grid);
-      return moveToCell(grid, opts, rowIndex + 1, fields[0], 1, null, null, null);
+      return moveToCell(grid, opts, rowIndex + 1, fields[0], 1, rowIndex, fromField, null);
     }
     if (editorToFlush) flushEditorValueToGrid(grid, editorToFlush, fromField, rowIndex);
-    closeEditCellSaving(grid);
     const newIndex = opts.onAppend();
     return moveToCell(grid, opts, newIndex, opts.leftmostDataField, 1, null, null, null);
   }
 
-  // First cell → previous row last
   if (rowIndex <= 0) return false;
   if (editorToFlush) flushEditorValueToGrid(grid, editorToFlush, fromField, rowIndex);
-  closeEditCellSaving(grid);
   return moveToCell(
     grid,
     opts,
     rowIndex - 1,
     fields[fields.length - 1],
     -1,
-    null,
-    null,
+    rowIndex,
+    fromField,
     null
   );
 }
@@ -688,12 +733,16 @@ function handleGlobalLinesKey(ev: KeyboardEvent) {
   const opts = activeLinesOpts;
   if (!grid || !opts || opts.isPosted) return;
   if (!syncNav) return;
-  if (isLookupListVisible()) return;
 
   const key = ev.key;
   if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Tab') return;
 
+  // Tab always leaves an open lookup (Excel/ERP). Don't let the popup steal Tab.
   if (key === 'Tab') {
+    if (isLookupListVisible()) {
+      const ed = editorInstanceInCell(grid, syncNav.row, syncNav.field);
+      if (ed) closeEditorDropdown(ed);
+    }
     (ev as any).__atlasArrowHandled = true;
     const dir: -1 | 1 = ev.shiftKey ? -1 : 1;
     if (
@@ -706,10 +755,12 @@ function handleGlobalLinesKey(ev: KeyboardEvent) {
     return;
   }
 
+  if (isLookupListVisible()) return;
+
   const input = rowsViewInput();
   const focusInRowsInput = !!(input && document.activeElement === input);
   const field = syncNav.field || opts.leftmostDataField;
-  const isLookup = lookupFields(opts).includes(String(field));
+  const isLookup = isLookupField(grid, field, opts);
   const leave = shouldLeaveHorizontally(key as 'ArrowLeft' | 'ArrowRight', isLookup, input);
   if (focusInRowsInput && !leave) return;
 
@@ -746,19 +797,25 @@ export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesAr
   const grid = e.component as dxDataGrid;
   ensureGridKeyCapture(grid, opts);
 
+  if ((e.event as any)?.__atlasArrowHandled) return;
+
   if (key === 'Tab') {
-    if (isLookupListVisible()) return;
     const pos = focusedCellPos(grid);
     const row = activeEditRowIndex(grid, syncNav?.row ?? pos?.rowIndex);
     const field =
       (syncNav && syncNav.row === row ? syncNav.field : null) ||
       (pos ? columnField(grid, pos.columnIndex) : '') ||
       opts.leftmostDataField;
+    if (isLookupListVisible() && field) {
+      const ed = editorInstanceInCell(grid, row, String(field));
+      if (ed) closeEditorDropdown(ed);
+    }
     const dir: -1 | 1 = e.event?.shiftKey ? -1 : 1;
     if (navigateLinesHorizontal(grid, dir, opts, field || null, row, null, true)) {
       e.event?.preventDefault?.();
       e.event?.stopPropagation?.();
       e.event?.stopImmediatePropagation?.();
+      if (e.event) (e.event as any).__atlasArrowHandled = true;
     }
     return;
   }
@@ -768,11 +825,15 @@ export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesAr
     const pos = focusedCellPos(grid);
     if (!pos) return;
     const field = columnField(grid, pos.columnIndex);
-    if (field && lookupFields(opts).includes(field)) {
-      openLookupInCell(grid, pos.rowIndex, field);
+    const row = activeEditRowIndex(grid, syncNav?.row ?? pos.rowIndex);
+    const lookupField =
+      (syncNav && syncNav.row === row ? syncNav.field : null) || field;
+    if (lookupField && isLookupField(grid, lookupField, opts)) {
+      openLookupInCell(grid, row, lookupField);
       e.event?.preventDefault?.();
       e.event?.stopPropagation?.();
       e.event?.stopImmediatePropagation?.();
+      if (e.event) (e.event as any).__atlasArrowHandled = true;
     }
     // Non-lookup: leave to DX enterKeyAction/moveFocus (column).
     return;
@@ -787,7 +848,7 @@ export function handleLinesArrowKey(e: DataGridTypes.KeyDownEvent, opts: LinesAr
       (syncNav && syncNav.row === row ? syncNav.field : null) ||
       (pos ? columnField(grid, pos.columnIndex) : '') ||
       opts.leftmostDataField;
-    const isLookup = field !== '' && lookupFields(opts).includes(field);
+    const isLookup = field !== '' && isLookupField(grid, field, opts);
     const input = rowsViewInput();
     if (!shouldLeaveHorizontally(key, isLookup, input)) return;
     if (navigateLinesHorizontal(grid, key === 'ArrowLeft' ? -1 : 1, opts, field || null, row, null, false)) {
@@ -823,7 +884,16 @@ export function attachLinesArrowOnEditorPreparing(
   ensureGridKeyCapture(e.component as dxDataGrid, opts);
 
   const dataField = String(e.dataField || '');
-  const isLookupCol = dataField !== '' && lookupFields(opts).includes(dataField);
+  const editorIsSelect =
+    e.editorName === 'dxSelectBox' ||
+    e.editorName === 'dxLookup' ||
+    e.editorName === 'dxDropDownBox' ||
+    !!(e as any).lookup;
+  if (editorIsSelect && dataField) noteLookupField(e.component as dxDataGrid, dataField);
+
+  const isLookupCol =
+    dataField !== '' &&
+    (isLookupField(e.component as dxDataGrid, dataField, opts) || editorIsSelect);
   const isNumberCol =
     e.editorName === 'dxNumberBox' || isNumberDataField(e.component as dxDataGrid, dataField);
   const editorRowIndex =
@@ -836,7 +906,8 @@ export function attachLinesArrowOnEditorPreparing(
   const prevInit = e.editorOptions.onInitialized;
 
   const applyFocusCaret = (component: any, element?: HTMLElement | null) => {
-    closeEditorDropdown(component);
+    // Never close an already-open list here — Enter-open would lose to focusIn.
+    if (!isLookupListVisible()) closeEditorDropdown(component);
     const row = activeEditRowIndex(e.component as dxDataGrid, editorRowIndex);
     if (!syncNav || syncNav.field !== dataField || syncNav.row !== row) {
       setSyncNav(row, dataField, null, navGen);
@@ -854,7 +925,9 @@ export function attachLinesArrowOnEditorPreparing(
   };
 
   if (isLookupCol) {
+    // Enter opens the list; plain field click must not (avoids Enter toggling a just-opened list).
     e.editorOptions.openOnFieldClick = false;
+    e.editorOptions.openOnKeyDown = false;
     e.editorOptions.searchEnabled = true;
     e.editorOptions.searchTimeout = 200;
     e.editorOptions.searchMode = 'contains';
@@ -901,6 +974,9 @@ export function attachLinesArrowOnEditorPreparing(
     }
 
     if (key.length === 1 || key === 'Backspace' || key === 'Delete') {
+      // Stop select-on-focus timers so typing isn't wiped.
+      clearCaretTimers();
+      pendingCaretMode = null;
       if (syncNav) {
         syncNav.hopDir = null;
         syncNav.hopUntil = 0;
@@ -910,7 +986,6 @@ export function attachLinesArrowOnEditorPreparing(
     if (key === 'Tab') {
       const ev = args?.event as (KeyboardEvent & { __atlasArrowHandled?: boolean }) | undefined;
       if (ev?.__atlasArrowHandled) return;
-      if (ev) ev.__atlasArrowHandled = true;
       if (isLookupCol && isLookupListVisible()) closeEditorDropdown(editor);
       const fromField = syncNav && syncNav.row === liveRowIndex() ? syncNav.field : dataField;
       navigateLinesHorizontal(
@@ -929,7 +1004,6 @@ export function attachLinesArrowOnEditorPreparing(
     if (key === 'ArrowLeft' || key === 'ArrowRight') {
       const ev = args?.event as (KeyboardEvent & { __atlasArrowHandled?: boolean }) | undefined;
       if (ev?.__atlasArrowHandled) return;
-      if (ev) ev.__atlasArrowHandled = true;
 
       const input =
         (args?.event?.target as HTMLInputElement | undefined) ||
@@ -961,12 +1035,15 @@ export function attachLinesArrowOnEditorPreparing(
         stopKey(args);
         return;
       }
+      // Editor not ready — still block DX moveFocus and open via cell.
+      openLookupInCell(e.component as dxDataGrid, liveRowIndex(), dataField);
+      stopKey(args);
+      return;
     }
 
     if (key === 'ArrowDown' || key === 'ArrowUp') {
       const ev = args?.event as (KeyboardEvent & { __atlasArrowHandled?: boolean }) | undefined;
       if (ev?.__atlasArrowHandled) return;
-      if (ev) ev.__atlasArrowHandled = true;
       const handled = navigateLinesArrow(
         e.component as dxDataGrid,
         key,
@@ -993,6 +1070,14 @@ export function attachLinesArrowOnEditorPreparing(
   e.editorOptions.onInitialized = (args: any) => {
     try {
       prevInit?.(args);
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (isLookupCol) {
+        args?.component?.option?.('openOnFieldClick', false);
+        args?.component?.option?.('opened', false);
+      }
     } catch {
       /* ignore */
     }
@@ -1025,6 +1110,11 @@ export function attachLinesArrowOnEditorPreparing(
               ev.key !== 'ArrowDown' &&
               ev.key !== 'ArrowUp'
             ) {
+              // Typing cancels pending select-all so it doesn't fight the user.
+              if (ev.key.length === 1 || ev.key === 'Backspace' || ev.key === 'Delete') {
+                clearCaretTimers();
+                pendingCaretMode = null;
+              }
               return;
             }
             onEditorKeyDown({ event: ev, component: args.component, key: ev.key });
@@ -1037,9 +1127,8 @@ export function attachLinesArrowOnEditorPreparing(
               const paint = () => placeCaretInInput(input, 'select');
               paint();
               requestAnimationFrame(paint);
-              window.setTimeout(paint, 0);
-              window.setTimeout(paint, 50);
-              window.setTimeout(paint, 120);
+              // Single delayed paint — cancelled if user types.
+              scheduleCaret(paint, 30);
               return;
             }
             const mode = pendingCaretMode;
@@ -1047,9 +1136,7 @@ export function attachLinesArrowOnEditorPreparing(
             const paint = () => placeCaretInInput(input, mode);
             paint();
             requestAnimationFrame(paint);
-            window.setTimeout(paint, 0);
-            window.setTimeout(paint, 50);
-            window.setTimeout(paint, 120);
+            scheduleCaret(paint, 30);
           });
         }
       }
