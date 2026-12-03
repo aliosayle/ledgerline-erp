@@ -3,7 +3,34 @@ import { executeQuery, executeQuerySingle } from '../database/connection';
 import { toMysqlDate } from '../utils/mysqlDate';
 import { postJournal, resolveAccountByIdOrCode } from './postingService';
 import { applyStockLedger, ensureStockLedgerSchema } from './stockLedgerService';
-import { applySiteQtyDelta, ensureStockSitesSchema } from './stockSiteService';
+import { applySiteQtyDelta, ensureStockSitesSchema, resolveSiteCode } from './stockSiteService';
+
+async function normalizeDocSites(data: {
+  siteFrom?: string | null;
+  siteTo?: string | null;
+}): Promise<{ siteFrom: string | null; siteTo: string | null }> {
+  const rawFrom = data.siteFrom != null ? String(data.siteFrom).trim() : '';
+  const rawTo = data.siteTo != null ? String(data.siteTo).trim() : '';
+  let siteFrom: string | null = null;
+  let siteTo: string | null = null;
+  if (rawFrom) {
+    siteFrom = await resolveSiteCode(rawFrom);
+    if (!siteFrom) {
+      throw Object.assign(new Error(`Unknown From Site "${rawFrom}" — pick a site from the list`), {
+        status: 400,
+      });
+    }
+  }
+  if (rawTo) {
+    siteTo = await resolveSiteCode(rawTo);
+    if (!siteTo) {
+      throw Object.assign(new Error(`Unknown To Site "${rawTo}" — pick a site from the list`), {
+        status: 400,
+      });
+    }
+  }
+  return { siteFrom, siteTo };
+}
 
 export const STOCK_DOC_TYPES = [
   'stock_adjust_in',
@@ -13,16 +40,16 @@ export const STOCK_DOC_TYPES = [
 ] as const;
 export type StockDocType = (typeof STOCK_DOC_TYPES)[number];
 
-/** Minerva SID 3700001 GENERAL STOCK + CoA counterparts. */
+/** Minerva SID 3700001 GENERAL STOCK + CoA leaf counterparts (not header parents). */
 export const STOCK_GL = {
   inventoryCode: '3700001',
   inventoryName: 'GENERAL STOCK',
-  /** Adjust In/Out P&L counterpart */
-  varianceCode: '6031',
-  varianceName: 'VARIATIONS DES STOCKS DE MARCHANDISES',
-  /** Opening Qty equity counterpart */
-  openingEquityCode: '12',
-  openingEquityName: 'REPORT A NOUVEAU',
+  /** Adjust In/Out P&L counterpart — leaf under 6031 */
+  varianceCode: '60371000',
+  varianceName: 'VARIATION STOCKS MSES KIN',
+  /** Opening Qty equity counterpart — leaf under 12 / 121 */
+  openingEquityCode: '1210001',
+  openingEquityName: 'BROUGHT FORWARD',
 } as const;
 
 const META: Record<
@@ -248,6 +275,10 @@ export async function createStockDocument(data: StockDocumentWrite, createdBy?: 
   const meta = META[docType];
   const id = uuidv4();
   const docNo = data.docNo || (await nextDocNo(meta.prefix));
+  const sites = await normalizeDocSites({
+    siteFrom: data.siteFrom,
+    siteTo: data.siteTo,
+  });
   await executeQuery(
     `INSERT INTO stock_documents
      (id, doc_type, status, doc_no, doc_date, site_from, site_to, note, created_by)
@@ -258,8 +289,8 @@ export async function createStockDocument(data: StockDocumentWrite, createdBy?: 
       'draft',
       docNo,
       toMysqlDate(data.docDate) || toMysqlDate(new Date()),
-      data.siteFrom || null,
-      data.siteTo || null,
+      sites.siteFrom,
+      sites.siteTo,
       data.note || null,
       createdBy || null,
     ]
@@ -275,6 +306,9 @@ export async function updateStockDocument(id: string, data: Partial<StockDocumen
   if (existing.status !== 'draft') {
     throw Object.assign(new Error('Only draft documents can be edited'), { status: 400 });
   }
+  const nextFrom = data.siteFrom !== undefined ? data.siteFrom : existing.siteFrom;
+  const nextTo = data.siteTo !== undefined ? data.siteTo : existing.siteTo;
+  const sites = await normalizeDocSites({ siteFrom: nextFrom, siteTo: nextTo });
   await executeQuery(
     `UPDATE stock_documents SET
       doc_no = COALESCE(?, doc_no),
@@ -286,8 +320,8 @@ export async function updateStockDocument(id: string, data: Partial<StockDocumen
     [
       data.docNo ?? null,
       data.docDate ? toMysqlDate(data.docDate) : null,
-      data.siteFrom !== undefined ? data.siteFrom : existing.siteFrom,
-      data.siteTo !== undefined ? data.siteTo : existing.siteTo,
+      sites.siteFrom,
+      sites.siteTo,
       data.note !== undefined ? data.note : existing.note,
       id,
     ]
@@ -334,6 +368,18 @@ export async function postStockDocument(id: string, postedBy?: string | null) {
   const docType = doc.docType as StockDocType;
   const meta = META[docType];
   if (!meta) throw Object.assign(new Error('Invalid doc type'), { status: 400 });
+
+  // Re-resolve in case older drafts stored site names as free text
+  const sites = await normalizeDocSites({ siteFrom: doc.siteFrom, siteTo: doc.siteTo });
+  if (sites.siteFrom !== doc.siteFrom || sites.siteTo !== doc.siteTo) {
+    await executeQuery(`UPDATE stock_documents SET site_from = ?, site_to = ? WHERE id = ?`, [
+      sites.siteFrom,
+      sites.siteTo,
+      id,
+    ]);
+    doc.siteFrom = sites.siteFrom;
+    doc.siteTo = sites.siteTo;
+  }
 
   if (meta.isTransfer) {
     if (!doc.siteFrom || !doc.siteTo) {

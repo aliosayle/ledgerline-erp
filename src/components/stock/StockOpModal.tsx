@@ -4,6 +4,7 @@ import { Button } from 'devextreme-react/button';
 import { CheckBox } from 'devextreme-react/check-box';
 import { DateBox } from 'devextreme-react/date-box';
 import { NumberBox } from 'devextreme-react/number-box';
+import { SelectBox } from 'devextreme-react/select-box';
 import { TextBox } from 'devextreme-react/text-box';
 import { toast } from 'sonner';
 import CustomStore from 'devextreme/data/custom_store';
@@ -24,6 +25,48 @@ import { setStockOpCloseGuard } from '../../lib/stockOpBus';
 import { cn, newClientId } from '../../lib/utils';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import type { StockDocType } from './StockDocumentsPage';
+
+type SiteOpt = { id: string; code: string; name: string };
+type LookupOpt = { id: string; name: string };
+
+function masterLookupStore(kind: 'jobs' | 'contacts' | 'departments') {
+  return new CustomStore({
+    key: 'id',
+    useDefaultSearch: false,
+    byKey: async (key: string) => ({ id: String(key), name: String(key) }),
+    load: async (opts) => {
+      const q = String(opts.searchValue ?? '').trim();
+      return (await apiService.getLookups(kind, q || undefined)).data || [];
+    },
+  });
+}
+
+function siteLookupStore() {
+  return new CustomStore({
+    key: 'code',
+    useDefaultSearch: false,
+    byKey: async (key: string) => {
+      const code = String(key || '').trim();
+      if (!code) return { id: '', code: '', name: '' };
+      const rows = (await apiService.searchSites(code, 20)).data || [];
+      const hit = rows.find((r) => r.code === code) || rows[0];
+      return hit || { id: code, code, name: code };
+    },
+    load: async (opts) => {
+      const q = String(opts.searchValue ?? '').trim();
+      return (await apiService.searchSites(q, 80)).data || [];
+    },
+  });
+}
+
+function siteDisplay(s: SiteOpt | string | null | undefined) {
+  if (!s) return '';
+  if (typeof s === 'string') return s;
+  const name = String(s.name || '').trim();
+  const code = String(s.code || s.id || '').trim();
+  if (name && code && name !== code) return name;
+  return name || code;
+}
 
 const LABELS: Record<StockDocType, string> = {
   stock_adjust_in: 'Adjust In',
@@ -363,6 +406,11 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
     []
   );
 
+  const siteStore = useMemo(() => siteLookupStore(), []);
+  const contactStore = useMemo(() => masterLookupStore('contacts'), []);
+  const departStore = useMemo(() => masterLookupStore('departments'), []);
+  const jobStore = useMemo(() => masterLookupStore('jobs'), []);
+
   const net = useMemo(
     () => lines.reduce((s, l) => s + (Number(recalc(l).total) || 0), 0),
     [lines]
@@ -434,7 +482,14 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
       return;
     }
     if (isTransfer && (!header.siteFrom.trim() || !siteTo.trim())) {
-      toast.error('Transfer needs From Site and To');
+      toast.error('Transfer needs From Site and To Site');
+      return;
+    }
+    if (
+      (docType === 'stock_adjust_in' || docType === 'stock_adjust_out') &&
+      !header.siteFrom.trim()
+    ) {
+      toast.error('Adjust needs From Site so Qty Detailed updates');
       return;
     }
     const stubBits = [
@@ -548,8 +603,14 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
               />
             </Field>
             <Field label="Job">
-              <TextBox
-                value={header.job}
+              <SelectBox
+                dataSource={jobStore}
+                value={header.job || null}
+                valueExpr="id"
+                displayExpr={(r: LookupOpt) => r?.name || r?.id || ''}
+                searchEnabled
+                searchTimeout={200}
+                showClearButton
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
@@ -557,8 +618,14 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
               />
             </Field>
             <Field label="Depart.">
-              <TextBox
-                value={header.department}
+              <SelectBox
+                dataSource={departStore}
+                value={header.department || null}
+                valueExpr="id"
+                displayExpr={(r: LookupOpt) => r?.name || r?.id || ''}
+                searchEnabled
+                searchTimeout={200}
+                showClearButton
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
@@ -578,8 +645,14 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
 
           <div className="flex min-w-0 flex-col gap-1">
             <Field label="Contact">
-              <TextBox
-                value={header.contact}
+              <SelectBox
+                dataSource={contactStore}
+                value={header.contact || null}
+                valueExpr="id"
+                displayExpr={(r: LookupOpt) => r?.name || r?.id || ''}
+                searchEnabled
+                searchTimeout={200}
+                showClearButton
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
@@ -587,21 +660,35 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
               />
             </Field>
             <Field label="From Site">
-              <TextBox
-                value={header.siteFrom}
+              <SelectBox
+                dataSource={siteStore}
+                value={header.siteFrom || null}
+                valueExpr="code"
+                displayExpr={siteDisplay}
+                searchEnabled
+                searchTimeout={200}
+                showClearButton
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
+                placeholder="Select site…"
                 onValueChanged={(e) => setH('siteFrom', String(e.value || ''))}
               />
             </Field>
             {isTransfer ? (
               <Field label="To Site">
-                <TextBox
-                  value={siteTo}
+                <SelectBox
+                  dataSource={siteStore}
+                  value={siteTo || null}
+                  valueExpr="code"
+                  displayExpr={siteDisplay}
+                  searchEnabled
+                  searchTimeout={200}
+                  showClearButton
                   width={editorWidth}
                   height={editorH}
                   stylingMode="outlined"
+                  placeholder="Select site…"
                   onValueChanged={(e) => setSiteTo(String(e.value || ''))}
                 />
               </Field>

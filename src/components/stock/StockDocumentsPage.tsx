@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, { Column, Editing, Lookup, Toolbar, Item as GridItem } from 'devextreme-react/data-grid';
 import { Button } from 'devextreme-react/button';
 import { DateBox } from 'devextreme-react/date-box';
+import { SelectBox } from 'devextreme-react/select-box';
 import { TextBox } from 'devextreme-react/text-box';
 import { toast } from 'sonner';
 import CustomStore from 'devextreme/data/custom_store';
@@ -17,6 +18,32 @@ import {
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
 import { newClientId } from '../../lib/utils';
+
+function siteLookupStore() {
+  return new CustomStore({
+    key: 'code',
+    useDefaultSearch: false,
+    byKey: async (key: string) => {
+      const code = String(key || '').trim();
+      if (!code) return { id: '', code: '', name: '' };
+      const rows = (await apiService.searchSites(code, 20)).data || [];
+      return rows.find((r) => r.code === code) || rows[0] || { id: code, code, name: code };
+    },
+    load: async (opts) => {
+      const q = String(opts.searchValue ?? '').trim();
+      return (await apiService.searchSites(q, 80)).data || [];
+    },
+  });
+}
+
+function siteDisplay(s: { code?: string; name?: string; id?: string } | string | null | undefined) {
+  if (!s) return '';
+  if (typeof s === 'string') return s;
+  const name = String(s.name || '').trim();
+  const code = String(s.code || s.id || '').trim();
+  if (name && code && name !== code) return name;
+  return name || code;
+}
 
 export type StockDocType =
   | 'stock_adjust_in'
@@ -97,6 +124,8 @@ export function StockDocumentsPage({ docType }: Props) {
     []
   );
 
+  const siteStore = useMemo(() => siteLookupStore(), []);
+
   const resetNew = useCallback(() => {
     setDocDate(new Date());
     setSiteFrom('');
@@ -157,16 +186,41 @@ export function StockDocumentsPage({ docType }: Props) {
           <div className="mb-1 text-xs text-slate-500">Date</div>
           <DateBox value={docDate} onValueChanged={(e) => setDocDate(e.value as Date)} />
         </div>
-        {docType === 'stock_transfer' && (
+        {(docType === 'stock_transfer' ||
+          docType === 'stock_adjust_in' ||
+          docType === 'stock_adjust_out' ||
+          docType === 'stock_opening') && (
           <>
-            <div className="w-28">
-              <div className="mb-1 text-xs text-slate-500">From</div>
-              <TextBox value={siteFrom} onValueChanged={(e) => setSiteFrom(String(e.value || ''))} />
+            <div className="w-44">
+              <div className="mb-1 text-xs text-slate-500">From Site</div>
+              <SelectBox
+                dataSource={siteStore}
+                value={siteFrom || null}
+                valueExpr="code"
+                displayExpr={siteDisplay}
+                searchEnabled
+                showClearButton
+                stylingMode="outlined"
+                height={28}
+                onValueChanged={(e) => setSiteFrom(String(e.value || ''))}
+              />
             </div>
-            <div className="w-28">
-              <div className="mb-1 text-xs text-slate-500">To</div>
-              <TextBox value={siteTo} onValueChanged={(e) => setSiteTo(String(e.value || ''))} />
-            </div>
+            {docType === 'stock_transfer' ? (
+              <div className="w-44">
+                <div className="mb-1 text-xs text-slate-500">To Site</div>
+                <SelectBox
+                  dataSource={siteStore}
+                  value={siteTo || null}
+                  valueExpr="code"
+                  displayExpr={siteDisplay}
+                  searchEnabled
+                  showClearButton
+                  stylingMode="outlined"
+                  height={28}
+                  onValueChanged={(e) => setSiteTo(String(e.value || ''))}
+                />
+              </div>
+            ) : null}
           </>
         )}
         <div className="min-w-[200px] flex-1">

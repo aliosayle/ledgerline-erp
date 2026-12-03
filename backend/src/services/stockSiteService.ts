@@ -60,12 +60,63 @@ function round4(x: number) {
   return Math.round(x * 10000) / 10000;
 }
 
+/**
+ * Resolve a typed/selected site value to a canonical site_code.
+ * Accepts code or site_name (case-insensitive) from stock_sites / stock_intprice_sites.
+ * Returns null when blank or unknown — callers should not invent orphan name-as-code rows.
+ */
+export async function resolveSiteCode(raw: string | null | undefined): Promise<string | null> {
+  await ensureStockSitesSchema();
+  const s = String(raw || '').trim();
+  if (!s) return null;
+
+  const byCode = await executeQuerySingle<{ site_code: string }>(
+    `SELECT site_code FROM stock_sites WHERE site_code = ? LIMIT 1`,
+    [s]
+  );
+  if (byCode?.site_code) return String(byCode.site_code);
+
+  const byName = await executeQuerySingle<{ site_code: string }>(
+    `SELECT site_code FROM stock_sites WHERE UPPER(TRIM(site_name)) = UPPER(?) LIMIT 1`,
+    [s]
+  );
+  if (byName?.site_code) return String(byName.site_code);
+
+  const byIpCode = await executeQuerySingle<{ site_code: string }>(
+    `SELECT site_code FROM stock_intprice_sites WHERE site_code = ? LIMIT 1`,
+    [s]
+  );
+  if (byIpCode?.site_code) return String(byIpCode.site_code);
+
+  const byIpName = await executeQuerySingle<{ site_code: string }>(
+    `SELECT site_code FROM stock_intprice_sites WHERE UPPER(TRIM(site_name)) = UPPER(?) LIMIT 1`,
+    [s]
+  );
+  if (byIpName?.site_code) return String(byIpName.site_code);
+
+  // Numeric/code already present on balances (legacy DETSTOCK codes without master row)
+  const byBal = await executeQuerySingle<{ site_code: string }>(
+    `SELECT site_code FROM stock_item_sites WHERE site_code = ? LIMIT 1`,
+    [s]
+  );
+  if (byBal?.site_code) return String(byBal.site_code);
+
+  return null;
+}
+
 /** Upsert site row and apply qty delta. Creates site with 0 if missing. */
 export async function applySiteQtyDelta(itemCode: string, siteCode: string, qtyDelta: number) {
   await ensureStockSitesSchema();
   const item = String(itemCode || '').trim();
-  const site = String(siteCode || '').trim();
+  const resolved = await resolveSiteCode(siteCode);
+  const site = resolved || String(siteCode || '').trim();
   if (!item || !site || !qtyDelta) return null;
+  // Refuse to create new orphan rows keyed by free-text names
+  if (!resolved && /[A-Za-z]/.test(site) && !/^\d/.test(site)) {
+    throw Object.assign(new Error(`Unknown site "${siteCode}" — pick a site from the list`), {
+      status: 400,
+    });
+  }
 
   const existing = await executeQuerySingle<{ id: string; qty: number }>(
     `SELECT id, qty FROM stock_item_sites WHERE item_code = ? AND site_code = ? LIMIT 1`,
@@ -145,9 +196,9 @@ export async function listDistinctSiteCodes(q?: string | null, limit = 80) {
   const needle = String(q || '').trim();
   const lim = Math.min(200, Math.max(1, Number(limit) || 80));
   const params: any[] = [];
-  let filter = '';
+  let filter = 'WHERE (is_active = 1 OR is_active IS NULL)';
   if (needle) {
-    filter = 'WHERE site_code LIKE ? OR site_name LIKE ?';
+    filter += ' AND (site_code LIKE ? OR site_name LIKE ?)';
     params.push(`%${needle}%`, `%${needle}%`);
   }
   // Prefer named master; fall back to codes seen on balances
@@ -172,6 +223,8 @@ export async function listDistinctSiteCodes(q?: string | null, limit = 80) {
   return rows
     .map((r) => String(r.site_code || '').trim())
     .filter(Boolean)
+    // Skip legacy name-as-code orphans (e.g. "GEMENA" typed as free text)
+    .filter((code) => !/[A-Za-z]/.test(code) || /^\d/.test(code))
     .map((code) => ({ id: code, code, name: code }));
 }
 

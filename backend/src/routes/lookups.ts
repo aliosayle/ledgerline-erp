@@ -28,7 +28,14 @@ router.get(
     'masters_departments:view_list',
     'masters_contacts:view_list',
     'masters_scopes:view_list',
-    'masters:read'
+    'masters:read',
+    // Stock Transaction modal (Depart / Contact / Job lookups)
+    'stock_ops:view_list',
+    'stock_ops:transfer',
+    'stock_ops:adjust',
+    'stock_ops:opening',
+    'stock:view_list',
+    'stock:read'
   ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const kind = req.params.kind;
