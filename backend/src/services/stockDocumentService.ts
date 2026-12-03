@@ -7,7 +7,12 @@ import {
   ensureStockLedgerSchema,
   recomputeFreeQty,
 } from './stockLedgerService';
-import { applySiteQtyDelta, ensureStockSitesSchema, resolveSiteCode } from './stockSiteService';
+import {
+  applySiteQtyDelta,
+  ensureStockSitesSchema,
+  resolveSiteCode,
+  resolveSiteDisplayName,
+} from './stockSiteService';
 
 async function normalizeDocSites(data: {
   siteFrom?: string | null;
@@ -506,6 +511,11 @@ export async function postStockDocument(id: string, postedBy?: string | null) {
 
   const who = (postedBy || '').slice(0, 100) || null;
   let journalId: number | null = null;
+  const transferNote = meta.isTransfer
+    ? `Transfer ${(await resolveSiteDisplayName(doc.siteFrom)) || doc.siteFrom}→${
+        (await resolveSiteDisplayName(doc.siteTo)) || doc.siteTo
+      }`
+    : null;
 
   if (meta.postsGl) {
     const inv = await resolveAccountByIdOrCode({
@@ -569,7 +579,7 @@ export async function postStockDocument(id: string, postedBy?: string | null) {
         lineId: line.id,
         siteFrom: doc.siteFrom,
         siteTo: doc.siteTo,
-        note: `Transfer ${doc.siteFrom}→${doc.siteTo}`,
+        note: transferNote || `Transfer ${doc.siteFrom}→${doc.siteTo}`,
         postedBy: who,
       });
       await applySiteQtyDelta(line.itemCode, String(doc.siteFrom), -qty);

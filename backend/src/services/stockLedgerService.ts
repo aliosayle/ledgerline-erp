@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
+import { ensureStockSitesSchema } from './stockSiteService';
 
 let ensured = false;
 
@@ -168,6 +169,15 @@ export async function recomputeFreeQty(itemCode?: string) {
 }
 
 function mapStockMovementRow(row: any, extras?: { balance?: number | null }) {
+  const fromCode = row.site_from ?? null;
+  const toCode = row.site_to ?? null;
+  // Prefer joined site_name (stock_sites / stock_intprice_sites); fall back to stored code.
+  const fromLabel = row.site_from_name != null && String(row.site_from_name).trim() !== ''
+    ? String(row.site_from_name)
+    : fromCode;
+  const toLabel = row.site_to_name != null && String(row.site_to_name).trim() !== ''
+    ? String(row.site_to_name)
+    : toCode;
   return {
     id: row.id,
     itemCode: row.item_code,
@@ -183,8 +193,10 @@ function mapStockMovementRow(row: any, extras?: { balance?: number | null }) {
     docId: row.doc_id,
     docNo: row.doc_no,
     lineId: row.line_id,
-    siteFrom: row.site_from,
-    siteTo: row.site_to,
+    siteFromCode: fromCode,
+    siteToCode: toCode,
+    siteFrom: fromLabel,
+    siteTo: toLabel,
     note: row.note,
     postedBy: row.posted_by,
     sourceItemId: row.source_item_id,
@@ -219,6 +231,7 @@ export async function listStockMovements(opts: {
   };
 }> {
   await ensureStockLedgerSchema();
+  await ensureStockSitesSchema();
   const where: string[] = [];
   const params: any[] = [];
   if (opts.allowedItemCodes) {
@@ -229,19 +242,19 @@ export async function listStockMovements(opts: {
       };
     }
     const codes = [...opts.allowedItemCodes];
-    where.push(`item_code IN (${codes.map(() => '?').join(',')})`);
+    where.push(`m.item_code IN (${codes.map(() => '?').join(',')})`);
     params.push(...codes);
   }
   if (opts.itemCode) {
-    where.push('item_code = ?');
+    where.push('m.item_code = ?');
     params.push(String(opts.itemCode).trim());
   }
   if (opts.docId) {
-    where.push('doc_id = ?');
+    where.push('m.doc_id = ?');
     params.push(opts.docId);
   }
   if (opts.viewFrom) {
-    where.push('moved_at >= ?');
+    where.push('m.moved_at >= ?');
     params.push(opts.viewFrom);
   }
 
@@ -274,9 +287,17 @@ export async function listStockMovements(opts: {
 
   const lim = Math.min(2000, Math.max(1, Number(opts.limit) || 200));
   const sql = `
-    SELECT * FROM stock_movements
+    SELECT
+      m.*,
+      COALESCE(NULLIF(sf.site_name, ''), NULLIF(ipsf.site_name, ''), m.site_from) AS site_from_name,
+      COALESCE(NULLIF(st.site_name, ''), NULLIF(ipst.site_name, ''), m.site_to) AS site_to_name
+    FROM stock_movements m
+    LEFT JOIN stock_sites sf ON sf.site_code = m.site_from
+    LEFT JOIN stock_sites st ON st.site_code = m.site_to
+    LEFT JOIN stock_intprice_sites ipsf ON ipsf.site_code = m.site_from
+    LEFT JOIN stock_intprice_sites ipst ON ipst.site_code = m.site_to
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-    ORDER BY moved_at DESC, created_at DESC
+    ORDER BY m.moved_at DESC, m.created_at DESC
     LIMIT ?
   `;
   params.push(lim);

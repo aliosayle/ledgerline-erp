@@ -1011,8 +1011,8 @@ export function StockItemsPage() {
             <Column dataField="qtyDelta" caption="Δ Qty" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="reserveDelta" caption="Δ Reserve" dataType="number" format="#,##0.###" width={100} />
             <Column dataField="orderDelta" caption="Δ Order" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="siteFrom" caption="From" width={80} allowSearch />
-            <Column dataField="siteTo" caption="To" width={80} allowSearch />
+            <Column dataField="siteFrom" caption="From" width={120} allowSearch />
+            <Column dataField="siteTo" caption="To" width={120} allowSearch />
             <Column dataField="note" caption="Note" allowSearch />
             <Column dataField="postedBy" caption="By" width={100} allowSearch />
             <Column
@@ -1231,8 +1231,8 @@ export function StockItemsPage() {
             <Column dataField="docNo" caption="Doc" width={100} allowSearch />
             <Column dataField="qtyOut" caption="Out" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="qtyIn" caption="In" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="siteFrom" caption="From" width={80} allowSearch />
-            <Column dataField="siteTo" caption="To" width={80} allowSearch />
+            <Column dataField="siteFrom" caption="From" width={120} allowSearch />
+            <Column dataField="siteTo" caption="To" width={120} allowSearch />
             <Column dataField="note" caption="Note" allowSearch />
           </DataGrid>
         )}
