@@ -775,50 +775,8 @@ body {
   gap: 6px;
   max-width: 100%;
 }
-.atlas-so-col-head-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
 .atlas-so-col-head-label {
   font-weight: 600;
-}
-/* Acc # header: Acc #+ left; Columns centered in the full header cell */
-.atlas-so-body .dx-datagrid-headers td.atlas-je-acc-col,
-.atlas-so-body .dx-datagrid-headers td:has(.atlas-so-col-head--cols) {
-  vertical-align: middle;
-}
-.atlas-so-body .dx-datagrid-headers td.atlas-je-acc-col .dx-datagrid-text-content,
-.atlas-so-body .dx-datagrid-headers td:has(.atlas-so-col-head--cols) .dx-datagrid-text-content {
-  display: block !important;
-  width: 100% !important;
-  max-width: none !important;
-  box-sizing: border-box;
-  padding-inline: 4px !important;
-}
-.atlas-so-col-head--cols {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  width: 100%;
-  min-height: 22px;
-  gap: 0;
-  box-sizing: border-box;
-}
-.atlas-so-col-head--cols .atlas-so-col-head-left {
-  position: relative;
-  z-index: 1;
-  flex: 0 0 auto;
-  background: inherit;
-}
-.atlas-so-col-head--cols .atlas-so-cols-btn {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 0;
 }
 .atlas-so-add-btn {
   display: inline-flex;
@@ -842,11 +800,12 @@ body {
   background: #eef1f5;
   border-color: #5b6573;
 }
-/* JE / SO header-chrome Columns (opens DX ColumnChooser; no toolbar strip) */
+/* JE / SO header-chrome Columns — icon centered inside the button (not the button on the row) */
 .atlas-so-cols-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   width: 18px;
   height: 18px;
   padding: 0;
@@ -857,10 +816,15 @@ body {
   color: #141820;
   cursor: pointer;
   flex: 0 0 auto;
+  line-height: 0;
+  overflow: hidden;
 }
-.atlas-so-cols-btn .dx-icon {
-  font-size: 12px;
-  line-height: 1;
+.atlas-so-cols-btn .atlas-so-cols-icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  pointer-events: none;
 }
 .atlas-so-cols-btn:hover {
   background: #eef1f5;

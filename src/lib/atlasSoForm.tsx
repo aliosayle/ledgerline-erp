@@ -73,26 +73,23 @@ export function atlasSoAddLineHeader(
   onAdd: () => void,
   opts?: { disabled?: boolean; title?: string; onColumns?: () => void; columnsTitle?: string }
 ) {
-  const withColumns = Boolean(opts?.onColumns);
   return (
-    <div className={cn('atlas-so-col-head', withColumns && 'atlas-so-col-head--cols')}>
-      <span className="atlas-so-col-head-left">
-        <span className="atlas-so-col-head-label">{caption}</span>
-        {opts?.disabled ? null : (
-          <button
-            type="button"
-            className="atlas-so-add-btn"
-            title={opts?.title || 'Add line'}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onAdd();
-            }}
-          >
-            +
-          </button>
-        )}
-      </span>
+    <div className="atlas-so-col-head">
+      <span className="atlas-so-col-head-label">{caption}</span>
+      {opts?.disabled ? null : (
+        <button
+          type="button"
+          className="atlas-so-add-btn"
+          title={opts?.title || 'Add line'}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onAdd();
+          }}
+        >
+          +
+        </button>
+      )}
       {opts?.onColumns ? (
         <button
           type="button"
@@ -105,7 +102,19 @@ export function atlasSoAddLineHeader(
             opts.onColumns?.();
           }}
         >
-          <i className="dx-icon dx-icon-column-chooser" aria-hidden />
+          {/* Inline SVG — DXIcons column-chooser glyph has uneven bearings */}
+          <svg
+            className="atlas-so-cols-icon"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            aria-hidden
+            focusable="false"
+          >
+            <rect x="1.25" y="1.5" width="2.75" height="9" rx="0.4" fill="currentColor" />
+            <rect x="4.625" y="1.5" width="2.75" height="9" rx="0.4" fill="currentColor" />
+            <rect x="8" y="1.5" width="2.75" height="9" rx="0.4" fill="currentColor" />
+          </svg>
         </button>
       ) : null}
     </div>

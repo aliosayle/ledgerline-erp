@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import DataGrid, {
+  Button as GridButton,
   Column,
   LoadPanel,
   Summary,
@@ -18,11 +19,17 @@ import {
   onErpGridExporting,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { useTabs } from '../../contexts/TabContext';
 import { useTabWeight } from '../../contexts/TabPanelContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
+import {
+  journalDocumentComponent,
+  journalDocumentTabMeta,
+} from '../../lib/openJournalDocument';
 
-const STORAGE_KEY = 'ledgerline-account-movements-grid-v1';
+/** v2: Edit action column fixed on the right (open linked ATLAS doc). */
+const STORAGE_KEY = 'ledgerline-account-movements-grid-v2';
 const FORCE_VISIBLE = ['entryDate', 'debit', 'credit'];
 /** Cap for one-shot account ledger fetch (matches API max). */
 const FULL_TAKE = 250_000;
@@ -291,6 +298,7 @@ export function AccountMovementsPage({
   embedded?: boolean;
 }) {
   const { hasAnyPermission, isAdmin } = useAuth();
+  const { addTab } = useTabs();
   const { prefs, ready: prefsReady } = useUserPreferences();
   const dateFmt = prefs.date_display_format;
   const includeSeededRef = useRef(false);
@@ -315,6 +323,7 @@ export function AccountMovementsPage({
   const [loading, setLoading] = useState(true);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [gridSeeded, setGridSeeded] = useState(false);
+  const [opening, setOpening] = useState(false);
   const gridRef = useRef<DataGridRef>(null);
   const loadSeq = useRef(0);
   const seededRef = useRef(false);
@@ -459,6 +468,40 @@ export function AccountMovementsPage({
     [canStatement, accountId, includeChildren, account?.code, accountCode]
   );
 
+  /** Open linked ATLAS document (JE / SO / voucher…); Minerva-only lines → read-only details. */
+  const openDocument = useCallback(
+    async (row: AccountMovement | null | undefined) => {
+      if (!row?.journalId || opening) return;
+      setOpening(true);
+      try {
+        const res = await apiService.resolveJournalDocument({
+          journalId: String(row.journalId),
+          transNo: row.transNo || null,
+          docType: row.docType ?? null,
+        });
+        const doc = res.data || null;
+        const meta = journalDocumentTabMeta(doc, {
+          journalId: String(row.journalId),
+          transNo: row.transNo || null,
+        });
+        addTab({
+          title: meta.title,
+          path: meta.path,
+          component: journalDocumentComponent(doc, {
+            journalId: String(row.journalId),
+            transNo: row.transNo || null,
+          }),
+          closable: true,
+        });
+      } catch (e: any) {
+        toast.error(e.message || 'Could not open document');
+      } finally {
+        setOpening(false);
+      }
+    },
+    [addTab, opening]
+  );
+
   const refreshToolbarOptions = useMemo(
     () => ({
       icon: 'refresh',
@@ -569,6 +612,7 @@ export function AccountMovementsPage({
             remoteOperations={false}
             height="100%"
             repaintChangesOnly
+            onRowDblClick={(e) => void openDocument(e.data as AccountMovement)}
             onExporting={(e) =>
               void onErpGridExporting(e, `account-${titleCode || 'movements'}-ledger`)
             }
@@ -694,6 +738,25 @@ export function AccountMovementsPage({
               allowExporting={false}
               allowSearch={false}
             />
+            <Column
+              type="buttons"
+              name="actions"
+              caption=""
+              width={56}
+              fixed
+              fixedPosition="right"
+              allowReordering={false}
+              allowResizing={false}
+              allowHiding={false}
+              showInColumnChooser={false}
+            >
+              <GridButton
+                icon="edit"
+                hint="Open document"
+                disabled={opening}
+                onClick={(e) => void openDocument(e.row?.data as AccountMovement)}
+              />
+            </Column>
 
             <Summary recalculateWhileEditing={false}>
               <TotalItem
