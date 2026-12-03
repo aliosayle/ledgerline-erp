@@ -38,8 +38,16 @@ import {
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
 import { subscribeStockOp, subscribeStockOpClose } from '../../lib/stockOpBus';
+import { canUpdateEntryDate, getUserTimeWindow } from '../../lib/timeWindows';
 import { StockOpModal } from './StockOpModal';
 import type { StockDocType } from './StockDocumentsPage';
+
+const EDITABLE_STOCK_DOC_TYPES = new Set<string>([
+  'stock_adjust_in',
+  'stock_adjust_out',
+  'stock_opening',
+  'stock_transfer',
+]);
 
 function formatPrice(v: number | null | undefined) {
   if (v == null || Number.isNaN(Number(v))) return '—';
@@ -71,7 +79,8 @@ const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
 type StockTab = 'list' | 'statement' | 'sites' | 'sitePrices' | 'pending';
 
 export function StockItemsPage() {
-  const { hasAnyPermission } = useAuth();
+  const { hasAnyPermission, user } = useAuth();
+  const stockTw = getUserTimeWindow(user, 'stock');
   const canViewStatement = hasAnyPermission([
     'stock_movements:view_list',
     'stock_movements:view_history',
@@ -84,6 +93,15 @@ export function StockItemsPage() {
   const canEditStock = hasAnyPermission([
     'stock:create',
     'stock:edit',
+    'stock:write',
+  ] as any);
+  const canEditStockOps = hasAnyPermission([
+    'stock_ops:edit',
+    'stock_ops:create',
+    'stock_ops:transfer',
+    'stock_ops:adjust',
+    'stock_ops:opening',
+    'stock_ops:post',
     'stock:write',
   ] as any);
 
@@ -130,6 +148,7 @@ export function StockItemsPage() {
   const [sitePrices, setSitePrices] = useState<StockSitePrice[]>([]);
   const [pending, setPending] = useState<any[]>([]);
   const [opModal, setOpModal] = useState<StockDocType | null>(null);
+  const [opDocId, setOpDocId] = useState<string | null>(null);
   const [priceHistorySite, setPriceHistorySite] = useState<StockSitePrice | null>(null);
   const [priceHistoryRows, setPriceHistoryRows] = useState<StockSitePriceHistoryEntry[]>([]);
   const [priceHistoryLoading, setPriceHistoryLoading] = useState(false);
@@ -314,12 +333,47 @@ export function StockItemsPage() {
     () =>
       subscribeStockOp((docType) => {
         setTab('list');
+        setOpDocId(null);
         setOpModal(docType);
       }),
     []
   );
 
-  useEffect(() => subscribeStockOpClose(() => setOpModal(null)), []);
+  useEffect(
+    () =>
+      subscribeStockOpClose(() => {
+        setOpModal(null);
+        setOpDocId(null);
+      }),
+    []
+  );
+
+  const openStatementDocument = useCallback(
+    async (row: any) => {
+      if (!row) return;
+      const docType = String(row.docType || '');
+      if (!EDITABLE_STOCK_DOC_TYPES.has(docType)) {
+        toast.message('Only Transfer / Adjust / Opening stock documents open here');
+        return;
+      }
+      const docId = String(row.docId || '').trim();
+      if (!docId) {
+        toast.message('This movement has no linked ATLAS document (imported history)');
+        return;
+      }
+      if (!canEditStockOps) {
+        toast.error('No permission to edit stock documents');
+        return;
+      }
+      // Outside update window: still open (StockOpModal switches to view-only).
+      if (!canUpdateEntryDate(row.movedAt || row.docDate, stockTw.updateMaxAgeDays)) {
+        toast.message('Outside update time window — opening view only');
+      }
+      setOpDocId(docId);
+      setOpModal(docType as StockDocType);
+    },
+    [canEditStockOps, stockTw.updateMaxAgeDays]
+  );
 
   useEffect(() => {
     listLayout.applyPinToGrid(listRef.current?.instance());
@@ -427,8 +481,19 @@ export function StockItemsPage() {
       <StockOpModal
         open={Boolean(opModal)}
         docType={opModal || 'stock_adjust_in'}
-        onClose={() => setOpModal(null)}
-        onPosted={() => void load()}
+        documentId={opDocId}
+        onClose={() => {
+          setOpModal(null);
+          setOpDocId(null);
+        }}
+        onPosted={() => {
+          void load();
+          if (selected?.itemCode) {
+            void loadMovements(selected.itemCode);
+            void loadSites(selected.itemCode);
+            void loadPending(selected.itemCode);
+          }
+        }}
       />
 
       <div className="accounts-view-tabs flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200/80 bg-white px-2 py-1.5 text-sm">
@@ -901,6 +966,7 @@ export function StockItemsPage() {
             keyExpr="id"
             height="100%"
             onExporting={(e) => void onErpGridExporting(e, 'stock-item-statement')}
+            onRowDblClick={(e) => void openStatementDocument(e.data)}
           >
             <ErpGridChrome
               storageKey={STATEMENT_STORAGE_KEY}
@@ -917,9 +983,27 @@ export function StockItemsPage() {
               <GridItem widget="dxButton" location="after" options={statementLayout.resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshStatementToolbar} />
             </Toolbar>
+            <Column
+              type="buttons"
+              name="actions"
+              caption=""
+              width={56}
+              allowReordering={false}
+              allowResizing={false}
+              allowHiding={false}
+              showInColumnChooser={false}
+            >
+              <GridButton
+                icon="edit"
+                hint="Open stock document"
+                disabled={!canEditStockOps}
+                onClick={(e) => void openStatementDocument(e.row?.data)}
+              />
+            </Column>
             <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} allowSearch />
             <Column dataField="docType" caption="Type" width={140} allowSearch />
             <Column dataField="docNo" caption="Doc" width={100} allowSearch />
+            <Column dataField="docId" caption="Doc Id" visible={false} showInColumnChooser={false} />
             <Column dataField="qtyIn" caption="In" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="qtyOut" caption="Out" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="qtyDelta" caption="Δ Qty" dataType="number" format="#,##0.###" width={90} />

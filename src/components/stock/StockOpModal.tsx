@@ -25,7 +25,11 @@ import { setStockOpCloseGuard } from '../../lib/stockOpBus';
 import { cn, newClientId } from '../../lib/utils';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import { useAuth } from '../../contexts/AuthContext';
-import { earliestCreateDate, getUserTimeWindow } from '../../lib/timeWindows';
+import {
+  canUpdateEntryDate,
+  earliestCreateDate,
+  getUserTimeWindow,
+} from '../../lib/timeWindows';
 import type { StockDocType } from './StockDocumentsPage';
 
 type SiteOpt = { id: string; code: string; name: string };
@@ -214,6 +218,8 @@ type Props = {
   open: boolean;
   onClose: () => void;
   onPosted?: () => void;
+  /** When set, modal loads that document for edit and saves via PUT. */
+  documentId?: string | null;
 };
 
 function Field({
@@ -233,7 +239,7 @@ function Field({
   );
 }
 
-export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
+export function StockOpModal({ docType, open, onClose, onPosted, documentId = null }: Props) {
   const { prefs } = useUserPreferences();
   const { user } = useAuth();
   const stockTw = getUserTimeWindow(user, 'stock');
@@ -245,6 +251,9 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
   const linesRef = useRef(lines);
   linesRef.current = lines;
   const [saving, setSaving] = useState(false);
+  const [loadingDoc, setLoadingDoc] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [readOnly, setReadOnly] = useState(false);
   const stockCacheRef = useRef(new Map<string, StockItem>());
   const dragRef = useRef<{ ox: number; oy: number; x: number; y: number } | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -259,6 +268,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
 
   const label = LABELS[docType];
   const isTransfer = docType === 'stock_transfer';
+  const isEdit = Boolean(editingId);
 
   const markPristine = useCallback((h: Header, siteToVal: string, nextLines: Line[]) => {
     pristineRef.current = {
@@ -274,8 +284,66 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
     setSiteTo('');
     linesRef.current = next;
     setLines(next);
+    setEditingId(null);
+    setReadOnly(false);
     markPristine(h, '', next);
   }, [markPristine]);
+
+  const applyLoadedDoc = useCallback(
+    (doc: any) => {
+      const h = emptyHeader();
+      h.autoNo = String(doc.docNo || '');
+      h.docDate = doc.docDate ? new Date(doc.docDate) : new Date();
+      h.siteFrom = String(doc.siteFrom || '');
+      h.note = String(doc.note || '');
+      // Light parse of stub bits written on create (Job=… · Depart=… · PendingIn · note)
+      const noteRaw = String(doc.note || '');
+      const take = (key: string) => {
+        const m = noteRaw.match(new RegExp(`${key}=([^·]+)`));
+        return m ? m[1].trim() : '';
+      };
+      h.job = take('Job');
+      h.department = take('Depart');
+      h.currency = take('Curr') || h.currency;
+      h.contact = take('Contact');
+      h.priceCat = take('PriceCat');
+      h.carNo = take('Car');
+      h.type = take('Type');
+      h.pendingIn = /\bPendingIn\b/.test(noteRaw);
+      const siteToVal = String(doc.siteTo || '');
+      const docLines = Array.isArray(doc.lines) ? doc.lines : [];
+      const next: Line[] =
+        docLines.length > 0
+          ? docLines.map((l: any, i: number) =>
+              recalc({
+                ...blankLine(Number(l.lineNo) || i + 1),
+                id: String(l.id || newClientId()),
+                itemCode: String(l.itemCode || ''),
+                description: l.description || '',
+                qty: Number(l.qty) || 0,
+                frac: 0,
+                pack: 1,
+                warehouse: String(l.warehouse || ''),
+                type: String(l.note || ''),
+              })
+            )
+          : [blankLine(1)];
+      setHeader(h);
+      setSiteTo(siteToVal);
+      linesRef.current = next;
+      setLines(next);
+      setEditingId(String(doc.id));
+      const editable = canUpdateEntryDate(doc.docDate, stockTw.updateMaxAgeDays);
+      setReadOnly(!editable);
+      if (!editable) {
+        toast.message(
+          `Document is older than the ${stockTw.updateMaxAgeDays}-day update window — view only`
+        );
+      }
+      markPristine(h, siteToVal, next);
+    },
+    [markPristine, stockTw.updateMaxAgeDays]
+  );
 
   const isFormDirty = useCallback(() => {
     const snap = pristineRef.current;
@@ -283,9 +351,10 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
     if (serializeHeader(headerRef.current, siteToRef.current) !== snap.header) return true;
     const rows = linesRef.current;
     if (serializeLines(rows) !== snap.lines) return true;
-    if (rows.length !== 1) return true;
-    return lineHasUserContent(rows[0]);
-  }, []);
+    if (!editingId && rows.length !== 1) return true;
+    if (!editingId) return lineHasUserContent(rows[0]);
+    return false;
+  }, [editingId]);
 
   const confirmDiscardIfDirty = useCallback(async () => {
     if (!isFormDirty()) return true;
@@ -345,16 +414,54 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
     });
   }, []);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
-    reset();
-    const t = window.requestAnimationFrame(() => centerInHost());
-    const t2 = window.setTimeout(() => centerInHost(), 50);
-    return () => {
-      window.cancelAnimationFrame(t);
-      window.clearTimeout(t2);
+    let cancelled = false;
+    const boot = async () => {
+      if (documentId) {
+        setLoadingDoc(true);
+        try {
+          const res = await apiService.getStockDocument(documentId);
+          if (cancelled) return;
+          const doc = res.data;
+          if (!doc) {
+            toast.error('Stock document not found');
+            onCloseRef.current();
+            return;
+          }
+          if (doc.sourceId) {
+            toast.error('Imported Minerva documents are history-only and cannot be edited');
+            onCloseRef.current();
+            return;
+          }
+          if (!(doc.lines || []).length) {
+            toast.error('Document has no lines to edit');
+            onCloseRef.current();
+            return;
+          }
+          applyLoadedDoc(doc);
+        } catch (e: any) {
+          if (!cancelled) {
+            toast.error(e.message || 'Failed to load stock document');
+            onCloseRef.current();
+          }
+        } finally {
+          if (!cancelled) setLoadingDoc(false);
+        }
+      } else {
+        reset();
+      }
+      window.requestAnimationFrame(() => centerInHost());
+      window.setTimeout(() => centerInHost(), 50);
     };
-  }, [open, docType, reset, centerInHost]);
+    void boot();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, docType, documentId, reset, applyLoadedDoc, centerInHost]);
 
   useEffect(() => {
     if (!open) {
@@ -472,6 +579,10 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
   };
 
   const post = async () => {
+    if (readOnly) {
+      toast.error('Outside update time window — cannot save');
+      return;
+    }
     const payloadLines = lines
       .map(recalc)
       .filter((l) => String(l.itemCode || '').trim() && (Number(l.qty) * (Number(l.pack) || 1) + Number(l.frac) || 0) > 0)
@@ -511,25 +622,41 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
       .filter(Boolean)
       .join(' · ');
 
+    const payload = {
+      docType,
+      docNo: header.autoNo && header.autoNo !== '(on save)' ? header.autoNo : null,
+      docDate: header.docDate?.toISOString?.() || new Date().toISOString(),
+      siteFrom: header.siteFrom || null,
+      siteTo: isTransfer ? siteTo || null : null,
+      note: stubBits || null,
+      lines: payloadLines,
+    };
+
     setSaving(true);
     try {
-      const created = await apiService.createStockDocument({
-        docType,
-        docNo: header.autoNo && header.autoNo !== '(on save)' ? header.autoNo : null,
-        docDate: header.docDate?.toISOString?.() || new Date().toISOString(),
-        siteFrom: header.siteFrom || null,
-        siteTo: isTransfer ? siteTo || null : null,
-        note: stubBits || null,
-        lines: payloadLines,
-      });
-      const posted = await apiService.postStockDocument(created.data.id);
-      setH('autoNo', posted.data?.docNo || created.data?.docNo || '');
-      toast.success(`${label} posted${posted.data?.postedJournalId ? ` · GL #${posted.data.postedJournalId}` : ''}`);
+      if (editingId) {
+        const updated = await apiService.updateStockDocument(editingId, payload);
+        let saved = updated.data;
+        if (saved?.status === 'draft') {
+          saved = (await apiService.postStockDocument(editingId)).data;
+        }
+        setH('autoNo', saved?.docNo || header.autoNo || '');
+        toast.success(
+          `${label} saved${saved?.postedJournalId ? ` · GL #${saved.postedJournalId}` : ''}`
+        );
+      } else {
+        const created = await apiService.createStockDocument(payload);
+        const posted = await apiService.postStockDocument(created.data.id);
+        setH('autoNo', posted.data?.docNo || created.data?.docNo || '');
+        toast.success(
+          `${label} posted${posted.data?.postedJournalId ? ` · GL #${posted.data.postedJournalId}` : ''}`
+        );
+      }
       onPosted?.();
       onClose();
       reset();
     } catch (e: any) {
-      toast.error(e.message || 'Post failed');
+      toast.error(e.message || (isEdit ? 'Save failed' : 'Post failed'));
     } finally {
       setSaving(false);
     }
@@ -540,6 +667,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
   // Dense Minerva-like header — tall enough that “(on save)” never clips.
   const editorH = 24;
   const editorWidth = '100%';
+  const editorsLocked = readOnly || loadingDoc;
 
   return (
     <div ref={hostRef} className="absolute inset-0 z-40 overflow-hidden">
@@ -565,7 +693,10 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
           className="flex cursor-move items-center justify-between border-b border-slate-200 bg-gradient-to-r from-brand-ink to-slate-700 px-3 py-1.5 text-white select-none"
           onMouseDown={onTitleDown}
         >
-          <div className="text-sm font-semibold tracking-wide">Stock Transaction</div>
+          <div className="text-sm font-semibold tracking-wide">
+            Stock Transaction{isEdit ? ' · Edit' : ''}
+            {readOnly ? ' · View only' : ''}
+          </div>
           <button
             type="button"
             className="rounded p-0.5 text-white/80 hover:bg-white/10 hover:text-white"
@@ -575,8 +706,16 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
             <X className="h-4 w-4" />
           </button>
         </div>
+        {loadingDoc ? (
+          <div className="px-3 py-2 text-xs text-slate-500">Loading document…</div>
+        ) : null}
 
-        <div className="grid w-full min-w-0 grid-cols-3 gap-x-5 gap-y-1 border-b border-slate-200 bg-slate-50/80 px-3 py-1.5">
+        <div
+          className={cn(
+            'grid w-full min-w-0 grid-cols-3 gap-x-5 gap-y-1 border-b border-slate-200 bg-slate-50/80 px-3 py-1.5',
+            editorsLocked && 'pointer-events-none opacity-80'
+          )}
+        >
           <div className="flex min-w-0 flex-col gap-1">
             <Field label="Auto No">
               <TextBox
@@ -593,6 +732,7 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
+                readOnly={editorsLocked}
                 onValueChanged={(e) => setH('refNo', String(e.value || ''))}
               />
             </Field>
@@ -604,10 +744,11 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
                 displayFormat={dateFmt}
                 stylingMode="outlined"
                 openOnFieldClick
-                min={minDocDate || undefined}
+                readOnly={editorsLocked}
+                min={isEdit ? undefined : minDocDate || undefined}
                 onValueChanged={(e) => {
                   let next = (e.value as Date) || new Date();
-                  if (minDocDate && next < minDocDate) {
+                  if (!isEdit && minDocDate && next < minDocDate) {
                     toast.error(
                       `Document date cannot be older than ${stockTw.createBackdateDays} day(s)`
                     );
@@ -838,15 +979,15 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
           >
             <Editing
               mode="cell"
-              allowUpdating
-              allowAdding
-              allowDeleting
+              allowUpdating={!editorsLocked}
+              allowAdding={!editorsLocked}
+              allowDeleting={!editorsLocked}
               useIcons
               confirmDelete={false}
               newRowPosition="last"
             />
             <Toolbar>
-              <GridItem name="addRowButton" />
+              <GridItem name="addRowButton" visible={!editorsLocked} />
             </Toolbar>
             <Column
               dataField="itemCode"
@@ -890,8 +1031,19 @@ export function StockOpModal({ docType, open, onClose, onPosted }: Props) {
               onValueChanged={(e) => setH('note', String(e.value || ''))}
             />
           </div>
-          <Button text="+" hint="Add row" stylingMode="outlined" onClick={() => void appendLine()} />
-          <Button text="Save" type="default" disabled={saving} onClick={() => void post()} />
+          <Button
+            text="+"
+            hint="Add row"
+            stylingMode="outlined"
+            disabled={editorsLocked}
+            onClick={() => void appendLine()}
+          />
+          <Button
+            text={isEdit ? 'Save' : 'Save'}
+            type="default"
+            disabled={saving || editorsLocked}
+            onClick={() => void post()}
+          />
           <Button text="Cancel" stylingMode="outlined" onClick={() => void requestClose()} />
           <div className="ml-auto flex items-center gap-2 text-xs text-slate-600">
             <span className="font-semibold uppercase tracking-wide text-slate-500">Net</span>

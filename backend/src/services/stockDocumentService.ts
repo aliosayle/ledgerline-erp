@@ -2,7 +2,11 @@ import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { toMysqlDate } from '../utils/mysqlDate';
 import { postJournal, resolveAccountByIdOrCode } from './postingService';
-import { applyStockLedger, ensureStockLedgerSchema } from './stockLedgerService';
+import {
+  applyStockLedger,
+  ensureStockLedgerSchema,
+  recomputeFreeQty,
+} from './stockLedgerService';
 import { applySiteQtyDelta, ensureStockSitesSchema, resolveSiteCode } from './stockSiteService';
 
 async function normalizeDocSites(data: {
@@ -107,6 +111,7 @@ export async function ensureStockDocumentsSchema() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
   await ensureColumn('stock_documents', 'posted_journal_id', 'posted_journal_id BIGINT NULL');
+  await ensureColumn('stock_documents', 'source_id', 'source_id VARCHAR(64) NULL');
   await executeQuery(`
     CREATE TABLE IF NOT EXISTS stock_document_lines (
       id VARCHAR(36) PRIMARY KEY,
@@ -177,6 +182,7 @@ function mapHeader(row: any, lines?: any[]) {
     postedAt: row.posted_at || null,
     postedBy: row.posted_by || null,
     postedJournalId: row.posted_journal_id != null ? String(row.posted_journal_id) : null,
+    sourceId: row.source_id || null,
     createdBy: row.created_by || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -299,13 +305,114 @@ export async function createStockDocument(data: StockDocumentWrite, createdBy?: 
   return getStockDocumentById(id);
 }
 
-export async function updateStockDocument(id: string, data: Partial<StockDocumentWrite>) {
+/**
+ * Undo ledger / site / GL effects of a posted ATLAS stock document and return it to draft.
+ * Minerva-imported headers (source_id) are history-only and cannot be reversed safely.
+ */
+async function reversePostedStockEffects(
+  doc: NonNullable<Awaited<ReturnType<typeof getStockDocumentById>>>
+) {
+  const docType = doc.docType as StockDocType;
+  const meta = META[docType];
+  if (!meta) {
+    throw Object.assign(new Error('Invalid doc type'), { status: 400 });
+  }
+  if (doc.sourceId) {
+    throw Object.assign(
+      new Error('Imported Minerva stock documents are history-only and cannot be edited'),
+      { status: 400 }
+    );
+  }
+
+  const aggregates = await executeQuery<{
+    item_code: string;
+    qd: number;
+    rd: number;
+    od: number;
+    bd: number;
+  }>(
+    `SELECT item_code,
+            COALESCE(SUM(qty_delta), 0) AS qd,
+            COALESCE(SUM(reserve_delta), 0) AS rd,
+            COALESCE(SUM(order_delta), 0) AS od,
+            COALESCE(SUM(b_qty_delta), 0) AS bd
+     FROM stock_movements
+     WHERE doc_id = ?
+     GROUP BY item_code`,
+    [doc.id]
+  );
+
+  if (!aggregates.length) {
+    throw Object.assign(
+      new Error('Posted document has no linked movements to reverse — cannot edit safely'),
+      { status: 400 }
+    );
+  }
+
+  for (const row of aggregates) {
+    const code = String(row.item_code || '').trim();
+    if (!code) continue;
+    await executeQuery(
+      `UPDATE stock_items SET
+         qty = qty - ?,
+         reserve_qty = GREATEST(0, reserve_qty - ?),
+         order_qty = GREATEST(0, order_qty - ?),
+         b_qty = b_qty - ?
+       WHERE item_code = ?`,
+      [n(row.qd), n(row.rd), n(row.od), n(row.bd), code]
+    );
+  }
+
+  for (const line of doc.lines || []) {
+    const qty = n(line.qty);
+    if (qty <= 0) continue;
+    if (meta.isTransfer) {
+      if (doc.siteFrom) await applySiteQtyDelta(line.itemCode, String(doc.siteFrom), qty);
+      if (doc.siteTo) await applySiteQtyDelta(line.itemCode, String(doc.siteTo), -qty);
+    } else {
+      const site = String(doc.siteFrom || line.warehouse || '').trim();
+      if (site) await applySiteQtyDelta(line.itemCode, site, -meta.qtySign * qty);
+    }
+  }
+
+  await executeQuery(`DELETE FROM stock_movements WHERE doc_id = ?`, [doc.id]);
+
+  if (doc.postedJournalId) {
+    const journalId = Number(doc.postedJournalId);
+    if (Number.isFinite(journalId) && journalId > 0) {
+      await executeQuery(`DELETE FROM account_movements WHERE journal_id = ?`, [journalId]);
+    }
+  }
+
+  await executeQuery(
+    `UPDATE stock_documents
+     SET status='draft', posted_at=NULL, posted_by=NULL, posted_journal_id=NULL
+     WHERE id=?`,
+    [doc.id]
+  );
+
+  for (const row of aggregates) {
+    const code = String(row.item_code || '').trim();
+    if (code) await recomputeFreeQty(code);
+  }
+}
+
+export async function updateStockDocument(
+  id: string,
+  data: Partial<StockDocumentWrite>,
+  opts?: { postedBy?: string | null }
+) {
   await ensureStockDocumentsSchema();
   const existing = await getStockDocumentById(id);
   if (!existing) throw Object.assign(new Error('Not found'), { status: 404 });
-  if (existing.status !== 'draft') {
-    throw Object.assign(new Error('Only draft documents can be edited'), { status: 400 });
+
+  const wasPosted = existing.status === 'confirmed' || Boolean(existing.postedAt);
+  if (wasPosted) {
+    await reversePostedStockEffects(existing);
+  } else if (existing.status !== 'draft') {
+    throw Object.assign(new Error('Only draft or posted documents can be edited'), { status: 400 });
   }
+
   const nextFrom = data.siteFrom !== undefined ? data.siteFrom : existing.siteFrom;
   const nextTo = data.siteTo !== undefined ? data.siteTo : existing.siteTo;
   const sites = await normalizeDocSites({ siteFrom: nextFrom, siteTo: nextTo });
@@ -327,6 +434,10 @@ export async function updateStockDocument(id: string, data: Partial<StockDocumen
     ]
   );
   if (data.lines) await replaceLines(id, data.lines);
+
+  if (wasPosted) {
+    return postStockDocument(id, opts?.postedBy);
+  }
   return getStockDocumentById(id);
 }
 

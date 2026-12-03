@@ -106,7 +106,19 @@ router.put(
     if (existing) {
       assertUpdateWithOptionalNewDate(req.access, 'stock', existing.docDate, req.body?.docDate);
     }
-    const row = await updateStockDocument(req.params.id, req.body);
+    const row = await updateStockDocument(req.params.id, req.body, {
+      postedBy: req.user?.username || req.user?.id,
+    });
+    await writeAuditLog({
+      userId: req.user?.id,
+      username: req.user?.username,
+      action: 'update',
+      actionCategory: 'stock',
+      entityType: 'stock_document',
+      entityId: row!.id,
+      entityReference: row!.docNo || row!.id,
+      page: 'stock',
+    });
     res.json({ success: true, data: row });
   })
 );
