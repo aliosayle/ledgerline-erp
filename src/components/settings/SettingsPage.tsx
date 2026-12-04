@@ -59,6 +59,9 @@ export function SettingsPage() {
   const { prefs, ready, setPref } = useUserPreferences();
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [txnOptions, setTxnOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [payingAccounts, setPayingAccounts] = useState<
+    Array<{ id: string; code: string; name: string }>
+  >([]);
   const [saving, setSaving] = useState<string | null>(null);
 
   useEffect(() => {
@@ -78,7 +81,36 @@ export function SettingsPage() {
         setTxnOptions([...base, ...extra]);
       })
       .catch(() => setTxnOptions([{ id: 'ALL', name: 'ALL' }, { id: 'NOM', name: 'NOM' }]));
+    void apiService
+      .searchAccounts('', { limit: 80, postableOnly: true, scope: 'view' })
+      .then((r) => {
+        setPayingAccounts(
+          (r.data || []).map((a: any) => ({
+            id: String(a.id),
+            code: String(a.code || ''),
+            name: String(a.name || ''),
+          }))
+        );
+      })
+      .catch(() => setPayingAccounts([]));
   }, []);
+
+  useEffect(() => {
+    const id = prefs.default_paying_account_id;
+    if (!id) return;
+    if (payingAccounts.some((a) => a.id === id)) return;
+    void apiService
+      .getAccount(id)
+      .then((r) => {
+        if (!r.data?.id) return;
+        setPayingAccounts((prev) =>
+          prev.some((a) => a.id === r.data.id)
+            ? prev
+            : [{ id: r.data.id, code: r.data.code || '', name: r.data.name || '' }, ...prev]
+        );
+      })
+      .catch(() => {});
+  }, [prefs.default_paying_account_id, payingAccounts]);
 
   const save = useCallback(
     async <K extends keyof typeof prefs>(key: K, value: (typeof prefs)[K], label: string) => {
@@ -149,6 +181,34 @@ export function SettingsPage() {
                 const next = String(e.value || 'ALL');
                 if (prefs.default_transaction_type === next) return;
                 void save('default_transaction_type', next, 'Default transaction type');
+              }}
+            />
+          </Row>
+
+          <Row
+            label="Default paying account"
+            hint="Preselects Paying Account (credit/source) on Payment and Pay Check when no sticky CoA account is active."
+          >
+            <SelectBox
+              dataSource={[
+                { id: '', code: '— None —', name: 'No default' },
+                ...payingAccounts,
+              ]}
+              value={prefs.default_paying_account_id || ''}
+              valueExpr="id"
+              displayExpr={(a: any) =>
+                !a?.id ? a?.code || '— None —' : `${a.code}${a.name ? ` — ${a.name}` : ''}`
+              }
+              searchEnabled
+              searchExpr={['code', 'name']}
+              showClearButton
+              stylingMode="outlined"
+              width="100%"
+              disabled={!ready || saving === 'default_paying_account_id'}
+              onValueChanged={(e) => {
+                const next = e.value ? String(e.value) : null;
+                if ((prefs.default_paying_account_id || null) === next) return;
+                void save('default_paying_account_id', next, 'Default paying account');
               }}
             />
           </Row>
@@ -232,8 +292,8 @@ export function SettingsPage() {
       </div>
 
       <p className="mt-auto w-full border-t border-slate-100 px-3 py-3 text-[11px] leading-relaxed text-slate-500 md:px-4">
-        Journal Entry column visibility stays on the JE form (Columns menu) — not duplicated here.
-        Changes apply to new forms and freshly opened tabs.
+        Journal Entry and Payment line column visibility stay on each form (Columns menu) — not
+        duplicated here. Changes apply to new forms and freshly opened tabs.
       </p>
     </div>
   );

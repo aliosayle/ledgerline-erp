@@ -12,8 +12,15 @@ export const ALLOWED_PREF_KEYS = new Set([
    * Value shape: { visible: Record<string, boolean> }
    */
   'je_line_columns',
+  /**
+   * Payment / Pay Check debit lines grid columns.
+   * Value shape: { visible: Record<string, boolean> }
+   */
+  'payment_line_columns',
   /** Currency id preselected on JE Curr 2 and blank document currency fields. */
   'default_currency_id',
+  /** Default paying (credit) account on Payment / Pay Check New. */
+  'default_paying_account_id',
   /** Account statement / movements: include child/sub-accounts by default. */
   'statement_include_children',
   /** Journal Entry header transaction type default (e.g. ALL / NOM / master id). */
@@ -56,7 +63,20 @@ export const PREF_DEFAULTS: Record<string, unknown> = {
       amount2: false,
     },
   },
+  payment_line_columns: {
+    visible: {
+      accountId: true,
+      accountName: false,
+      note: true,
+      refNo: false,
+      currencyId: true,
+      currRate: true,
+      debit: true,
+      amountLc: true,
+    },
+  },
   default_currency_id: null,
+  default_paying_account_id: null,
   statement_include_children: false,
   default_transaction_type: 'ALL',
   default_page_size: 25,
@@ -73,9 +93,26 @@ export function normalizePrefValue(prefKey: string, value: unknown): unknown {
     case 'coa_hide_main_accounts':
     case 'statement_include_children':
       return Boolean(value);
-    case 'default_currency_id': {
+    case 'default_currency_id':
+    case 'default_paying_account_id': {
       if (value == null || value === '') return null;
       return String(value).slice(0, 36);
+    }
+    case 'payment_line_columns': {
+      const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+      const src =
+        raw.visible && typeof raw.visible === 'object'
+          ? (raw.visible as Record<string, unknown>)
+          : (raw as Record<string, unknown>);
+      const defaults =
+        ((PREF_DEFAULTS.payment_line_columns as { visible?: Record<string, boolean> })?.visible) ||
+        {};
+      const visible: Record<string, boolean> = { ...defaults };
+      for (const [k, v] of Object.entries(src)) {
+        if (k === 'visible') continue;
+        if (typeof v === 'boolean') visible[k] = v;
+      }
+      return { visible };
     }
     case 'default_transaction_type': {
       const s = String(value ?? 'ALL').trim().slice(0, 64);

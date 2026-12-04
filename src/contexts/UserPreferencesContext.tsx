@@ -19,6 +19,8 @@ export type SidebarNavPref = {
 export type UserPrefs = {
   coa_hide_main_accounts: boolean;
   default_currency_id: string | null;
+  /** Default paying (credit) account for Payment / Pay Check New. */
+  default_paying_account_id: string | null;
   statement_include_children: boolean;
   default_transaction_type: string;
   default_page_size: number;
@@ -29,6 +31,7 @@ export type UserPrefs = {
 const DEFAULTS: UserPrefs = {
   coa_hide_main_accounts: true,
   default_currency_id: null,
+  default_paying_account_id: null,
   statement_include_children: false,
   default_transaction_type: 'ALL',
   default_page_size: 25,
@@ -62,6 +65,7 @@ function coercePrefs(
   const dateFmt = String(map.get('date_display_format') ?? DEFAULTS.date_display_format);
   const allowedDates: DateDisplayFormat[] = ['dd/MM/yyyy', 'yyyy-MM-dd', 'MM/dd/yyyy'];
   const currencyRaw = map.get('default_currency_id');
+  const payingRaw = map.get('default_paying_account_id');
   return {
     coa_hide_main_accounts: Boolean(
       map.has('coa_hide_main_accounts')
@@ -72,6 +76,8 @@ function coercePrefs(
       currencyRaw == null || currencyRaw === ''
         ? null
         : String(currencyRaw),
+    default_paying_account_id:
+      payingRaw == null || payingRaw === '' ? null : String(payingRaw),
     statement_include_children: Boolean(
       map.has('statement_include_children')
         ? map.get('statement_include_children')

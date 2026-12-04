@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataGrid, {
   Column,
+  ColumnChooser,
+  ColumnChooserSearch,
+  ColumnChooserSelection,
   Editing,
   Lookup,
   Selection,
@@ -42,6 +45,34 @@ import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import type { ReactNode } from 'react';
 
 const H = 22;
+const PREF_PAYMENT_COLUMNS = 'payment_line_columns';
+
+/** Payment debit-line columns (chooser + `payment_line_columns` pref). */
+const DEFAULT_PAYMENT_COL_VISIBLE: Record<string, boolean> = {
+  accountId: true,
+  accountName: false,
+  note: true,
+  refNo: false,
+  currencyId: true,
+  currRate: true,
+  debit: true,
+  amountLc: true,
+};
+
+function readPaymentColumnVisibility(grid: {
+  columnOption: (field: string, opt: string) => unknown;
+}): Record<string, boolean> {
+  const next = { ...DEFAULT_PAYMENT_COL_VISIBLE };
+  for (const key of Object.keys(DEFAULT_PAYMENT_COL_VISIBLE)) {
+    try {
+      const vis = grid.columnOption(key, 'visible');
+      if (typeof vis === 'boolean') next[key] = vis;
+    } catch {
+      /* skip */
+    }
+  }
+  return next;
+}
 
 function dual(a: ReactNode, b?: ReactNode) {
   return (
@@ -50,6 +81,20 @@ function dual(a: ReactNode, b?: ReactNode) {
       {b || <span />}
     </div>
   );
+}
+
+function ratesFromCurrency(cur: Currency | undefined, fallbackRate: number | null) {
+  const currRate =
+    cur?.exchangeRate != null && Number(cur.exchangeRate) > 0
+      ? Number(cur.exchangeRate)
+      : fallbackRate != null && fallbackRate > 0
+        ? fallbackRate
+        : null;
+  const rate2 =
+    cur?.secondaryRate != null && Number(cur.secondaryRate) > 0
+      ? Number(cur.secondaryRate)
+      : currRate;
+  return { currRate, rate2 };
 }
 
 function lookupStore(kind: 'jobs' | 'contacts' | 'departments' | 'transaction_types') {
@@ -263,6 +308,7 @@ export function VouchersPage({
   const { prefs } = useUserPreferences();
   const dateFmt = prefs.date_display_format;
   const defaultCurrencyId = prefs.default_currency_id || '';
+  const defaultPayingAccountId = prefs.default_paying_account_id || '';
   const canCreate = hasAnyPermission(['vouchers:create'] as any);
   const canEdit = hasAnyPermission(['vouchers:edit'] as any);
   const canDelete = hasAnyPermission(['vouchers:delete'] as any);
@@ -294,16 +340,21 @@ export function VouchersPage({
   const [partyBalance, setPartyBalance] = useState<number | null>(null);
   const [lines, setLines] = useState<AllocLine[]>([blankLine(1)]);
   const [debitLines, setDebitLines] = useState<DebitLine[]>([blankDebitLine(1)]);
+  const [colsReady, setColsReady] = useState(!isMultiPaymentDoc(docType));
   const gridRef = useRef<DataGridRef>(null);
   const linesGridRef = useRef<DataGridRef>(null);
   const debitLinesRef = useRef<DebitLine[]>([blankDebitLine(1)]);
   const accountCacheRef = useRef<Map<string, Account>>(new Map());
+  const currenciesRef = useRef<Currency[]>([]);
+  const colVisibleRef = useRef<Record<string, boolean>>({ ...DEFAULT_PAYMENT_COL_VISIBLE });
+  const colSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [form, setForm] = useState(() =>
     emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId)
   );
   const formRef = useRef(form);
   formRef.current = form;
   debitLinesRef.current = debitLines;
+  currenciesRef.current = currencies;
   const jobStore = useMemo(() => lookupStore('jobs'), []);
   const contactStore = useMemo(() => lookupStore('contacts'), []);
   const departStore = useMemo(() => lookupStore('departments'), []);
@@ -412,6 +463,7 @@ export function VouchersPage({
         setDebitLines(starter);
         debitLinesRef.current = starter;
         void refreshPartyBalance(multiPayment ? next.cashAccountId : partyAccountId);
+        // Default paying account (when no sticky) applied after prefs/currency settle — see seed effect.
       }
     }
     void load();
@@ -430,6 +482,170 @@ export function VouchersPage({
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
   }, []);
+
+  const loadColumnPrefs = useCallback(async () => {
+    if (!multiPayment) {
+      setColsReady(true);
+      return;
+    }
+    try {
+      const res = await apiService.getUserPreference(PREF_PAYMENT_COLUMNS);
+      const raw = res.data?.value as
+        | { visible?: Record<string, boolean> }
+        | Record<string, boolean>
+        | null;
+      const visible =
+        raw && typeof raw === 'object' && (raw as { visible?: unknown }).visible
+          ? (raw as { visible: Record<string, boolean> }).visible
+          : raw && typeof raw === 'object'
+            ? (raw as Record<string, boolean>)
+            : null;
+      if (visible && typeof visible === 'object') {
+        colVisibleRef.current = { ...DEFAULT_PAYMENT_COL_VISIBLE, ...visible };
+      } else {
+        colVisibleRef.current = { ...DEFAULT_PAYMENT_COL_VISIBLE };
+      }
+    } catch {
+      colVisibleRef.current = { ...DEFAULT_PAYMENT_COL_VISIBLE };
+    } finally {
+      setColsReady(true);
+    }
+  }, [multiPayment]);
+
+  const persistColumnPrefs = useCallback((next: Record<string, boolean>) => {
+    colVisibleRef.current = next;
+    if (colSaveTimer.current) clearTimeout(colSaveTimer.current);
+    colSaveTimer.current = setTimeout(() => {
+      void apiService
+        .setUserPreference(PREF_PAYMENT_COLUMNS, { visible: { ...colVisibleRef.current } })
+        .catch(() => {});
+    }, 300);
+  }, []);
+
+  useEffect(() => {
+    void loadColumnPrefs();
+    return () => {
+      if (colSaveTimer.current) clearTimeout(colSaveTimer.current);
+    };
+  }, [loadColumnPrefs]);
+
+  const colOn = (key: string) => colVisibleRef.current[key] !== false;
+
+  const onLinesOptionChanged = (e: any) => {
+    if (typeof e?.fullName === 'string' && e.fullName.includes('visible') && e.name === 'columns') {
+      const grid = linesGridRef.current?.instance();
+      if (!grid) return;
+      persistColumnPrefs(readPaymentColumnVisibility(grid));
+    }
+  };
+
+  const currencyFieldsFromAccount = useCallback(
+    (account: Account | undefined | null) => {
+      if (!account) return null;
+      const preferredId = defaultCurrencyId || '';
+      const curId = account.currencyId || preferredId || '';
+      const list = currenciesRef.current;
+      const cur =
+        list.find((c) => c.id === curId) ||
+        list.find((c) => c.code === account.currencyCode) ||
+        null;
+      const rates = ratesFromCurrency(cur || undefined, formRef.current.currRate);
+      return {
+        currencyId: cur?.id || curId || formRef.current.currencyId || '',
+        currencyCode: cur?.code || account.currencyCode || '',
+        currRate: rates.currRate,
+        rate2: rates.rate2,
+      };
+    },
+    [defaultCurrencyId]
+  );
+
+  const applyPayingAccount = useCallback(
+    (account: Account) => {
+      const money = currencyFieldsFromAccount(account);
+      setForm((f) => ({
+        ...f,
+        cashAccountId: account.id,
+        cashAccountCode: account.code || '',
+        cashAccountName: account.name || '',
+        ...(money
+          ? {
+              currencyId: money.currencyId || f.currencyId,
+              currRate: money.currRate ?? f.currRate,
+              rate2: money.rate2 ?? f.rate2,
+            }
+          : {}),
+      }));
+      if (money?.currRate != null) {
+        setDebitLines((prev) => {
+          const next = prev.map((l) => {
+            if (l.accountId) return l;
+            const rate = money.currRate;
+            return {
+              ...l,
+              currencyId: l.currencyId || money.currencyId,
+              currencyCode: l.currencyCode || money.currencyCode,
+              currRate: l.currRate != null && l.currRate > 0 ? l.currRate : rate,
+              amountLc: recomputeDebitLc(
+                Number(l.debit) || 0,
+                l.currRate != null && l.currRate > 0 ? l.currRate : rate
+              ),
+            };
+          });
+          debitLinesRef.current = next;
+          return next;
+        });
+      }
+      void refreshPartyBalance(account.id);
+    },
+    [currencyFieldsFromAccount, refreshPartyBalance]
+  );
+
+  /** Sticky CoA wins; else Settings default paying account. */
+  const seedPayingAccount = useCallback(async () => {
+    if (!multiPayment) return;
+    if (partyAccountId) {
+      // emptyForm already seeded sticky into cash*; fill rates/name if needed.
+      try {
+        const r = await apiService.getAccount(String(partyAccountId));
+        if (r.data?.id) applyPayingAccount(r.data);
+      } catch {
+        /* keep sticky codes */
+      }
+      return;
+    }
+    // Prefer in-memory prefs; fall back to API (Settings may have saved in another tab).
+    let payingId = defaultPayingAccountId || '';
+    if (!payingId) {
+      try {
+        const pref = await apiService.getUserPreference('default_paying_account_id');
+        const v = pref.data?.value;
+        payingId = v != null && v !== '' ? String(v) : '';
+      } catch {
+        payingId = '';
+      }
+    }
+    if (!payingId) return;
+    // Skip only when a different paying account is already chosen (user override).
+    if (
+      formRef.current.cashAccountId &&
+      formRef.current.cashAccountId !== payingId &&
+      formRef.current.cashAccountCode
+    ) {
+      return;
+    }
+    try {
+      const r = await apiService.getAccount(String(payingId));
+      if (r.data?.id) applyPayingAccount(r.data);
+    } catch {
+      /* ignore */
+    }
+  }, [multiPayment, partyAccountId, defaultPayingAccountId, applyPayingAccount]);
+
+  useEffect(() => {
+    if (!multiPayment || mode !== 'form' || editingId) return;
+    void seedPayingAccount();
+  }, [multiPayment, mode, editingId, seedPayingAccount]);
 
   // Seed currency + rates once currencies are known (also fill rates when id already set).
   useEffect(() => {
@@ -498,6 +714,7 @@ export function VouchersPage({
     debitLinesRef.current = starter;
     void refreshPartyBalance(multiPayment ? next.cashAccountId : partyAccountId);
     setMode('form');
+    void seedPayingAccount();
   };
 
   const mapVoucherToForm = (v: any) => ({
@@ -790,35 +1007,63 @@ export function VouchersPage({
         rowData.accountName = cached.name || '';
         if (cached.id) accountCacheRef.current.set(String(cached.id), cached);
       }
+      const money = currencyFieldsFromAccount(cached);
+      if (money) {
+        rowData.currencyId = money.currencyId;
+        rowData.currencyCode = money.currencyCode;
+        rowData.currRate = money.currRate;
+        rowData.amountLc = recomputeDebitLc(Number(rowData.debit) || 0, money.currRate);
+      }
       const patch: Partial<DebitLine> = {
         accountId: id,
         accountCode: String(rowData.accountCode || ''),
         accountName: String(rowData.accountName || ''),
+        ...(money
+          ? {
+              currencyId: money.currencyId,
+              currencyCode: money.currencyCode,
+              currRate: money.currRate,
+              amountLc: recomputeDebitLc(Number(rowData.debit) || 0, money.currRate),
+            }
+          : {}),
       };
       if (lineNo) {
         setDebitLines((prev) => {
           const next = prev.map((l) => (l.lineNo === lineNo ? { ...l, ...patch } : l));
           debitLinesRef.current = next;
+          syncDebitTotals(next);
           return next;
         });
       }
-      if (cached?.code) return;
+      const needsFetch = !cached?.code || (cached && !cached.currencyId && !cached.currencyCode);
+      if (!needsFetch && cached?.code) return;
       void apiService.getAccount(id).then((r) => {
         const a = r.data as Account;
         if (!a?.id) return;
         accountCacheRef.current.set(String(a.id), a);
+        const filled = currencyFieldsFromAccount(a);
         setDebitLines((prev) => {
-          const next = prev.map((l) =>
-            l.accountId === id || (lineNo && l.lineNo === lineNo)
-              ? { ...l, accountId: a.id, accountCode: a.code || '', accountName: a.name || '' }
-              : l
-          );
+          const next = prev.map((l) => {
+            if (!(l.accountId === id || (lineNo && l.lineNo === lineNo))) return l;
+            const rate = filled?.currRate ?? l.currRate;
+            return {
+              ...l,
+              accountId: a.id,
+              accountCode: a.code || '',
+              accountName: a.name || '',
+              currencyId: filled?.currencyId || l.currencyId,
+              currencyCode: filled?.currencyCode || l.currencyCode,
+              currRate: rate,
+              amountLc: recomputeDebitLc(Number(l.debit) || 0, rate),
+            };
+          });
           debitLinesRef.current = next;
+          syncDebitTotals(next);
           return next;
         });
       });
     },
-    []
+    [currencyFieldsFromAccount, syncDebitTotals]
   );
 
   const accountDisplay = useCallback(
@@ -1049,13 +1294,7 @@ export function VouchersPage({
                       return;
                     }
                     void apiService.getAccount(String(id)).then((r) => {
-                      setForm((f) => ({
-                        ...f,
-                        cashAccountId: r.data.id,
-                        cashAccountCode: r.data.code,
-                        cashAccountName: r.data.name,
-                      }));
-                      void refreshPartyBalance(r.data.id);
+                      if (r.data?.id) applyPayingAccount(r.data);
                     });
                     return;
                   }
@@ -1535,6 +1774,7 @@ export function VouchersPage({
 
           <div className="atlas-so-body">
             {multiPayment ? (
+              colsReady ? (
               <DataGrid
                 ref={linesGridRef}
                 className="atlas-je-lines"
@@ -1550,6 +1790,7 @@ export function VouchersPage({
                   prepareLinesFilterEditors(e);
                   attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
                 }}
+                onOptionChanged={onLinesOptionChanged}
                 onKeyDown={(e) => {
                   const ev = e.event as KeyboardEvent | undefined;
                   const key = String(ev?.key || '');
@@ -1616,6 +1857,10 @@ export function VouchersPage({
                 }}
               >
                 <AtlasSoLinesFilter />
+                <ColumnChooser enabled mode="select" height={420} title="Columns">
+                  <ColumnChooserSearch enabled editorOptions={{ placeholder: 'Search…' }} />
+                  <ColumnChooserSelection allowSelectAll selectByClick />
+                </ColumnChooser>
                 <Editing
                   mode="cell"
                   allowUpdating={!posted}
@@ -1631,11 +1876,16 @@ export function VouchersPage({
                   cssClass="atlas-je-acc-col"
                   minWidth={240}
                   width={260}
+                  allowHiding={false}
                   calculateDisplayValue={glLineDisplayValue}
                   headerCellRender={() =>
                     atlasSoAddLineHeader('Acc #', () => void appendDebitLine(), {
                       disabled: posted,
                       title: 'Add debit account',
+                      columnsTitle: 'Columns',
+                      onColumns: () => {
+                        linesGridRef.current?.instance()?.showColumnChooser();
+                      },
                     })
                   }
                   setCellValue={(rowData, value) =>
@@ -1666,22 +1916,33 @@ export function VouchersPage({
                   minWidth={120}
                   allowEditing={false}
                   cssClass="atlas-je-cell-locked"
+                  defaultVisible={colOn('accountName')}
                 />
-                <Column dataField="note" caption="Note" minWidth={140} />
-                <Column dataField="refNo" caption="Ref" width={100} />
+                <Column
+                  dataField="note"
+                  caption="Note"
+                  minWidth={140}
+                  defaultVisible={colOn('note')}
+                />
+                <Column
+                  dataField="refNo"
+                  caption="Ref"
+                  width={100}
+                  defaultVisible={colOn('refNo')}
+                />
                 <Column
                   dataField="currencyId"
                   caption="Curr"
                   width={90}
+                  defaultVisible={colOn('currencyId')}
                   setCellValue={(rowData, value) => {
                     const rd = rowData as DebitLine;
-                    const cur = currencies.find((c) => c.id === value);
-                    const rate =
-                      cur?.exchangeRate != null ? Number(cur.exchangeRate) : formRef.current.currRate;
+                    const cur = currenciesRef.current.find((c) => c.id === value);
+                    const rates = ratesFromCurrency(cur, formRef.current.currRate);
                     rd.currencyId = value || '';
                     rd.currencyCode = cur?.code || '';
-                    rd.currRate = rate;
-                    rd.amountLc = recomputeDebitLc(Number(rd.debit) || 0, rate);
+                    rd.currRate = rates.currRate;
+                    rd.amountLc = recomputeDebitLc(Number(rd.debit) || 0, rates.currRate);
                   }}
                 >
                   <Lookup dataSource={currencies} valueExpr="id" displayExpr="code" allowClearing />
@@ -1692,6 +1953,7 @@ export function VouchersPage({
                   dataType="number"
                   width={80}
                   format="#,##0.####"
+                  defaultVisible={colOn('currRate')}
                   setCellValue={(rowData, value) => {
                     const rd = rowData as DebitLine;
                     const rate = value != null ? Number(value) : null;
@@ -1706,6 +1968,8 @@ export function VouchersPage({
                   width={110}
                   format="#,##0.00##"
                   cssClass="atlas-je-cell-edit"
+                  allowHiding={false}
+                  defaultVisible={colOn('debit')}
                   setCellValue={(rowData, value) => {
                     const rd = rowData as DebitLine;
                     const debit = Number(value) || 0;
@@ -1721,8 +1985,12 @@ export function VouchersPage({
                   format="#,##0.00##"
                   allowEditing={false}
                   cssClass="atlas-je-cell-locked"
+                  defaultVisible={colOn('amountLc')}
                 />
               </DataGrid>
+              ) : (
+                <div className="p-3 text-xs text-slate-500">Loading columns…</div>
+              )
             ) : (
               <DataGrid
                 dataSource={lines}
