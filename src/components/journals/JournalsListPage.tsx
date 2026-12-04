@@ -24,6 +24,8 @@ import {
   journalDocumentTabMeta,
 } from '../../lib/openJournalDocument';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
+import { useAuth } from '../../contexts/AuthContext';
+import { JournalDetailsPage } from './JournalDetailsPage';
 
 const STORAGE_KEY = 'ledgerline-journals-list-grid-v2';
 const FORCE_VISIBLE = ['entryDate', 'transNo', 'accountCode', 'accountName', 'net'];
@@ -61,6 +63,9 @@ export function JournalsListPage() {
   const { prefs } = useUserPreferences();
   const dateFmt = prefs.date_display_format;
   const { addTab } = useTabs();
+  const { hasAnyPermission } = useAuth();
+  /** Edit/update → open ATLAS JE form (editable, reverse+repost if posted). Else view-only. */
+  const canEditJournal = hasAnyPermission(['journals:edit'] as any);
   const [from, setFrom] = useState<Date | null>(() => daysAgo(30));
   const [to, setTo] = useState<Date | null>(() => new Date());
   const [docType, setDocType] = useState<number | null>(null);
@@ -158,23 +163,34 @@ export function JournalsListPage() {
       if (!row?.journalId || opening) return;
       setOpening(true);
       try {
+        const fallback = {
+          journalId: String(row.journalId),
+          transNo: row.transNo || null,
+        };
+        // No edit permission → always ledger view-only (even if an ATLAS header exists).
+        if (!canEditJournal) {
+          const meta = journalDocumentTabMeta(null, fallback);
+          addTab({
+            title: `${meta.title} · View only`,
+            path: meta.path,
+            component: (
+              <JournalDetailsPage journalId={fallback.journalId} transNo={fallback.transNo} />
+            ),
+            closable: true,
+          });
+          return;
+        }
         const res = await apiService.resolveJournalDocument({
           journalId: String(row.journalId),
           transNo: row.transNo || null,
           docType: row.docType ?? null,
         });
         const doc = res.data || null;
-        const meta = journalDocumentTabMeta(doc, {
-          journalId: String(row.journalId),
-          transNo: row.transNo || null,
-        });
+        const meta = journalDocumentTabMeta(doc, fallback);
         addTab({
           title: meta.title,
           path: meta.path,
-          component: journalDocumentComponent(doc, {
-            journalId: String(row.journalId),
-            transNo: row.transNo || null,
-          }),
+          component: journalDocumentComponent(doc, fallback),
           closable: true,
         });
       } catch (e: any) {
@@ -183,7 +199,7 @@ export function JournalsListPage() {
         setOpening(false);
       }
     },
-    [addTab, opening]
+    [addTab, opening, canEditJournal]
   );
 
   const typeItems = useMemo(

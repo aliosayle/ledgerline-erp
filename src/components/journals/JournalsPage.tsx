@@ -938,7 +938,13 @@ export function JournalsPage({
 
   /** Save + post to statement in one action (no separate Post button). */
   const save = async () => {
-    if (header.postedJournalId) {
+    const isNewDoc = !editingId;
+    const canMutate = isNewDoc ? canCreate : canEdit;
+    if (!canMutate) {
+      toast.message(isNewDoc ? 'No permission to create journals' : 'No permission to edit journals');
+      return null;
+    }
+    if (header.postedJournalId && !canEdit) {
       toast.message('Already posted to statement');
       return null;
     }
@@ -1015,6 +1021,9 @@ export function JournalsPage({
   const field = atlasSoField;
 
   const posted = Boolean(header.postedJournalId);
+  /** Editable when user can create (new) or edit (existing, including posted → reverse+repost). */
+  const canMutate = editingId ? canEdit : canCreate;
+  const editorsLocked = !canMutate;
   const sumD = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
   const sumC = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
   const sumDLc = lines.reduce((s, l) => s + (Number(l.debitLc) || 0), 0);
@@ -1033,6 +1042,7 @@ export function JournalsPage({
       : 'Balanced';
 
   const appendLine = () => {
+    if (editorsLocked) return -1;
     const cur = linesRef.current;
     const nextNo = Math.max(0, ...cur.map((l) => l.lineNo)) + 1;
     const prev = cur.length ? cur[cur.length - 1] : undefined;
@@ -1054,7 +1064,7 @@ export function JournalsPage({
   };
 
   const deleteFocusedLine = useCallback(() => {
-    if (posted) return;
+    if (editorsLocked) return;
     const grid = linesGridRef.current?.instance?.();
     let target: JeLine | undefined;
     try {
@@ -1111,10 +1121,10 @@ export function JournalsPage({
       return out;
     });
     window.setTimeout(syncLinesGridDims, 30);
-  }, [posted, syncLinesGridDims]);
+  }, [editorsLocked, syncLinesGridDims]);
 
   const linesArrowOpts = {
-    isPosted: posted,
+    isPosted: editorsLocked,
     leftmostDataField: 'accountId',
     // Enter opens these SelectBox/lookup columns (also auto-detected via atlasLinesNav).
     lookupDataFields: ['accountId', 'currencyCode', 'job', 'department', 'contact'],
@@ -1135,12 +1145,12 @@ export function JournalsPage({
   };
 
   const formDirty = useMemo(() => {
-    if (mode !== 'form' || posted) return false;
+    if (mode !== 'form' || editorsLocked) return false;
     if (String(header.note || '').trim()) return true;
     if (String(header.docNo || '').trim()) return true;
     if (String(header.job || '').trim()) return true;
     return lines.some((l) => !isJeLineEmpty(l));
-  }, [mode, posted, header.note, header.docNo, header.job, lines]);
+  }, [mode, editorsLocked, header.note, header.docNo, header.job, lines]);
 
   useEffect(() => {
     if (mode !== 'form') {
@@ -1151,7 +1161,7 @@ export function JournalsPage({
     const keys = [`/accounts/ops/${docType}`, `/journals/doc/journal/${docType}`];
     const guard = {
       confirmClose: async () => {
-        if (!formDirty || posted) return true;
+        if (!formDirty || editorsLocked) return true;
         return showAtlasConfirm({
           title: 'Discard journal entry?',
           message: 'This journal entry has unsaved data. Close the tab and discard?',
@@ -1165,11 +1175,11 @@ export function JournalsPage({
     return () => {
       for (const k of keys) setTabCloseGuard(k, null);
     };
-  }, [mode, docType, formDirty, posted]);
+  }, [mode, docType, formDirty, editorsLocked]);
 
   const runUtility = async (id: string) => {
-    if (posted) {
-      toast.message('Posted journals are locked');
+    if (editorsLocked) {
+      toast.message(posted ? 'View only — no edit permission' : 'View only');
       return;
     }
     if (id === 'delete_all') {
@@ -1315,7 +1325,7 @@ export function JournalsPage({
     const target =
       cur.find((l) => !String(l.accountId || '').trim()) ||
       cur[0];
-    if (target && !posted) {
+    if (target && !editorsLocked) {
       const patchRow: Record<string, unknown> = { ...target, lineNo: target.lineNo };
       applyAccountToLine(patchRow, row);
     }
@@ -1348,6 +1358,7 @@ export function JournalsPage({
                         searchEnabled
                         searchTimeout={200}
                         showClearButton
+                        readOnly={editorsLocked}
                         placeholder="Control account…"
                         stylingMode="outlined"
                         height={H}
@@ -1395,7 +1406,8 @@ export function JournalsPage({
                     height={H}
                     displayFormat={dateFmt}
                     stylingMode="outlined"
-                    openOnFieldClick
+                    openOnFieldClick={!editorsLocked}
+                    readOnly={editorsLocked}
                     onValueChanged={(e) => setField('journalDate', e.value ? todayFrom(e.value) : '')}
                   />
                 ),
@@ -1408,6 +1420,7 @@ export function JournalsPage({
                     value={header.docNo}
                     height={H}
                     stylingMode="outlined"
+                    readOnly={editorsLocked}
                     onValueChanged={(e) => setField('docNo', e.value || '')}
                   />
                 ),
@@ -1420,6 +1433,7 @@ export function JournalsPage({
                     displayExpr={(r: any) => (r?.name ? `${r.id} — ${r.name}` : r?.id || '')}
                     searchEnabled
                     showClearButton
+                    readOnly={editorsLocked}
                     stylingMode="outlined"
                     height={H}
                     onValueChanged={(e) => setField('job', e.value || '')}
@@ -1435,6 +1449,7 @@ export function JournalsPage({
                     valueExpr="id"
                     displayExpr={(r: any) => r?.name || r?.id || ''}
                     searchEnabled
+                    readOnly={editorsLocked}
                     stylingMode="outlined"
                     height={H}
                     onValueChanged={(e) => setField('transactionType', e.value || 'ALL')}
@@ -1451,6 +1466,7 @@ export function JournalsPage({
                     }
                     searchEnabled
                     showClearButton
+                    readOnly={editorsLocked}
                     stylingMode="outlined"
                     height={H}
                     onValueChanged={(e) => {
@@ -1482,6 +1498,7 @@ export function JournalsPage({
                     height={H}
                     stylingMode="outlined"
                     format="#,##0.####"
+                    readOnly={editorsLocked}
                     onValueChanged={(e) => setField('currRate', e.value ?? null)}
                   />
                 ),
@@ -1492,6 +1509,7 @@ export function JournalsPage({
                     height={H}
                     stylingMode="outlined"
                     format="#,##0.####"
+                    readOnly={editorsLocked}
                     onValueChanged={(e) => setField('rate2', e.value ?? null)}
                   />
                 )
@@ -1509,6 +1527,7 @@ export function JournalsPage({
                     displayExpr="text"
                     height={H}
                     stylingMode="outlined"
+                    readOnly={editorsLocked}
                     onValueChanged={(e) => {
                       const on = Boolean(e.value);
                       setField('autoExchange', on);
@@ -1525,7 +1544,13 @@ export function JournalsPage({
                 field(
                   'Status',
                   <TextBox
-                    value={posted ? 'Posted' : header.status || 'draft'}
+                    value={
+                      editorsLocked
+                        ? `${posted ? 'Posted' : header.status || 'draft'} · View only`
+                        : posted
+                          ? 'Posted'
+                          : header.status || 'draft'
+                    }
                     height={H}
                     stylingMode="outlined"
                     readOnly
@@ -1584,7 +1609,7 @@ export function JournalsPage({
                 const field = String(e.column.dataField || '');
                 const row = e.data as JeLine | undefined;
                 let locked =
-                  posted ||
+                  editorsLocked ||
                   e.column.allowEditing === false ||
                   (header.autoExchange &&
                     ['debitLc', 'creditLc', 'debit2', 'credit2', 'amount2'].includes(field));
@@ -1616,7 +1641,7 @@ export function JournalsPage({
                 const ev = e.event as KeyboardEvent | undefined;
                 const key = String(ev?.key || '');
                 if (
-                  !posted &&
+                  !editorsLocked &&
                   (ev?.ctrlKey || ev?.metaKey) &&
                   (key === 'd' || key === 'D') &&
                   !ev?.altKey
@@ -1714,9 +1739,9 @@ export function JournalsPage({
               <AtlasSoLinesFilter />
               <Editing
                 mode="cell"
-                allowUpdating={!posted}
+                allowUpdating={!editorsLocked}
                 allowAdding={false}
-                allowDeleting={!posted}
+                allowDeleting={!editorsLocked}
                 useIcons
                 confirmDelete={false}
                 newRowPosition="last"
@@ -1744,7 +1769,7 @@ export function JournalsPage({
                 }}
                 headerCellRender={() =>
                   atlasSoAddLineHeader('Acc #', () => void appendLine(), {
-                    disabled: posted,
+                    disabled: editorsLocked,
                     title: 'Add line',
                     columnsTitle: 'Columns',
                     onColumns: () => {
@@ -2064,6 +2089,7 @@ export function JournalsPage({
                   minHeight={28}
                   stylingMode="outlined"
                   autoResizeEnabled={false}
+                  readOnly={editorsLocked}
                   onValueChanged={(e) => setField('note', e.value || '')}
                 />
               </label>
@@ -2101,22 +2127,36 @@ export function JournalsPage({
                 </button>
                 {(() => {
                   const isNew = !editingId;
-                  const canSavePerm = !posted && (isNew ? canCreate : canEdit) && canPost;
+                  const canSavePerm = (isNew ? canCreate : canEdit) && canPost;
                   if (!canSavePerm && !posted) return null;
+                  if (!canSavePerm && posted) {
+                    return (
+                      <button
+                        type="button"
+                        disabled
+                        className="atlas-je-footer-btn atlas-je-footer-btn-primary"
+                        title="View only — no edit permission"
+                      >
+                        Posted
+                      </button>
+                    );
+                  }
                   const saveBlocked = !linesBalanced;
                   return (
                     <button
                       type="button"
-                      disabled={saving || posting || posted || !canSavePerm || saveBlocked}
+                      disabled={saving || posting || !canSavePerm || saveBlocked}
                       onClick={() => void save()}
                       className="atlas-je-footer-btn atlas-je-footer-btn-primary"
                       title={
                         saveBlocked
                           ? balanceHint
-                          : 'Save and post to account statement'
+                          : posted
+                            ? 'Save changes and re-post to statement'
+                            : 'Save and post to account statement'
                       }
                     >
-                      {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
+                      {saving || posting ? 'Saving…' : 'Save'}
                     </button>
                   );
                 })()}

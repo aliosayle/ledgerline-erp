@@ -390,11 +390,46 @@ export async function createJournal(data: any, createdBy?: string | null) {
   return getJournalById(id);
 }
 
+/**
+ * Undo statement lines for a posted ATLAS JE and return the header to draft
+ * so update + re-post can run (same idea as stock document edit).
+ */
+async function reversePostedJournalEffects(
+  existing: NonNullable<Awaited<ReturnType<typeof getJournalById>>>
+) {
+  const journalId = Number(existing.postedJournalId);
+  if (!Number.isFinite(journalId) || journalId <= 0) {
+    throw Object.assign(new Error('Posted journal has no linked statement id'), { status: 400 });
+  }
+  // Prefer ATLAS-tagged movements; fall back to journal_id match for older posts.
+  const tagged = await executeQuerySingle<{ c: number }>(
+    `SELECT COUNT(*) AS c FROM account_movements
+     WHERE journal_id = ? AND note2 = ?`,
+    [journalId, `atlas:${existing.docType}:${existing.id}`]
+  );
+  if (Number(tagged?.c || 0) > 0) {
+    await executeQuery(`DELETE FROM account_movements WHERE journal_id = ? AND note2 = ?`, [
+      journalId,
+      `atlas:${existing.docType}:${existing.id}`,
+    ]);
+  } else {
+    await executeQuery(`DELETE FROM account_movements WHERE journal_id = ?`, [journalId]);
+  }
+  await executeQuery(
+    `UPDATE gl_journals
+     SET status='draft', posted_journal_id=NULL, posted_at=NULL, posted_by=NULL
+     WHERE id=?`,
+    [existing.id]
+  );
+}
+
 export async function updateJournal(id: string, data: any) {
   await ensureJournalsSchema();
   const existing = await getJournalById(id);
   if (!existing) throw Object.assign(new Error('Not found'), { status: 404 });
-  if (existing.postedJournalId) throw Object.assign(new Error('Posted journal locked'), { status: 400 });
+  if (existing.postedJournalId) {
+    await reversePostedJournalEffects(existing);
+  }
   const autoExchange =
     data.autoExchange != null ? Boolean(data.autoExchange) : Boolean(existing.autoExchange);
   await executeQuery(
@@ -403,7 +438,7 @@ export async function updateJournal(id: string, data: any) {
       job=?, transaction_type=?, currency2_id=?, auto_exchange=?, curr_rate=?, rate2=?
      WHERE id=?`,
     [
-      data.status ?? existing.status,
+      data.status ?? 'draft',
       data.docNo !== undefined ? data.docNo : existing.docNo,
       data.journalDate !== undefined ? toMysqlDate(data.journalDate) : existing.journalDate,
       data.controlAccountId !== undefined ? data.controlAccountId : existing.controlAccountId,
