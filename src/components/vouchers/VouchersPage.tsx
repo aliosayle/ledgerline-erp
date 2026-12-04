@@ -23,6 +23,7 @@ import {
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
+  glLineDisplayValue,
   lineDeleteCancelFlag,
   handleLinesArrowKey,
   prepareLinesFilterEditors,
@@ -80,9 +81,14 @@ const LABELS: Record<VoucherDocType, string> = {
   debit_note: 'Debit Note',
 };
 
-/** Receipt-family: party is Credit Account; Payment-family: party is Debit Account. */
+/** Receipt-family: party is Credit Account; Payment-family (legacy single): party is Debit Account. */
 function partyIsCredit(docType: VoucherDocType) {
   return docType === 'receipt' || docType === 'receipt_cheque' || docType === 'credit_note';
+}
+
+/** Payment / Pay Check use multi-debit grid (header = paying credit account). */
+function isMultiPaymentDoc(docType: VoucherDocType) {
+  return docType === 'payment' || docType === 'payment_cheque';
 }
 
 function today() {
@@ -108,6 +114,21 @@ type AllocLine = {
   paidAmount: number;
 };
 
+/** Multi-payment debit row (account + amount). */
+type DebitLine = {
+  lineNo: number;
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+  currencyId: string;
+  currencyCode: string;
+  currRate: number | null;
+  note: string;
+  refNo: string;
+  debit: number;
+  amountLc: number;
+};
+
 function blankLine(n: number): AllocLine {
   return {
     lineNo: n,
@@ -119,6 +140,22 @@ function blankLine(n: number): AllocLine {
     currencyId: '',
     netAmount: 0,
     paidAmount: 0,
+  };
+}
+
+function blankDebitLine(n: number, defaults?: Partial<DebitLine>): DebitLine {
+  return {
+    lineNo: n,
+    accountId: defaults?.accountId ?? '',
+    accountCode: defaults?.accountCode ?? '',
+    accountName: defaults?.accountName ?? '',
+    currencyId: defaults?.currencyId ?? '',
+    currencyCode: defaults?.currencyCode ?? '',
+    currRate: defaults?.currRate ?? null,
+    note: defaults?.note ?? '',
+    refNo: defaults?.refNo ?? '',
+    debit: defaults?.debit ?? 0,
+    amountLc: defaults?.amountLc ?? 0,
   };
 }
 
@@ -134,6 +171,32 @@ function isAllocEmpty(row: AllocLine) {
   );
 }
 
+function isDebitLineEmpty(row: DebitLine) {
+  return (
+    !String(row.accountId || '').trim() &&
+    !String(row.accountCode || '').trim() &&
+    !String(row.note || '').trim() &&
+    !String(row.refNo || '').trim() &&
+    !(Number(row.debit) || 0)
+  );
+}
+
+function carryDebitFromPrev(prev: DebitLine | undefined, headerRate: number | null): Partial<DebitLine> {
+  if (!prev) return { currRate: headerRate };
+  return {
+    currencyId: prev.currencyId || '',
+    currencyCode: prev.currencyCode || '',
+    currRate: prev.currRate ?? headerRate,
+    note: prev.note || '',
+    refNo: prev.refNo || '',
+  };
+}
+
+function recomputeDebitLc(debit: number, rate: number | null) {
+  const r = rate != null && rate > 0 ? rate : 1;
+  return Math.round(debit * r * 10000) / 10000;
+}
+
 function emptyForm(
   docType: VoucherDocType,
   partyAccountId: string | null | undefined,
@@ -141,15 +204,19 @@ function emptyForm(
   partyName: string | null | undefined,
   currencyId: string | null | undefined = ''
 ) {
+  const multi = isMultiPaymentDoc(docType);
   return {
     docNo: '',
     refNo: '',
     voucherDate: today(),
-    partyAccountId: partyAccountId || '',
-    partyCode: partyCode || '',
-    partyName: partyName || '',
-    partyDisplayName: partyName || '',
-    cashAccountId: '',
+    // Multi-payment: sticky active account seeds the *paying* (credit) account.
+    partyAccountId: multi ? '' : partyAccountId || '',
+    partyCode: multi ? '' : partyCode || '',
+    partyName: multi ? '' : partyName || '',
+    partyDisplayName: multi ? '' : partyName || '',
+    cashAccountId: multi ? partyAccountId || '' : '',
+    cashAccountCode: multi ? partyCode || '' : '',
+    cashAccountName: multi ? partyName || '' : '',
     cashAccount2Id: '',
     currencyId: currencyId || '',
     currRate: null as number | null,
@@ -202,8 +269,13 @@ export function VouchersPage({
   const canPost = hasAnyPermission(['vouchers:post'] as any);
   const label = LABELS[docType] || docType;
   const isCheque = docType.includes('cheque');
+  const multiPayment = isMultiPaymentDoc(docType);
   const partyCredit = partyIsCredit(docType);
-  const partyLabel = partyCredit ? 'Credit Account' : 'Debit Account';
+  const partyLabel = multiPayment
+    ? 'Paying Account'
+    : partyCredit
+      ? 'Credit Account'
+      : 'Debit Account';
   const financialLabel = partyCredit ? 'Debit Account' : 'Credit Account';
   const cashSectionLabel =
     docType === 'credit_note' || docType === 'debit_note' ? 'P&L / Contra' : 'Financial Account';
@@ -221,10 +293,17 @@ export function VouchersPage({
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [partyBalance, setPartyBalance] = useState<number | null>(null);
   const [lines, setLines] = useState<AllocLine[]>([blankLine(1)]);
+  const [debitLines, setDebitLines] = useState<DebitLine[]>([blankDebitLine(1)]);
   const gridRef = useRef<DataGridRef>(null);
+  const linesGridRef = useRef<DataGridRef>(null);
+  const debitLinesRef = useRef<DebitLine[]>([blankDebitLine(1)]);
+  const accountCacheRef = useRef<Map<string, Account>>(new Map());
   const [form, setForm] = useState(() =>
     emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId)
   );
+  const formRef = useRef(form);
+  formRef.current = form;
+  debitLinesRef.current = debitLines;
   const jobStore = useMemo(() => lookupStore('jobs'), []);
   const contactStore = useMemo(() => lookupStore('contacts'), []);
   const departStore = useMemo(() => lookupStore('departments'), []);
@@ -281,8 +360,6 @@ export function VouchersPage({
     []
   );
 
-  const accountDisplay = (a: Account | null | undefined) => (a ? `${a.code} — ${a.name}` : '');
-
   const load = useCallback(async () => {
     try {
       const res = await apiService.getVouchers({
@@ -323,9 +400,18 @@ export function VouchersPage({
       setMode(startNew ? 'form' : 'list');
       setEditingId(null);
       if (startNew) {
-        setForm(emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId));
+        const next = emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId);
+        setForm(next);
         setLines([blankLine(1)]);
-        void refreshPartyBalance(partyAccountId);
+        const starter = [
+          blankDebitLine(1, {
+            currencyId: next.currencyId || '',
+            currRate: next.currRate,
+          }),
+        ];
+        setDebitLines(starter);
+        debitLinesRef.current = starter;
+        void refreshPartyBalance(multiPayment ? next.cashAccountId : partyAccountId);
       }
     }
     void load();
@@ -345,18 +431,48 @@ export function VouchersPage({
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || []));
   }, []);
 
-  // Seed blank currency from user default once currencies are known (rates optional).
+  // Seed currency + rates once currencies are known (also fill rates when id already set).
   useEffect(() => {
-    if (!defaultCurrencyId || !currencies.length) return;
+    if (!currencies.length) return;
+    let seededRate: number | null = null;
+    let seededCurrencyId = '';
+    let seededCode = '';
     setForm((f) => {
-      if (f.currencyId) return f;
-      const cur = currencies.find((c) => c.id === defaultCurrencyId);
+      const id = f.currencyId || defaultCurrencyId;
+      if (!id) return f;
+      const cur = currencies.find((c) => c.id === id);
       if (!cur) return f;
       const rate = cur.exchangeRate != null ? Number(cur.exchangeRate) : null;
       const rate2 = cur.secondaryRate != null ? Number(cur.secondaryRate) : rate;
-      return { ...f, currencyId: defaultCurrencyId, currRate: rate, rate2 };
+      if (f.currencyId === id && f.currRate != null && f.rate2 != null) return f;
+      seededRate = f.currRate != null && f.currRate > 0 ? f.currRate : rate;
+      seededCurrencyId = id;
+      seededCode = cur.code || '';
+      return {
+        ...f,
+        currencyId: id,
+        currRate: seededRate,
+        rate2: f.rate2 != null && f.rate2 > 0 ? f.rate2 : rate2,
+      };
     });
-  }, [currencies, defaultCurrencyId]);
+    if (multiPayment && seededRate != null) {
+      setDebitLines((prev) => {
+        const next = prev.map((l) => {
+          if (l.currRate != null && l.currRate > 0 && l.currencyId) return l;
+          const rate = l.currRate != null && l.currRate > 0 ? l.currRate : seededRate;
+          return {
+            ...l,
+            currencyId: l.currencyId || seededCurrencyId,
+            currencyCode: l.currencyCode || seededCode,
+            currRate: rate,
+            amountLc: recomputeDebitLc(Number(l.debit) || 0, rate),
+          };
+        });
+        debitLinesRef.current = next;
+        return next;
+      });
+    }
+  }, [currencies, defaultCurrencyId, multiPayment]);
 
   useEffect(() => {
     applyPinToGrid(gridRef.current?.instance());
@@ -369,102 +485,148 @@ export function VouchersPage({
 
   const openNew = () => {
     setEditingId(null);
-    setForm(emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId));
+    const next = emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId);
+    setForm(next);
     setLines([blankLine(1)]);
-    void refreshPartyBalance(partyAccountId);
+    const starter = [
+      blankDebitLine(1, {
+        currencyId: next.currencyId || '',
+        currRate: next.currRate,
+      }),
+    ];
+    setDebitLines(starter);
+    debitLinesRef.current = starter;
+    void refreshPartyBalance(multiPayment ? next.cashAccountId : partyAccountId);
     setMode('form');
   };
 
+  const mapVoucherToForm = (v: any) => ({
+    docNo: v.docNo || '',
+    refNo: v.refNo || '',
+    voucherDate: v.voucherDate || today(),
+    partyAccountId: v.partyAccountId || partyAccountId || '',
+    partyCode: v.partyCode || partyCode || '',
+    partyName: v.partyName || partyName || '',
+    partyDisplayName: v.partyDisplayName || v.partyName || '',
+    cashAccountId: v.cashAccountId || (multiPayment ? partyAccountId || '' : ''),
+    cashAccountCode: v.cashAccountCode || (multiPayment ? partyCode || '' : ''),
+    cashAccountName: v.cashAccountName || (multiPayment ? partyName || '' : ''),
+    cashAccount2Id: v.cashAccount2Id || '',
+    currencyId: v.currencyId || '',
+    currRate: v.currRate ?? null,
+    rate2: v.rate2 ?? null,
+    currValue: v.currValue ?? null,
+    amount: Number(v.amount) || 0,
+    amountFin: v.amountFin ?? null,
+    amount2: v.amount2 ?? null,
+    amountLc: v.amountLc ?? null,
+    accAmount: v.accAmount ?? null,
+    dueDate: v.dueDate || '',
+    autoNo: v.autoNo !== false,
+    job: v.job || '',
+    contact: v.contact || '',
+    department: v.department || '',
+    transactionType: v.transactionType || '',
+    note: v.note || '',
+    chequeNo: v.chequeNo || '',
+    chequeBank: v.chequeBank || '',
+    chequeDueDate: v.chequeDueDate || '',
+    status: v.status || 'draft',
+    postedJournalId: v.postedJournalId || null,
+  });
+
   const openEdit = (row: any) => {
     setEditingId(row.id);
-    setForm({
-      docNo: row.docNo || '',
-      refNo: row.refNo || '',
-      voucherDate: row.voucherDate || today(),
-      partyAccountId: row.partyAccountId || partyAccountId || '',
-      partyCode: row.partyCode || partyCode || '',
-      partyName: row.partyName || partyName || '',
-      partyDisplayName: row.partyDisplayName || row.partyName || '',
-      cashAccountId: row.cashAccountId || '',
-      cashAccount2Id: row.cashAccount2Id || '',
-      currencyId: row.currencyId || '',
-      currRate: row.currRate ?? null,
-      rate2: row.rate2 ?? null,
-      currValue: row.currValue ?? null,
-      amount: Number(row.amount) || 0,
-      amountFin: row.amountFin ?? null,
-      amount2: row.amount2 ?? null,
-      amountLc: row.amountLc ?? null,
-      accAmount: row.accAmount ?? null,
-      dueDate: row.dueDate || '',
-      autoNo: row.autoNo !== false,
-      job: row.job || '',
-      contact: row.contact || '',
-      department: row.department || '',
-      transactionType: row.transactionType || '',
-      note: row.note || '',
-      chequeNo: row.chequeNo || '',
-      chequeBank: row.chequeBank || '',
-      chequeDueDate: row.chequeDueDate || '',
-      status: row.status || 'draft',
-      postedJournalId: row.postedJournalId || null,
-    });
+    setForm(mapVoucherToForm(row));
     void (async () => {
       try {
         const full = await apiService.getVoucher(row.id);
         const v = full.data;
         if (v) {
-          setForm({
-            docNo: v.docNo || '',
-            refNo: v.refNo || '',
-            voucherDate: v.voucherDate || today(),
-            partyAccountId: v.partyAccountId || partyAccountId || '',
-            partyCode: v.partyCode || partyCode || '',
-            partyName: v.partyName || partyName || '',
-            partyDisplayName: v.partyDisplayName || v.partyName || '',
-            cashAccountId: v.cashAccountId || '',
-            cashAccount2Id: v.cashAccount2Id || '',
-            currencyId: v.currencyId || '',
-            currRate: v.currRate ?? null,
-            rate2: v.rate2 ?? null,
-            currValue: v.currValue ?? null,
-            amount: Number(v.amount) || 0,
-            amountFin: v.amountFin ?? null,
-            amount2: v.amount2 ?? null,
-            amountLc: v.amountLc ?? null,
-            accAmount: v.accAmount ?? null,
-            dueDate: v.dueDate || '',
-            autoNo: v.autoNo !== false,
-            job: v.job || '',
-            contact: v.contact || '',
-            department: v.department || '',
-            transactionType: v.transactionType || '',
-            note: v.note || '',
-            chequeNo: v.chequeNo || '',
-            chequeBank: v.chequeBank || '',
-            chequeDueDate: v.chequeDueDate || '',
-            status: v.status || 'draft',
-            postedJournalId: v.postedJournalId || null,
-          });
-          void refreshPartyBalance(v.partyAccountId || partyAccountId);
+          const mapped = mapVoucherToForm(v);
+          setForm(mapped);
+          void refreshPartyBalance(
+            multiPayment ? v.cashAccountId || partyAccountId : v.partyAccountId || partyAccountId
+          );
+          if (multiPayment && mapped.cashAccountId && !mapped.cashAccountName) {
+            void apiService.getAccount(String(mapped.cashAccountId)).then((r) => {
+              if (!r.data?.id) return;
+              setForm((f) => ({
+                ...f,
+                cashAccountCode: r.data.code || f.cashAccountCode,
+                cashAccountName: r.data.name || f.cashAccountName,
+              }));
+            });
+          }
         }
-        const ls = (v?.lines || []).map((l: any, i: number) => ({
-          lineNo: l.lineNo || i + 1,
-          lineType: l.lineType || '',
-          lineDate: l.lineDate || today(),
-          note: l.note || '',
-          docNo: l.docNo || '',
-          refNo: l.refNo || '',
-          currencyId: l.currencyId || '',
-          netAmount: Number(l.netAmount) || 0,
-          paidAmount: Number(l.paidAmount) || 0,
-        }));
-        setLines(ls.length ? ls : [blankLine(1)]);
+        const rawLines = v?.lines || [];
+        if (multiPayment) {
+          const hasDebitAccts = rawLines.some((l: any) => l.accountId || l.accountCode);
+          if (hasDebitAccts) {
+            const dls: DebitLine[] = rawLines.map((l: any, i: number) => ({
+              lineNo: l.lineNo || i + 1,
+              accountId: l.accountId || '',
+              accountCode: l.accountCode || '',
+              accountName: l.accountName || '',
+              currencyId: l.currencyId || v?.currencyId || '',
+              currencyCode: l.currencyCode || '',
+              currRate: l.currRate ?? v?.currRate ?? null,
+              note: l.note || '',
+              refNo: l.refNo || '',
+              debit: Number(l.paidAmount) || Number(l.netAmount) || 0,
+              amountLc:
+                l.amountLc != null
+                  ? Number(l.amountLc)
+                  : recomputeDebitLc(
+                      Number(l.paidAmount) || Number(l.netAmount) || 0,
+                      l.currRate ?? v?.currRate ?? null
+                    ),
+            }));
+            const next = dls.length ? dls : [blankDebitLine(1)];
+            setDebitLines(next);
+            debitLinesRef.current = next;
+          } else {
+            // Legacy payment: party was the single debit — seed one debit line.
+            const seed: DebitLine[] = [
+              blankDebitLine(1, {
+                accountId: v?.partyAccountId || row.partyAccountId || '',
+                accountCode: v?.partyCode || row.partyCode || '',
+                accountName: v?.partyName || row.partyName || '',
+                currencyId: v?.currencyId || row.currencyId || '',
+                currencyCode: v?.currencyCode || '',
+                currRate: v?.currRate ?? row.currRate ?? null,
+                debit: Number(v?.amount ?? row.amount) || 0,
+                amountLc: Number(v?.amountLc ?? row.amountLc) || 0,
+              }),
+            ];
+            setDebitLines(seed);
+            debitLinesRef.current = seed;
+          }
+          setLines([blankLine(1)]);
+        } else {
+          const ls = rawLines.map((l: any, i: number) => ({
+            lineNo: l.lineNo || i + 1,
+            lineType: l.lineType || '',
+            lineDate: l.lineDate || today(),
+            note: l.note || '',
+            docNo: l.docNo || '',
+            refNo: l.refNo || '',
+            currencyId: l.currencyId || '',
+            netAmount: Number(l.netAmount) || 0,
+            paidAmount: Number(l.paidAmount) || 0,
+          }));
+          setLines(ls.length ? ls : [blankLine(1)]);
+        }
       } catch {
         setLines([blankLine(1)]);
+        const fallback = [blankDebitLine(1)];
+        setDebitLines(fallback);
+        debitLinesRef.current = fallback;
       }
     })();
-    void refreshPartyBalance(row.partyAccountId || partyAccountId);
+    void refreshPartyBalance(
+      multiPayment ? row.cashAccountId || partyAccountId : row.partyAccountId || partyAccountId
+    );
     setMode('form');
   };
 
@@ -496,12 +658,41 @@ export function VouchersPage({
         amountLc: lc,
       };
     });
+    if (multiPayment) {
+      setDebitLines((prev) => {
+        const next = prev.map((l) => {
+          const lineRate = rate != null && rate > 0 ? rate : l.currRate;
+          return {
+            ...l,
+            currencyId: currencyId || l.currencyId,
+            currencyCode: cur?.code || l.currencyCode,
+            currRate: lineRate,
+            amountLc: recomputeDebitLc(Number(l.debit) || 0, lineRate),
+          };
+        });
+        debitLinesRef.current = next;
+        syncDebitTotals(next);
+        return next;
+      });
+    }
   };
 
   const recomputeLc = (amount: number, currRate: number | null, rate2: number | null) => {
     const r = currRate != null && currRate > 0 ? currRate : rate2 != null && rate2 > 0 ? rate2 : 1;
     return Math.round(amount * r * 10000) / 10000;
   };
+
+  const syncDebitTotals = useCallback((rows: DebitLine[]) => {
+    const sum = rows.reduce((s, l) => s + (Number(l.debit) || 0), 0);
+    const sumLc = rows.reduce((s, l) => s + (Number(l.amountLc) || 0), 0);
+    setForm((f) => ({
+      ...f,
+      amount: Math.round(sum * 10000) / 10000,
+      currValue: Math.round(sum * 10000) / 10000,
+      amountLc: Math.round(sumLc * 10000) / 10000,
+      amountFin: Math.round(sum * 10000) / 10000,
+    }));
+  }, []);
 
   const appendLine = () => {
     let newIndex = 0;
@@ -513,13 +704,135 @@ export function VouchersPage({
     return newIndex;
   };
 
+  const appendDebitLine = () => {
+    const cur = debitLinesRef.current;
+    const prev = cur[cur.length - 1];
+    const nextNo = Math.max(0, ...cur.map((l) => l.lineNo)) + 1;
+    const carried = carryDebitFromPrev(prev, formRef.current.currRate);
+    const row = blankDebitLine(nextNo, {
+      ...carried,
+      currencyId: carried.currencyId || formRef.current.currencyId || '',
+    });
+    const next = [...cur, row];
+    debitLinesRef.current = next;
+    setDebitLines(next);
+    return cur.length;
+  };
+
+  const deleteFocusedDebitLine = useCallback(() => {
+    if (formRef.current.postedJournalId) return;
+    const grid = linesGridRef.current?.instance?.();
+    let target: DebitLine | undefined;
+    try {
+      const focused = grid?.option?.('focusedRowKey');
+      const keys = grid?.getSelectedRowKeys?.() || [];
+      const key = focused ?? keys[0];
+      if (key != null) target = debitLinesRef.current.find((l) => l.lineNo === key);
+      if (!target) {
+        const rowIdx =
+          (grid as any)?.getController?.('keyboardNavigation')?.getVisibleRowIndex?.() ??
+          (grid as any)?.option?.('focusedRowIndex');
+        if (typeof rowIdx === 'number' && rowIdx >= 0) {
+          target = grid?.getVisibleRows?.()?.[rowIdx]?.data as DebitLine | undefined;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    if (!target) return;
+    if (isDebitLineEmpty(target) && debitLinesRef.current.length <= 1) {
+      toast.message('Nothing to delete');
+      return;
+    }
+    try {
+      grid?.closeEditCell?.();
+    } catch {
+      /* ignore */
+    }
+    setDebitLines((prev) => {
+      const next = prev.filter((l) => l.lineNo !== target!.lineNo);
+      const out = next.length
+        ? next
+        : [blankDebitLine(1, { currencyId: formRef.current.currencyId, currRate: formRef.current.currRate })];
+      debitLinesRef.current = out;
+      syncDebitTotals(out);
+      return out;
+    });
+  }, [syncDebitTotals]);
+
+  const applyAccountToDebitLine = useCallback(
+    (rowData: Record<string, unknown>, accountValue: unknown) => {
+      const id =
+        typeof accountValue === 'object' && accountValue
+          ? String((accountValue as Account).id || '')
+          : String(accountValue || '').trim();
+      const lineNo = Number(rowData.lineNo) || 0;
+      rowData.accountId = id;
+      if (!id) {
+        rowData.accountCode = '';
+        rowData.accountName = '';
+        if (lineNo) {
+          setDebitLines((prev) => {
+            const next = prev.map((l) =>
+              l.lineNo === lineNo ? { ...l, accountId: '', accountCode: '', accountName: '' } : l
+            );
+            debitLinesRef.current = next;
+            return next;
+          });
+        }
+        return;
+      }
+      const fromObj =
+        accountValue && typeof accountValue === 'object' ? (accountValue as Account) : undefined;
+      const cached = accountCacheRef.current.get(id) || fromObj;
+      if (cached?.code) {
+        rowData.accountCode = cached.code || '';
+        rowData.accountName = cached.name || '';
+        if (cached.id) accountCacheRef.current.set(String(cached.id), cached);
+      }
+      const patch: Partial<DebitLine> = {
+        accountId: id,
+        accountCode: String(rowData.accountCode || ''),
+        accountName: String(rowData.accountName || ''),
+      };
+      if (lineNo) {
+        setDebitLines((prev) => {
+          const next = prev.map((l) => (l.lineNo === lineNo ? { ...l, ...patch } : l));
+          debitLinesRef.current = next;
+          return next;
+        });
+      }
+      if (cached?.code) return;
+      void apiService.getAccount(id).then((r) => {
+        const a = r.data as Account;
+        if (!a?.id) return;
+        accountCacheRef.current.set(String(a.id), a);
+        setDebitLines((prev) => {
+          const next = prev.map((l) =>
+            l.accountId === id || (lineNo && l.lineNo === lineNo)
+              ? { ...l, accountId: a.id, accountCode: a.code || '', accountName: a.name || '' }
+              : l
+          );
+          debitLinesRef.current = next;
+          return next;
+        });
+      });
+    },
+    []
+  );
+
+  const accountDisplay = useCallback(
+    (a: Account | null | undefined) => (a ? `${a.code} — ${a.name}` : ''),
+    []
+  );
+
   const linesArrowOpts = useMemo(
     () => ({
       isPosted: Boolean(form.postedJournalId),
-      leftmostDataField: 'lineType',
-      onAppend: () => appendLine(),
+      leftmostDataField: multiPayment ? 'accountId' : 'lineType',
+      onAppend: () => (multiPayment ? appendDebitLine() : appendLine()),
     }),
-    [form.postedJournalId]
+    [form.postedJournalId, multiPayment]
   );
 
   /** Save + post to statement in one action (no separate Post button). */
@@ -528,44 +841,110 @@ export function VouchersPage({
       toast.message('Already posted to statement');
       return null;
     }
-    const partyId = form.partyAccountId || partyAccountId;
-    if (!partyId) {
-      toast.error('Select a party account');
-      return null;
+    if (multiPayment) {
+      if (!form.cashAccountId) {
+        toast.error('Select the paying (credit) account');
+        return null;
+      }
+      const activeDebits = debitLinesRef.current.filter(
+        (l) => (l.accountId || l.accountCode) && (Number(l.debit) || 0) > 0
+      );
+      if (!activeDebits.length) {
+        toast.error('Add at least one debit account with amount');
+        return null;
+      }
+    } else {
+      const partyId = form.partyAccountId || partyAccountId;
+      if (!partyId) {
+        toast.error('Select a party account');
+        return null;
+      }
     }
     setSaving(true);
     setPosting(true);
     try {
-      const body = {
-        docType,
-        partyAccountId: partyId,
-        docNo: form.autoNo ? form.docNo || null : form.docNo || null,
-        refNo: form.refNo || null,
-        voucherDate: form.voucherDate,
-        cashAccountId: form.cashAccountId || null,
-        cashAccount2Id: form.cashAccount2Id || null,
-        currencyId: form.currencyId || null,
-        currRate: form.currRate,
-        rate2: form.rate2,
-        currValue: form.currValue ?? form.amount,
-        amount: Number(form.amount) || 0,
-        amountFin: form.amountFin,
-        amount2: form.amount2,
-        amountLc: form.amountLc,
-        accAmount: form.accAmount,
-        dueDate: form.dueDate || null,
-        autoNo: form.autoNo,
-        job: form.job || null,
-        contact: form.contact || null,
-        department: form.department || null,
-        transactionType: form.transactionType || null,
-        partyDisplayName: form.partyDisplayName || null,
-        note: form.note || null,
-        chequeNo: form.chequeNo || null,
-        chequeBank: form.chequeBank || null,
-        chequeDueDate: form.chequeDueDate || form.dueDate || null,
-        lines: lines.filter((l) => !isAllocEmpty(l)),
-      };
+      let body: Record<string, unknown>;
+      if (multiPayment) {
+        const activeDebits = debitLinesRef.current.filter((l) => !isDebitLineEmpty(l));
+        const sum = activeDebits.reduce((s, l) => s + (Number(l.debit) || 0), 0);
+        const sumLc = activeDebits.reduce((s, l) => s + (Number(l.amountLc) || 0), 0);
+        const first = activeDebits.find((l) => l.accountId || l.accountCode);
+        body = {
+          docType,
+          partyAccountId: first?.accountId || null,
+          partyCode: first?.accountCode || null,
+          docNo: form.autoNo ? form.docNo || null : form.docNo || null,
+          refNo: form.refNo || null,
+          voucherDate: form.voucherDate,
+          cashAccountId: form.cashAccountId || null,
+          cashAccount2Id: null,
+          currencyId: form.currencyId || null,
+          currRate: form.currRate,
+          rate2: form.rate2,
+          currValue: sum,
+          amount: Math.round(sum * 10000) / 10000,
+          amountFin: Math.round(sum * 10000) / 10000,
+          amount2: null,
+          amountLc: Math.round(sumLc * 10000) / 10000,
+          accAmount: form.accAmount,
+          dueDate: form.dueDate || null,
+          autoNo: form.autoNo,
+          job: form.job || null,
+          contact: form.contact || null,
+          department: form.department || null,
+          transactionType: form.transactionType || null,
+          partyDisplayName: form.partyDisplayName || null,
+          note: form.note || null,
+          chequeNo: form.chequeNo || null,
+          chequeBank: form.chequeBank || null,
+          chequeDueDate: form.chequeDueDate || form.dueDate || null,
+          lines: activeDebits.map((l, i) => ({
+            lineNo: i + 1,
+            accountId: l.accountId || null,
+            accountCode: l.accountCode || null,
+            note: l.note || null,
+            refNo: l.refNo || null,
+            currencyId: l.currencyId || form.currencyId || null,
+            currRate: l.currRate ?? form.currRate,
+            netAmount: Number(l.debit) || 0,
+            paidAmount: Number(l.debit) || 0,
+            amountLc: Number(l.amountLc) || recomputeDebitLc(Number(l.debit) || 0, l.currRate ?? form.currRate),
+            debit: Number(l.debit) || 0,
+          })),
+        };
+      } else {
+        const partyId = form.partyAccountId || partyAccountId;
+        body = {
+          docType,
+          partyAccountId: partyId,
+          docNo: form.autoNo ? form.docNo || null : form.docNo || null,
+          refNo: form.refNo || null,
+          voucherDate: form.voucherDate,
+          cashAccountId: form.cashAccountId || null,
+          cashAccount2Id: form.cashAccount2Id || null,
+          currencyId: form.currencyId || null,
+          currRate: form.currRate,
+          rate2: form.rate2,
+          currValue: form.currValue ?? form.amount,
+          amount: Number(form.amount) || 0,
+          amountFin: form.amountFin,
+          amount2: form.amount2,
+          amountLc: form.amountLc,
+          accAmount: form.accAmount,
+          dueDate: form.dueDate || null,
+          autoNo: form.autoNo,
+          job: form.job || null,
+          contact: form.contact || null,
+          department: form.department || null,
+          transactionType: form.transactionType || null,
+          partyDisplayName: form.partyDisplayName || null,
+          note: form.note || null,
+          chequeNo: form.chequeNo || null,
+          chequeBank: form.chequeBank || null,
+          chequeDueDate: form.chequeDueDate || form.dueDate || null,
+          lines: lines.filter((l) => !isAllocEmpty(l)),
+        };
+      }
       const res = editingId
         ? await apiService.updateVoucher(editingId, body)
         : await apiService.createVoucher(body);
@@ -576,6 +955,7 @@ export function VouchersPage({
         postedJournalId: saved.postedJournalId || null,
         docNo: saved.docNo || f.docNo,
         status: saved.status || f.status,
+        amount: saved.amount ?? f.amount,
         amountLc: saved.amountLc ?? f.amountLc,
         currValue: saved.currValue ?? f.currValue,
         currRate: saved.currRate ?? f.currRate,
@@ -588,6 +968,7 @@ export function VouchersPage({
           ...f,
           postedJournalId: saved.postedJournalId,
           status: saved.status || 'confirmed',
+          amount: saved.amount ?? f.amount,
           amountLc: saved.amountLc ?? f.amountLc,
         }));
       }
@@ -605,7 +986,9 @@ export function VouchersPage({
 
   const field = atlasSoField;
   const posted = Boolean(form.postedJournalId);
-  const partySelected = Boolean(form.partyAccountId);
+  const partySelected = multiPayment
+    ? Boolean(form.cashAccountId)
+    : Boolean(form.partyAccountId);
 
   if (mode === 'form') {
     return (
@@ -638,8 +1021,10 @@ export function VouchersPage({
             </span>
             <div className="atlas-so-party-editor min-w-0 flex-1">
               <SelectBox
-                dataSource={accountStore}
-                value={form.partyAccountId || null}
+                dataSource={multiPayment ? cashAccountStore : accountStore}
+                value={
+                  multiPayment ? form.cashAccountId || null : form.partyAccountId || null
+                }
                 valueExpr="id"
                 displayExpr={accountDisplay}
                 searchEnabled
@@ -648,8 +1033,32 @@ export function VouchersPage({
                 placeholder={partySelected ? ' ' : 'Select account…'}
                 stylingMode="outlined"
                 height={H}
+                disabled={posted}
                 onValueChanged={(e) => {
                   const id = e.value || '';
+                  if (multiPayment) {
+                    if (!id) {
+                      setForm((f) => ({
+                        ...f,
+                        cashAccountId: '',
+                        cashAccountCode: '',
+                        cashAccountName: '',
+                        accAmount: null,
+                      }));
+                      setPartyBalance(null);
+                      return;
+                    }
+                    void apiService.getAccount(String(id)).then((r) => {
+                      setForm((f) => ({
+                        ...f,
+                        cashAccountId: r.data.id,
+                        cashAccountCode: r.data.code,
+                        cashAccountName: r.data.name,
+                      }));
+                      void refreshPartyBalance(r.data.id);
+                    });
+                    return;
+                  }
                   if (!id) {
                     setForm((f) => ({
                       ...f,
@@ -676,9 +1085,13 @@ export function VouchersPage({
               />
             </div>
             <div className="flex shrink-0 items-baseline gap-1.5 text-[11px]">
-              <span className="font-semibold text-brand-ink">{form.partyCode || '—'}</span>
+              <span className="font-semibold text-brand-ink">
+                {multiPayment ? form.cashAccountCode || '—' : form.partyCode || '—'}
+              </span>
               <span className="max-w-[180px] truncate text-slate-600">
-                {form.partyName || form.partyDisplayName || ''}
+                {multiPayment
+                  ? form.cashAccountName || ''
+                  : form.partyName || form.partyDisplayName || ''}
               </span>
               <span className="tabular-nums text-slate-700">
                 Bal{' '}
@@ -743,7 +1156,7 @@ export function VouchersPage({
               )}
               {dual(
                 field(
-                  'Amount',
+                  multiPayment ? 'Total' : 'Amount',
                   <NumberBox
                     value={form.amount}
                     height={H}
@@ -752,8 +1165,10 @@ export function VouchersPage({
                     format="#,##0.00##"
                     showSpinButtons={false}
                     className="atlas-so-field-full"
-                    disabled={posted}
+                    disabled={posted || multiPayment}
+                    readOnly={multiPayment}
                     onValueChanged={(e) => {
+                      if (multiPayment) return;
                       const amount = Number(e.value) || 0;
                       setForm((f) => ({
                         ...f,
@@ -938,81 +1353,87 @@ export function VouchersPage({
             </div>
 
             <div className="atlas-voucher-financial flex flex-col gap-0 rounded border border-slate-200 bg-slate-50/60 px-2 py-1">
-              <div className="atlas-so-section-label">{cashSectionLabel}</div>
-              {field(
-                financialLabel,
-                <SelectBox
-                  dataSource={cashAccountStore}
-                  value={form.cashAccountId || null}
-                  valueExpr="id"
-                  displayExpr={accountDisplay}
-                  searchEnabled
-                  searchTimeout={200}
-                  showClearButton
-                  height={H}
-                  stylingMode="outlined"
-                  disabled={posted}
-                  onValueChanged={(e) => setField('cashAccountId', e.value || '')}
-                />
-              )}
-              {field(
-                `${financialLabel} 2`,
-                <SelectBox
-                  dataSource={cashAccountStore}
-                  value={form.cashAccount2Id || null}
-                  valueExpr="id"
-                  displayExpr={accountDisplay}
-                  searchEnabled
-                  searchTimeout={200}
-                  showClearButton
-                  height={H}
-                  stylingMode="outlined"
-                  disabled={posted}
-                  onValueChanged={(e) => setField('cashAccount2Id', e.value || '')}
-                />
-              )}
-              {field(
-                'Fin. amt',
-                <NumberBox
-                  value={form.amountFin ?? undefined}
-                  height={H}
-                  width="100%"
-                  stylingMode="outlined"
-                  format="#,##0.00##"
-                  showSpinButtons={false}
-                  className="atlas-so-field-full"
-                  disabled={posted}
-                  onValueChanged={(e) => setField('amountFin', e.value ?? null)}
-                />
-              )}
-              {field(
-                'Amount 2',
-                <NumberBox
-                  value={form.amount2 ?? undefined}
-                  height={H}
-                  width="100%"
-                  stylingMode="outlined"
-                  format="#,##0.00##"
-                  showSpinButtons={false}
-                  className="atlas-so-field-full"
-                  disabled={posted}
-                  onValueChanged={(e) => setField('amount2', e.value ?? null)}
-                />
-              )}
-              {field(
-                'Curr. Value',
-                <NumberBox
-                  value={form.currValue ?? undefined}
-                  height={H}
-                  width="100%"
-                  stylingMode="outlined"
-                  format="#,##0.00##"
-                  showSpinButtons={false}
-                  className="atlas-so-field-full"
-                  disabled={posted}
-                  onValueChanged={(e) => setField('currValue', e.value ?? null)}
-                />
-              )}
+              <div className="atlas-so-section-label">
+                {multiPayment ? 'Rates / LC' : cashSectionLabel}
+              </div>
+              {!multiPayment ? (
+                <>
+                  {field(
+                    financialLabel,
+                    <SelectBox
+                      dataSource={cashAccountStore}
+                      value={form.cashAccountId || null}
+                      valueExpr="id"
+                      displayExpr={accountDisplay}
+                      searchEnabled
+                      searchTimeout={200}
+                      showClearButton
+                      height={H}
+                      stylingMode="outlined"
+                      disabled={posted}
+                      onValueChanged={(e) => setField('cashAccountId', e.value || '')}
+                    />
+                  )}
+                  {field(
+                    `${financialLabel} 2`,
+                    <SelectBox
+                      dataSource={cashAccountStore}
+                      value={form.cashAccount2Id || null}
+                      valueExpr="id"
+                      displayExpr={accountDisplay}
+                      searchEnabled
+                      searchTimeout={200}
+                      showClearButton
+                      height={H}
+                      stylingMode="outlined"
+                      disabled={posted}
+                      onValueChanged={(e) => setField('cashAccount2Id', e.value || '')}
+                    />
+                  )}
+                  {field(
+                    'Fin. amt',
+                    <NumberBox
+                      value={form.amountFin ?? undefined}
+                      height={H}
+                      width="100%"
+                      stylingMode="outlined"
+                      format="#,##0.00##"
+                      showSpinButtons={false}
+                      className="atlas-so-field-full"
+                      disabled={posted}
+                      onValueChanged={(e) => setField('amountFin', e.value ?? null)}
+                    />
+                  )}
+                  {field(
+                    'Amount 2',
+                    <NumberBox
+                      value={form.amount2 ?? undefined}
+                      height={H}
+                      width="100%"
+                      stylingMode="outlined"
+                      format="#,##0.00##"
+                      showSpinButtons={false}
+                      className="atlas-so-field-full"
+                      disabled={posted}
+                      onValueChanged={(e) => setField('amount2', e.value ?? null)}
+                    />
+                  )}
+                  {field(
+                    'Curr. Value',
+                    <NumberBox
+                      value={form.currValue ?? undefined}
+                      height={H}
+                      width="100%"
+                      stylingMode="outlined"
+                      format="#,##0.00##"
+                      showSpinButtons={false}
+                      className="atlas-so-field-full"
+                      disabled={posted}
+                      onValueChanged={(e) => setField('currValue', e.value ?? null)}
+                    />
+                  )}
+                </>
+              ) : null}
               {field(
                 'Rate 2',
                 <NumberBox
@@ -1048,7 +1469,8 @@ export function VouchersPage({
                   format="#,##0.00##"
                   showSpinButtons={false}
                   className="atlas-so-field-full"
-                  disabled={posted}
+                  disabled={posted || multiPayment}
+                  readOnly={multiPayment}
                   onValueChanged={(e) => setField('amountLc', e.value ?? null)}
                 />
               )}
@@ -1090,6 +1512,21 @@ export function VouchersPage({
                       rate2: f.rate2 != null && f.rate2 > 0 ? f.rate2 : currRate,
                       amountLc: recomputeLc(Number(f.amount) || 0, currRate, f.rate2),
                     }));
+                    if (multiPayment) {
+                      setDebitLines((prev) => {
+                        const next = prev.map((l) => {
+                          const rate = l.currRate != null && l.currRate > 0 ? l.currRate : currRate;
+                          return {
+                            ...l,
+                            currRate: l.currRate != null && l.currRate > 0 ? l.currRate : currRate,
+                            amountLc: recomputeDebitLc(Number(l.debit) || 0, rate),
+                          };
+                        });
+                        debitLinesRef.current = next;
+                        syncDebitTotals(next);
+                        return next;
+                      });
+                    }
                   }}
                 />
               )}
@@ -1097,73 +1534,264 @@ export function VouchersPage({
           </div>
 
           <div className="atlas-so-body">
-            <DataGrid
-              dataSource={lines}
-              keyExpr="lineNo"
-              height="100%"
-              width="100%"
-              showBorders
-              columnAutoWidth={false}
-              repaintChangesOnly
-              onEditorPreparing={(e) => {
-                prepareLinesFilterEditors(e);
-                attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
-              }}
-              onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
-              onRowRemoving={(e) => {
-                e.cancel = lineDeleteCancelFlag(isAllocEmpty(e.data as AllocLine), 'this allocation');
-              }}
-              onRowRemoved={(e) => {
-                const id = (e.data as AllocLine).lineNo;
-                setLines((prev) => {
-                  const next = prev.filter((l) => l.lineNo !== id);
-                  return next.length ? next : [blankLine(1)];
-                });
-              }}
-            >
-              <AtlasSoLinesFilter />
-              <Editing
-                mode="cell"
-                allowUpdating={!posted}
-                allowAdding={false}
-                allowDeleting={!posted}
-                useIcons
-                confirmDelete={false}
-                selectTextOnEditStart={false}
-              />
-              <Column
-                dataField="lineType"
-                caption="Type"
-                width={90}
-                headerCellRender={() =>
-                  atlasSoAddLineHeader('Type', () => void appendLine(), {
-                    disabled: posted,
-                    title: 'Add allocation',
-                  })
-                }
-              />
-              <Column dataField="lineDate" caption="Date" width={100} />
-              <Column dataField="note" caption="Note" minWidth={140} />
-              <Column dataField="docNo" caption="No" width={100} />
-              <Column dataField="refNo" caption="Ref" width={100} />
-              <Column dataField="currencyId" caption="Currency" width={100}>
-                <Lookup dataSource={currencies} valueExpr="id" displayExpr="code" allowClearing />
-              </Column>
-              <Column
-                dataField="netAmount"
-                caption="Net"
-                dataType="number"
-                width={90}
-                format="#,##0.00##"
-              />
-              <Column
-                dataField="paidAmount"
-                caption="P.Amount"
-                dataType="number"
-                width={90}
-                format="#,##0.00##"
-              />
-            </DataGrid>
+            {multiPayment ? (
+              <DataGrid
+                ref={linesGridRef}
+                className="atlas-je-lines"
+                dataSource={debitLines}
+                keyExpr="lineNo"
+                height="100%"
+                width="100%"
+                showBorders
+                columnAutoWidth={false}
+                repaintChangesOnly
+                focusedRowEnabled
+                onEditorPreparing={(e) => {
+                  prepareLinesFilterEditors(e);
+                  attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+                }}
+                onKeyDown={(e) => {
+                  const ev = e.event as KeyboardEvent | undefined;
+                  const key = String(ev?.key || '');
+                  if (
+                    !posted &&
+                    (ev?.ctrlKey || ev?.metaKey) &&
+                    (key === 'd' || key === 'D') &&
+                    !ev?.altKey
+                  ) {
+                    ev?.preventDefault?.();
+                    ev?.stopPropagation?.();
+                    ev?.stopImmediatePropagation?.();
+                    if (ev) (ev as any).__atlasArrowHandled = true;
+                    deleteFocusedDebitLine();
+                    return;
+                  }
+                  handleLinesArrowKey(e, linesArrowOpts);
+                }}
+                onRowUpdated={(e) => {
+                  const row = e.data as DebitLine;
+                  window.setTimeout(() => {
+                    setDebitLines((prev) => {
+                      const next = prev.map((l) => {
+                        if (l.lineNo !== row.lineNo) return l;
+                        const debit = Number(row.debit) || 0;
+                        const rate =
+                          row.currRate != null && row.currRate > 0
+                            ? row.currRate
+                            : formRef.current.currRate;
+                        return {
+                          ...row,
+                          debit,
+                          amountLc: recomputeDebitLc(debit, rate),
+                        };
+                      });
+                      debitLinesRef.current = next;
+                      syncDebitTotals(next);
+                      return next;
+                    });
+                  }, 0);
+                }}
+                onRowRemoving={(e) => {
+                  e.cancel = lineDeleteCancelFlag(
+                    isDebitLineEmpty(e.data as DebitLine),
+                    'this debit line'
+                  );
+                }}
+                onRowRemoved={(e) => {
+                  const id = (e.data as DebitLine).lineNo;
+                  setDebitLines((prev) => {
+                    const next = prev.filter((l) => l.lineNo !== id);
+                    const out = next.length
+                      ? next
+                      : [
+                          blankDebitLine(1, {
+                            currencyId: formRef.current.currencyId,
+                            currRate: formRef.current.currRate,
+                          }),
+                        ];
+                    debitLinesRef.current = out;
+                    syncDebitTotals(out);
+                    return out;
+                  });
+                }}
+              >
+                <AtlasSoLinesFilter />
+                <Editing
+                  mode="cell"
+                  allowUpdating={!posted}
+                  allowAdding={false}
+                  allowDeleting={!posted}
+                  useIcons
+                  confirmDelete={false}
+                  selectTextOnEditStart={false}
+                />
+                <Column
+                  dataField="accountId"
+                  caption="Acc #"
+                  cssClass="atlas-je-acc-col"
+                  minWidth={240}
+                  width={260}
+                  calculateDisplayValue={glLineDisplayValue}
+                  headerCellRender={() =>
+                    atlasSoAddLineHeader('Acc #', () => void appendDebitLine(), {
+                      disabled: posted,
+                      title: 'Add debit account',
+                    })
+                  }
+                  setCellValue={(rowData, value) =>
+                    applyAccountToDebitLine(rowData as Record<string, unknown>, value)
+                  }
+                >
+                  <Lookup
+                    dataSource={accountStore}
+                    valueExpr="id"
+                    displayExpr={accountDisplay}
+                    searchEnabled
+                    searchExpr={['code', 'name']}
+                    showClearButton
+                    allowClearing
+                  />
+                </Column>
+                <Column
+                  dataField="accountCode"
+                  caption="Code"
+                  visible={false}
+                  allowEditing={false}
+                  showInColumnChooser={false}
+                />
+                <Column
+                  dataField="accountName"
+                  caption="Name"
+                  width={160}
+                  minWidth={120}
+                  allowEditing={false}
+                  cssClass="atlas-je-cell-locked"
+                />
+                <Column dataField="note" caption="Note" minWidth={140} />
+                <Column dataField="refNo" caption="Ref" width={100} />
+                <Column
+                  dataField="currencyId"
+                  caption="Curr"
+                  width={90}
+                  setCellValue={(rowData, value) => {
+                    const rd = rowData as DebitLine;
+                    const cur = currencies.find((c) => c.id === value);
+                    const rate =
+                      cur?.exchangeRate != null ? Number(cur.exchangeRate) : formRef.current.currRate;
+                    rd.currencyId = value || '';
+                    rd.currencyCode = cur?.code || '';
+                    rd.currRate = rate;
+                    rd.amountLc = recomputeDebitLc(Number(rd.debit) || 0, rate);
+                  }}
+                >
+                  <Lookup dataSource={currencies} valueExpr="id" displayExpr="code" allowClearing />
+                </Column>
+                <Column
+                  dataField="currRate"
+                  caption="Rate"
+                  dataType="number"
+                  width={80}
+                  format="#,##0.####"
+                  setCellValue={(rowData, value) => {
+                    const rd = rowData as DebitLine;
+                    const rate = value != null ? Number(value) : null;
+                    rd.currRate = rate;
+                    rd.amountLc = recomputeDebitLc(Number(rd.debit) || 0, rate);
+                  }}
+                />
+                <Column
+                  dataField="debit"
+                  caption="Debit"
+                  dataType="number"
+                  width={110}
+                  format="#,##0.00##"
+                  cssClass="atlas-je-cell-edit"
+                  setCellValue={(rowData, value) => {
+                    const rd = rowData as DebitLine;
+                    const debit = Number(value) || 0;
+                    rd.debit = debit;
+                    rd.amountLc = recomputeDebitLc(debit, rd.currRate ?? formRef.current.currRate);
+                  }}
+                />
+                <Column
+                  dataField="amountLc"
+                  caption="IN LC"
+                  dataType="number"
+                  width={110}
+                  format="#,##0.00##"
+                  allowEditing={false}
+                  cssClass="atlas-je-cell-locked"
+                />
+              </DataGrid>
+            ) : (
+              <DataGrid
+                dataSource={lines}
+                keyExpr="lineNo"
+                height="100%"
+                width="100%"
+                showBorders
+                columnAutoWidth={false}
+                repaintChangesOnly
+                onEditorPreparing={(e) => {
+                  prepareLinesFilterEditors(e);
+                  attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+                }}
+                onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
+                onRowRemoving={(e) => {
+                  e.cancel = lineDeleteCancelFlag(isAllocEmpty(e.data as AllocLine), 'this allocation');
+                }}
+                onRowRemoved={(e) => {
+                  const id = (e.data as AllocLine).lineNo;
+                  setLines((prev) => {
+                    const next = prev.filter((l) => l.lineNo !== id);
+                    return next.length ? next : [blankLine(1)];
+                  });
+                }}
+              >
+                <AtlasSoLinesFilter />
+                <Editing
+                  mode="cell"
+                  allowUpdating={!posted}
+                  allowAdding={false}
+                  allowDeleting={!posted}
+                  useIcons
+                  confirmDelete={false}
+                  selectTextOnEditStart={false}
+                />
+                <Column
+                  dataField="lineType"
+                  caption="Type"
+                  width={90}
+                  headerCellRender={() =>
+                    atlasSoAddLineHeader('Type', () => void appendLine(), {
+                      disabled: posted,
+                      title: 'Add allocation',
+                    })
+                  }
+                />
+                <Column dataField="lineDate" caption="Date" width={100} />
+                <Column dataField="note" caption="Note" minWidth={140} />
+                <Column dataField="docNo" caption="No" width={100} />
+                <Column dataField="refNo" caption="Ref" width={100} />
+                <Column dataField="currencyId" caption="Currency" width={100}>
+                  <Lookup dataSource={currencies} valueExpr="id" displayExpr="code" allowClearing />
+                </Column>
+                <Column
+                  dataField="netAmount"
+                  caption="Net"
+                  dataType="number"
+                  width={90}
+                  format="#,##0.00##"
+                />
+                <Column
+                  dataField="paidAmount"
+                  caption="P.Amount"
+                  dataType="number"
+                  width={90}
+                  format="#,##0.00##"
+                />
+              </DataGrid>
+            )}
           </div>
 
           <div className="atlas-so-footer atlas-so-footer-dense">
@@ -1191,8 +1819,10 @@ export function VouchersPage({
                 {posted ? 'Posted' : form.status || 'draft'}
               </span>
               <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">{label}</span>
-              {form.partyCode ? (
-                <span className="max-w-[140px] truncate text-[11px] text-slate-600">{form.partyCode}</span>
+              {(multiPayment ? form.cashAccountCode : form.partyCode) ? (
+                <span className="max-w-[140px] truncate text-[11px] text-slate-600">
+                  {multiPayment ? form.cashAccountCode : form.partyCode}
+                </span>
               ) : null}
             </div>
             <div className="atlas-so-footer-cluster">
@@ -1287,13 +1917,21 @@ export function VouchersPage({
             </Toolbar>
             <Column dataField="docNo" caption="No" width={120} />
             <Column dataField="voucherDate" caption="Date" dataType="date" width={100} />
-            <Column dataField="partyCode" caption="Account" width={110} />
+            <Column
+              dataField="partyCode"
+              caption={multiPayment ? 'Debit' : 'Account'}
+              width={110}
+            />
             <Column dataField="partyName" caption="Name" />
             <Column dataField="amount" caption="Amount" dataType="number" format="#,##0.00" width={110} />
             <Column dataField="amountLc" caption="IN LC" dataType="number" format="#,##0.00" width={110} />
             <Column dataField="status" caption="Status" width={90} />
             <Column dataField="currencyCode" caption="Curr" width={70} />
-            <Column dataField="cashAccountCode" caption="Cash" width={100} />
+            <Column
+              dataField="cashAccountCode"
+              caption={multiPayment ? 'Paying' : 'Cash'}
+              width={100}
+            />
             {isCheque ? <Column dataField="chequeNo" caption="Cheque" width={100} /> : null}
             <Column dataField="note" caption="Note" />
             <Column type="buttons" width={88} fixed={pinned} fixedPosition="right" caption="Actions">

@@ -66,6 +66,9 @@ function mapLine(row: any) {
     id: row.id,
     voucherId: row.voucher_id,
     lineNo: n(row.line_no, 1) || 1,
+    accountId: row.account_id || null,
+    accountCode: row.account_code || null,
+    accountName: row.account_name || null,
     lineType: row.line_type || null,
     lineDate: row.line_date || null,
     note: row.note || null,
@@ -73,8 +76,10 @@ function mapLine(row: any) {
     refNo: row.ref_no || null,
     currencyId: row.currency_id || null,
     currencyCode: row.currency_code || null,
+    currRate: row.curr_rate != null ? n(row.curr_rate) : null,
     netAmount: n(row.net_amount),
     paidAmount: n(row.paid_amount),
+    amountLc: row.amount_lc != null ? n(row.amount_lc) : null,
   };
 }
 
@@ -214,6 +219,27 @@ export async function ensureVouchersSchema() {
       CONSTRAINT fk_vl_voucher FOREIGN KEY (voucher_id) REFERENCES vouchers(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  /** Multi-payment debit lines (Payment / Pay Check): account + amount per row. */
+  await ensureColumn(
+    'voucher_lines',
+    'account_id',
+    'account_id VARCHAR(36) NULL AFTER line_no'
+  );
+  await ensureColumn(
+    'voucher_lines',
+    'account_code',
+    'account_code VARCHAR(32) NULL AFTER account_id'
+  );
+  await ensureColumn(
+    'voucher_lines',
+    'curr_rate',
+    'curr_rate DECIMAL(18, 6) NULL AFTER currency_id'
+  );
+  await ensureColumn(
+    'voucher_lines',
+    'amount_lc',
+    'amount_lc DECIMAL(18, 4) NULL AFTER paid_amount'
+  );
 
   for (const [name, description] of [
     ['vouchers:read', 'View vouchers'],
@@ -251,9 +277,10 @@ const SELECT = `
 
 async function loadLines(voucherId: string) {
   const rows = await executeQuery(
-    `SELECT vl.*, c.code AS currency_code
+    `SELECT vl.*, c.code AS currency_code, a.name AS account_name
      FROM voucher_lines vl
      LEFT JOIN currencies c ON c.id = vl.currency_id
+     LEFT JOIN accounts a ON a.id = vl.account_id
      WHERE vl.voucher_id = ?
      ORDER BY vl.line_no ASC`,
     [voucherId]
@@ -266,17 +293,29 @@ function normalizeLines(raw: any[] | null | undefined) {
   return raw
     .map((l, i) => ({
       lineNo: n(l.lineNo ?? l.line_no, i + 1) || i + 1,
+      accountId: (l.accountId || l.account_id || '').trim() || null,
+      accountCode: (l.accountCode || l.account_code || '').trim() || null,
       lineType: (l.lineType || l.line_type || '').trim() || null,
       lineDate: l.lineDate || l.line_date || null,
       note: l.note || null,
       docNo: l.docNo || l.doc_no || null,
       refNo: l.refNo || l.ref_no || null,
       currencyId: l.currencyId || l.currency_id || null,
+      currRate:
+        l.currRate != null || l.curr_rate != null
+          ? round4(n(l.currRate ?? l.curr_rate))
+          : null,
       netAmount: round4(n(l.netAmount ?? l.net_amount)),
-      paidAmount: round4(n(l.paidAmount ?? l.paid_amount)),
+      paidAmount: round4(n(l.paidAmount ?? l.paid_amount ?? l.debit ?? l.amount)),
+      amountLc:
+        l.amountLc != null || l.amount_lc != null
+          ? round4(n(l.amountLc ?? l.amount_lc))
+          : null,
     }))
     .filter(
       (l) =>
+        l.accountId ||
+        l.accountCode ||
         l.lineType ||
         l.note ||
         l.docNo ||
@@ -292,23 +331,42 @@ async function replaceLines(voucherId: string, lines: ReturnType<typeof normaliz
   await executeQuery(`DELETE FROM voucher_lines WHERE voucher_id = ?`, [voucherId]);
   let i = 1;
   for (const l of lines) {
+    let accountId = l.accountId;
+    let accountCode = l.accountCode;
+    if (accountId || accountCode) {
+      try {
+        const acct = await resolveAccountByIdOrCode({
+          id: accountId,
+          code: accountCode,
+          label: 'Line account',
+        });
+        accountId = acct.id;
+        accountCode = acct.code;
+      } catch {
+        /* keep raw ids if resolve fails — post will validate */
+      }
+    }
     await executeQuery(
       `INSERT INTO voucher_lines (
-        id, voucher_id, line_no, line_type, line_date, note, doc_no, ref_no,
-        currency_id, net_amount, paid_amount
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        id, voucher_id, line_no, account_id, account_code, line_type, line_date, note, doc_no, ref_no,
+        currency_id, curr_rate, net_amount, paid_amount, amount_lc
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         uuidv4(),
         voucherId,
         i++,
+        accountId,
+        accountCode,
         l.lineType,
         toMysqlDate(l.lineDate),
         l.note,
         l.docNo,
         l.refNo,
         l.currencyId,
+        l.currRate,
         l.netAmount,
         l.paidAmount,
+        l.amountLc,
       ]
     );
   }
@@ -411,26 +469,51 @@ async function nextDocNo(_prefix: string) {
   return String((Number(row?.m) || 100000) + 1);
 }
 
+function isPaymentFamily(docType: string) {
+  return docType === 'payment' || docType === 'payment_cheque';
+}
+
+function linesHaveDebitAccounts(lines: ReturnType<typeof normalizeLines>) {
+  return lines.some((l) => Boolean(l.accountId || l.accountCode));
+}
+
 export async function createVoucher(data: any, createdBy?: string | null) {
   await ensureVouchersSchema();
   const docType = data.docType as VoucherType;
   if (!VOUCHER_TYPES.includes(docType)) {
     throw Object.assign(new Error('Invalid voucher type'), { status: 400 });
   }
+  const lines = normalizeLines(data.lines);
+  const multiDebit = isPaymentFamily(docType) && linesHaveDebitAccounts(lines);
+  // Multi-payment: party = first debit line (NOT NULL column); cash = paying credit account.
+  let partyId = data.partyAccountId;
+  let partyCode = data.partyCode;
+  if (multiDebit && !(partyId || partyCode)) {
+    const first = lines.find((l) => l.accountId || l.accountCode);
+    if (first) {
+      partyId = first.accountId;
+      partyCode = first.accountCode;
+    }
+  }
   const party = await resolveAccountByIdOrCode({
-    id: data.partyAccountId,
-    code: data.partyCode,
-    label: 'Party',
+    id: partyId,
+    code: partyCode,
+    label: multiDebit ? 'Debit account' : 'Party',
   });
   const id = uuidv4();
   const autoNo = data.autoNo === false || data.autoNo === 0 ? 0 : 1;
   const docNo =
     (data.docNo || '').trim() || (autoNo ? await nextDocNo(META[docType].prefix) : null);
   const money = moneyFields(data);
-  const lines = normalizeLines(data.lines);
   const allocated = round4(lines.reduce((s, l) => s + (l.paidAmount || l.netAmount || 0), 0));
   const amount = allocated > 0 && !(data.amount > 0) ? allocated : money.amount;
   const moneyFinal = moneyFields({ ...data, amount });
+  if (multiDebit && !data.cashAccountId && !data.cashAccountCode) {
+    throw Object.assign(new Error('Select the paying (credit) account'), { status: 400 });
+  }
+  if (multiDebit && allocated <= 0) {
+    throw Object.assign(new Error('Add at least one debit line with amount'), { status: 400 });
+  }
 
   await executeQuery(
     `INSERT INTO vouchers (
@@ -487,13 +570,27 @@ export async function updateVoucher(id: string, data: any) {
   }
   let partyId = existing.partyAccountId;
   let partyCode = existing.partyCode;
+  const lines = data.lines !== undefined ? normalizeLines(data.lines) : null;
+  const multiDebit =
+    isPaymentFamily(existing.docType) &&
+    lines != null &&
+    linesHaveDebitAccounts(lines);
   if (data.partyAccountId) {
     const party = await resolveAccountByIdOrCode({ id: data.partyAccountId, label: 'Party' });
     partyId = party.id;
     partyCode = party.code;
+  } else if (multiDebit) {
+    const first = lines!.find((l) => l.accountId || l.accountCode);
+    if (first) {
+      const party = await resolveAccountByIdOrCode({
+        id: first.accountId,
+        code: first.accountCode,
+        label: 'Debit account',
+      });
+      partyId = party.id;
+      partyCode = party.code;
+    }
   }
-
-  const lines = data.lines !== undefined ? normalizeLines(data.lines) : null;
   const allocated =
     lines != null ? round4(lines.reduce((s, l) => s + (l.paidAmount || l.netAmount || 0), 0)) : 0;
   const amountInput =
@@ -634,35 +731,15 @@ export async function postVoucher(id: string, postedBy?: string | null) {
   const amount2 = v.amount2 != null && n(v.amount2) > 0 ? round4(n(v.amount2)) : 0;
 
   const meta = META[v.docType as VoucherType];
-  const party = await resolveAccountByIdOrCode({
-    id: v.partyAccountId,
-    code: v.partyCode,
-    label: 'Party',
-  });
+  const debitAccountLines = lines.filter((l: any) => l.accountId || l.accountCode);
+  const multiDebit = isPaymentFamily(String(v.docType)) && debitAccountLines.length > 0;
+
   const cash = await resolveAccountByIdOrCode({
     id: v.cashAccountId,
     code: v.cashAccountCode,
     fallbackCode: meta.defaultCashCode,
-    label: 'Cash/contra',
+    label: multiDebit ? 'Paying (credit) account' : 'Cash/contra',
   });
-  let cash2: { id: string; code: string } | null = null;
-  if (amount2 > 0 || v.cashAccount2Id || v.cashAccount2Code) {
-    if (!(v.cashAccount2Id || v.cashAccount2Code)) {
-      throw Object.assign(new Error('Second financial account required when amount2 > 0'), {
-        status: 400,
-      });
-    }
-    cash2 = await resolveAccountByIdOrCode({
-      id: v.cashAccount2Id,
-      code: v.cashAccount2Code,
-      label: 'Cash/contra 2',
-    });
-    if (amount2 <= 0) {
-      throw Object.assign(new Error('amount2 must be > 0 when second financial account is set'), {
-        status: 400,
-      });
-    }
-  }
 
   const rate =
     v.currRate != null && n(v.currRate) > 0
@@ -674,63 +751,6 @@ export async function postVoucher(id: string, postedBy?: string | null) {
   const amountLc =
     v.amountLc != null && n(v.amountLc) > 0 ? round4(n(v.amountLc)) : round4(amount * rate);
 
-  // Party account currency (Minerva SUB.SCURRID) vs voucher doc currency.
-  const partyCurr = await executeQuerySingle<{
-    currency_id: string | null;
-    currency_code: string | null;
-    exchange_rate: number | null;
-  }>(
-    `SELECT a.currency_id, c.code AS currency_code, c.exchange_rate
-     FROM accounts a
-     LEFT JOIN currencies c ON c.id = a.currency_id
-     WHERE a.id = ? LIMIT 1`,
-    [party.id]
-  );
-  const docCode = (v.currencyCode || '').toUpperCase() || null;
-  const partyCode = (partyCurr?.currency_code || '').toUpperCase() || null;
-  const partyExRate =
-    partyCurr?.exchange_rate != null && Number(partyCurr.exchange_rate) > 0
-      ? Number(partyCurr.exchange_rate)
-      : 1;
-
-  // Financial FC stays in doc currency (Minerva STOTAL1 / STOTAL2).
-  // amountFin = STOTAL1; when omitted with amount2, default STOTAL1 = AMOUNT − STOTAL2.
-  let finFc1: number;
-  if (v.amountFin != null && n(v.amountFin) > 0) {
-    finFc1 = round4(n(v.amountFin));
-  } else if (amount2 > 0) {
-    finFc1 = round4(amount - amount2);
-  } else {
-    finFc1 = amount;
-  }
-  if (finFc1 <= 0) {
-    throw Object.assign(new Error('Financial amount (STOTAL1) must be > 0'), { status: 400 });
-  }
-  const finFc2 = amount2;
-  const partyFc = partyFcFromMinervaRules({
-    amount,
-    docCode,
-    partyCode,
-    currRate: rate,
-    rate2,
-    partyExchangeRate: partyExRate,
-  });
-  // LC: party = AMOUNT×CURRVAL; financial = STOTALn×CURRVAL (balances when amounts align).
-  const partyLc = amountLc;
-  const finLc1 = round4(finFc1 * rate);
-  const finLc2 = round4(finFc2 * rate);
-
-  // Keep header in sync with what we post (Minerva CURRVAL / LC).
-  await executeQuery(
-    `UPDATE vouchers SET amount = ?, curr_value = COALESCE(curr_value, ?), amount_lc = ?,
-      curr_rate = COALESCE(curr_rate, ?), rate2 = COALESCE(rate2, ?) WHERE id = ?`,
-    [amount, amount, amountLc, rate, rate2, id]
-  );
-
-  const entryDate = toMysqlDate(v.voucherDate) || toMysqlDate(new Date());
-  const mgroupId = await resolveDepartmentMgroupId(v.department);
-  const txnType = (v.transactionType || '').trim() || null;
-
   type JLine = {
     accountId: string;
     accountCode: string;
@@ -738,64 +758,199 @@ export async function postVoucher(id: string, postedBy?: string | null) {
     credit: number;
     debitLc: number;
     creditLc: number;
+    note?: string | null;
+    refNo?: string | null;
+    currencyId?: string | null;
+    currencyCode?: string | null;
+    exchangeRate?: number | null;
   };
   const journalLines: JLine[] = [];
-  if (meta.partyDebit) {
-    // Payment family: Dr party / Cr financial(s)
-    journalLines.push({
-      accountId: party.id,
-      accountCode: party.code,
-      debit: partyFc,
-      credit: 0,
-      debitLc: partyLc,
-      creditLc: 0,
-    });
+  const entryDate = toMysqlDate(v.voucherDate) || toMysqlDate(new Date());
+  const mgroupId = await resolveDepartmentMgroupId(v.department);
+  const txnType = (v.transactionType || '').trim() || null;
+
+  if (multiDebit) {
+    // Payment multi-debit: Dr each line account / Cr paying account for total.
+    let sumDebit = 0;
+    let sumDebitLc = 0;
+    for (const raw of debitAccountLines) {
+      const acct = await resolveAccountByIdOrCode({
+        id: raw.accountId,
+        code: raw.accountCode,
+        label: 'Debit account',
+      });
+      const debit = round4(n(raw.paidAmount) || n(raw.netAmount));
+      if (debit <= 0) continue;
+      const lineRate =
+        raw.currRate != null && n(raw.currRate) > 0 ? n(raw.currRate) : rate;
+      const debitLc =
+        raw.amountLc != null && n(raw.amountLc) > 0
+          ? round4(n(raw.amountLc))
+          : round4(debit * lineRate);
+      sumDebit = round4(sumDebit + debit);
+      sumDebitLc = round4(sumDebitLc + debitLc);
+      journalLines.push({
+        accountId: acct.id,
+        accountCode: acct.code,
+        debit,
+        credit: 0,
+        debitLc,
+        creditLc: 0,
+        note: raw.note || null,
+        refNo: raw.refNo || null,
+        currencyId: raw.currencyId || v.currencyId,
+        currencyCode: raw.currencyCode || v.currencyCode,
+        exchangeRate: lineRate,
+      });
+    }
+    if (sumDebit <= 0) {
+      throw Object.assign(new Error('Add at least one debit line with amount'), { status: 400 });
+    }
+    amount = sumDebit;
     journalLines.push({
       accountId: cash.id,
       accountCode: cash.code,
       debit: 0,
-      credit: finFc1,
+      credit: sumDebit,
       debitLc: 0,
-      creditLc: finLc1,
+      creditLc: sumDebitLc,
+      exchangeRate: rate,
     });
-    if (cash2 && finFc2 > 0) {
-      journalLines.push({
-        accountId: cash2.id,
-        accountCode: cash2.code,
-        debit: 0,
-        credit: finFc2,
-        debitLc: 0,
-        creditLc: finLc2,
-      });
-    }
+    await executeQuery(
+      `UPDATE vouchers SET amount = ?, curr_value = COALESCE(curr_value, ?), amount_lc = ?,
+        curr_rate = COALESCE(curr_rate, ?), rate2 = COALESCE(rate2, ?),
+        cash_account_id = COALESCE(cash_account_id, ?) WHERE id = ?`,
+      [amount, amount, sumDebitLc, rate, rate2, cash.id, id]
+    );
   } else {
-    // Receipt family: Dr financial(s) / Cr party
-    journalLines.push({
-      accountId: cash.id,
-      accountCode: cash.code,
-      debit: finFc1,
-      credit: 0,
-      debitLc: finLc1,
-      creditLc: 0,
+    const party = await resolveAccountByIdOrCode({
+      id: v.partyAccountId,
+      code: v.partyCode,
+      label: 'Party',
     });
-    if (cash2 && finFc2 > 0) {
+    let cash2: { id: string; code: string } | null = null;
+    if (amount2 > 0 || v.cashAccount2Id || v.cashAccount2Code) {
+      if (!(v.cashAccount2Id || v.cashAccount2Code)) {
+        throw Object.assign(new Error('Second financial account required when amount2 > 0'), {
+          status: 400,
+        });
+      }
+      cash2 = await resolveAccountByIdOrCode({
+        id: v.cashAccount2Id,
+        code: v.cashAccount2Code,
+        label: 'Cash/contra 2',
+      });
+      if (amount2 <= 0) {
+        throw Object.assign(new Error('amount2 must be > 0 when second financial account is set'), {
+          status: 400,
+        });
+      }
+    }
+
+    // Party account currency (Minerva SUB.SCURRID) vs voucher doc currency.
+    const partyCurr = await executeQuerySingle<{
+      currency_id: string | null;
+      currency_code: string | null;
+      exchange_rate: number | null;
+    }>(
+      `SELECT a.currency_id, c.code AS currency_code, c.exchange_rate
+       FROM accounts a
+       LEFT JOIN currencies c ON c.id = a.currency_id
+       WHERE a.id = ? LIMIT 1`,
+      [party.id]
+    );
+    const docCode = (v.currencyCode || '').toUpperCase() || null;
+    const partyCode = (partyCurr?.currency_code || '').toUpperCase() || null;
+    const partyExRate =
+      partyCurr?.exchange_rate != null && Number(partyCurr.exchange_rate) > 0
+        ? Number(partyCurr.exchange_rate)
+        : 1;
+
+    let finFc1: number;
+    if (v.amountFin != null && n(v.amountFin) > 0) {
+      finFc1 = round4(n(v.amountFin));
+    } else if (amount2 > 0) {
+      finFc1 = round4(amount - amount2);
+    } else {
+      finFc1 = amount;
+    }
+    if (finFc1 <= 0) {
+      throw Object.assign(new Error('Financial amount (STOTAL1) must be > 0'), { status: 400 });
+    }
+    const finFc2 = amount2;
+    const partyFc = partyFcFromMinervaRules({
+      amount,
+      docCode,
+      partyCode,
+      currRate: rate,
+      rate2,
+      partyExchangeRate: partyExRate,
+    });
+    const partyLc = amountLc;
+    const finLc1 = round4(finFc1 * rate);
+    const finLc2 = round4(finFc2 * rate);
+
+    await executeQuery(
+      `UPDATE vouchers SET amount = ?, curr_value = COALESCE(curr_value, ?), amount_lc = ?,
+        curr_rate = COALESCE(curr_rate, ?), rate2 = COALESCE(rate2, ?) WHERE id = ?`,
+      [amount, amount, amountLc, rate, rate2, id]
+    );
+
+    if (meta.partyDebit) {
       journalLines.push({
-        accountId: cash2.id,
-        accountCode: cash2.code,
-        debit: finFc2,
+        accountId: party.id,
+        accountCode: party.code,
+        debit: partyFc,
         credit: 0,
-        debitLc: finLc2,
+        debitLc: partyLc,
         creditLc: 0,
       });
+      journalLines.push({
+        accountId: cash.id,
+        accountCode: cash.code,
+        debit: 0,
+        credit: finFc1,
+        debitLc: 0,
+        creditLc: finLc1,
+      });
+      if (cash2 && finFc2 > 0) {
+        journalLines.push({
+          accountId: cash2.id,
+          accountCode: cash2.code,
+          debit: 0,
+          credit: finFc2,
+          debitLc: 0,
+          creditLc: finLc2,
+        });
+      }
+    } else {
+      journalLines.push({
+        accountId: cash.id,
+        accountCode: cash.code,
+        debit: finFc1,
+        credit: 0,
+        debitLc: finLc1,
+        creditLc: 0,
+      });
+      if (cash2 && finFc2 > 0) {
+        journalLines.push({
+          accountId: cash2.id,
+          accountCode: cash2.code,
+          debit: finFc2,
+          credit: 0,
+          debitLc: finLc2,
+          creditLc: 0,
+        });
+      }
+      journalLines.push({
+        accountId: party.id,
+        accountCode: party.code,
+        debit: 0,
+        credit: partyFc,
+        debitLc: 0,
+        creditLc: partyLc,
+      });
     }
-    journalLines.push({
-      accountId: party.id,
-      accountCode: party.code,
-      debit: 0,
-      credit: partyFc,
-      debitLc: 0,
-      creditLc: partyLc,
-    });
   }
 
   const journalId = await postJournal({
