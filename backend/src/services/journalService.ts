@@ -487,6 +487,17 @@ export async function postGlJournal(id: string, postedBy?: string | null) {
   if (Math.abs(totalD - totalC) > 0.0001) {
     throw Object.assign(new Error(`Journal not balanced (D ${totalD} ≠ C ${totalC})`), { status: 400 });
   }
+  // Journal Entry / Opening: LC must balance too (different FX rates can zero FC Diff but leave LC Diff).
+  if (docType === 'journal_entry' || docType === 'opening_entry') {
+    const totalDLc = round4(lines.reduce((s, l) => s + n(l.debitLc), 0));
+    const totalCLc = round4(lines.reduce((s, l) => s + n(l.creditLc), 0));
+    if (Math.abs(totalDLc - totalCLc) > 0.01) {
+      throw Object.assign(
+        new Error(`Journal LC not balanced (Debit LC ${totalDLc} ≠ Credit LC ${totalCLc})`),
+        { status: 400 }
+      );
+    }
+  }
   if (totalD <= 0) throw Object.assign(new Error('Nothing to post'), { status: 400 });
 
   const entryDate = toMysqlDate(j.journalDate) || toMysqlDate(new Date());

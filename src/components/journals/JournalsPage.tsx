@@ -942,6 +942,19 @@ export function JournalsPage({
       toast.message('Already posted to statement');
       return null;
     }
+    const live = linesRef.current;
+    const d = live.reduce((s, l) => s + (Number(l.debit) || 0), 0);
+    const c = live.reduce((s, l) => s + (Number(l.credit) || 0), 0);
+    const dLc = live.reduce((s, l) => s + (Number(l.debitLc) || 0), 0);
+    const cLc = live.reduce((s, l) => s + (Number(l.creditLc) || 0), 0);
+    if (Math.abs(d - c) > 0.001) {
+      toast.error(`Cannot save: Debit ${d.toFixed(3)} ≠ Credit ${c.toFixed(3)}`);
+      return null;
+    }
+    if (!isMulti && Math.abs(dLc - cLc) > 0.01) {
+      toast.error(`Cannot save: Debit LC ${dLc.toFixed(3)} ≠ Credit LC ${cLc.toFixed(3)}`);
+      return null;
+    }
     setSaving(true);
     setPosting(true);
     try {
@@ -1006,7 +1019,18 @@ export function JournalsPage({
   const sumC = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
   const sumDLc = lines.reduce((s, l) => s + (Number(l.debitLc) || 0), 0);
   const sumCLc = lines.reduce((s, l) => s + (Number(l.creditLc) || 0), 0);
-  const linesBalanced = Math.abs(sumD - sumC) <= 0.001;
+  const fcDiff = sumD - sumC;
+  const lcDiff = sumDLc - sumCLc;
+  const fcBalanced = Math.abs(fcDiff) <= 0.001;
+  const lcBalanced = Math.abs(lcDiff) <= 0.01;
+  /** JE / opening: FC and LC must both balance. Multi: control line balances FC on post. */
+  const linesBalanced = isMulti ? fcBalanced : fcBalanced && lcBalanced;
+  const balanceDiff = !fcBalanced ? fcDiff : lcDiff;
+  const balanceHint = !fcBalanced
+    ? 'Out of balance (Debit ≠ Credit)'
+    : !lcBalanced && !isMulti
+      ? 'Out of balance (Debit LC ≠ Credit LC)'
+      : 'Balanced';
 
   const appendLine = () => {
     const cur = linesRef.current;
@@ -2077,15 +2101,20 @@ export function JournalsPage({
                 </button>
                 {(() => {
                   const isNew = !editingId;
-                  const canSave = !posted && (isNew ? canCreate : canEdit) && canPost;
-                  if (!canSave && !posted) return null;
+                  const canSavePerm = !posted && (isNew ? canCreate : canEdit) && canPost;
+                  if (!canSavePerm && !posted) return null;
+                  const saveBlocked = !linesBalanced;
                   return (
                     <button
                       type="button"
-                      disabled={saving || posting || posted || !canSave}
+                      disabled={saving || posting || posted || !canSavePerm || saveBlocked}
                       onClick={() => void save()}
                       className="atlas-je-footer-btn atlas-je-footer-btn-primary"
-                      title="Save and post to account statement"
+                      title={
+                        saveBlocked
+                          ? balanceHint
+                          : 'Save and post to account statement'
+                      }
                     >
                       {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
                     </button>
@@ -2098,19 +2127,33 @@ export function JournalsPage({
                 <span className="k">Credit</span>
                 <span className="tabular-nums v">{sumC.toFixed(3)}</span>
                 <span className="k">Debit LC</span>
-                <span className="tabular-nums v">{sumDLc.toFixed(3)}</span>
+                <span
+                  className={cn(
+                    'tabular-nums v',
+                    !lcBalanced && !isMulti && fcBalanced && 'text-red-600'
+                  )}
+                >
+                  {sumDLc.toFixed(3)}
+                </span>
                 <span className="k">Credit LC</span>
-                <span className="tabular-nums v">{sumCLc.toFixed(3)}</span>
+                <span
+                  className={cn(
+                    'tabular-nums v',
+                    !lcBalanced && !isMulti && fcBalanced && 'text-red-600'
+                  )}
+                >
+                  {sumCLc.toFixed(3)}
+                </span>
                 <span className="k net atlas-je-balance-label">
                   <span
                     className={cn(
                       'atlas-je-balance-dot',
                       linesBalanced ? 'atlas-je-balance-dot--ok' : 'atlas-je-balance-dot--bad'
                     )}
-                    title={linesBalanced ? 'Balanced' : 'Out of balance'}
-                    aria-label={linesBalanced ? 'Balanced' : 'Out of balance'}
+                    title={balanceHint}
+                    aria-label={balanceHint}
                   />
-                  Diff
+                  Diff{!fcBalanced ? '' : !lcBalanced && !isMulti ? ' LC' : ''}
                 </span>
                 <span
                   className={cn(
@@ -2118,7 +2161,7 @@ export function JournalsPage({
                     !linesBalanced && !isMulti ? 'text-red-600' : linesBalanced ? 'text-emerald-700' : ''
                   )}
                 >
-                  {(sumD - sumC).toFixed(3)}
+                  {balanceDiff.toFixed(3)}
                   {isMulti ? ' +c' : ''}
                 </span>
               </div>
