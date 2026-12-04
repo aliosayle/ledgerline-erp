@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import SelectBox from 'devextreme-react/select-box';
 import CheckBox from 'devextreme-react/check-box';
+import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
-import type { Currency } from '../../types';
+import type { Account, Currency } from '../../types';
 import {
   useUserPreferences,
   type DateDisplayFormat,
@@ -59,10 +60,37 @@ export function SettingsPage() {
   const { prefs, ready, setPref } = useUserPreferences();
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [txnOptions, setTxnOptions] = useState<Array<{ id: string; name: string }>>([]);
-  const [payingAccounts, setPayingAccounts] = useState<
-    Array<{ id: string; code: string; name: string }>
-  >([]);
   const [saving, setSaving] = useState<string | null>(null);
+
+  /** Remote CoA search — static top-N lists made typing find nothing. */
+  const payingAccountStore = useMemo(
+    () =>
+      new CustomStore({
+        key: 'id',
+        useDefaultSearch: false,
+        byKey: async (key: string) => {
+          const id = String(key || '').trim();
+          if (!id) return null;
+          return (await apiService.getAccount(id)).data;
+        },
+        load: async (opts) => {
+          const q = String(opts.searchValue ?? '').trim();
+          return (
+            await apiService.searchAccounts(q, {
+              limit: 40,
+              postableOnly: true,
+              scope: 'view',
+            })
+          ).data;
+        },
+      }),
+    []
+  );
+
+  const accountDisplay = useCallback(
+    (a: Account | null | undefined) => (a ? `${a.code} — ${a.name}` : ''),
+    []
+  );
 
   useEffect(() => {
     void apiService.getCurrencies().then((r) => setCurrencies(r.data || [])).catch(() => {});
@@ -81,36 +109,7 @@ export function SettingsPage() {
         setTxnOptions([...base, ...extra]);
       })
       .catch(() => setTxnOptions([{ id: 'ALL', name: 'ALL' }, { id: 'NOM', name: 'NOM' }]));
-    void apiService
-      .searchAccounts('', { limit: 80, postableOnly: true, scope: 'view' })
-      .then((r) => {
-        setPayingAccounts(
-          (r.data || []).map((a: any) => ({
-            id: String(a.id),
-            code: String(a.code || ''),
-            name: String(a.name || ''),
-          }))
-        );
-      })
-      .catch(() => setPayingAccounts([]));
   }, []);
-
-  useEffect(() => {
-    const id = prefs.default_paying_account_id;
-    if (!id) return;
-    if (payingAccounts.some((a) => a.id === id)) return;
-    void apiService
-      .getAccount(id)
-      .then((r) => {
-        if (!r.data?.id) return;
-        setPayingAccounts((prev) =>
-          prev.some((a) => a.id === r.data.id)
-            ? prev
-            : [{ id: r.data.id, code: r.data.code || '', name: r.data.name || '' }, ...prev]
-        );
-      })
-      .catch(() => {});
-  }, [prefs.default_paying_account_id, payingAccounts]);
 
   const save = useCallback(
     async <K extends keyof typeof prefs>(key: K, value: (typeof prefs)[K], label: string) => {
@@ -187,21 +186,19 @@ export function SettingsPage() {
 
           <Row
             label="Default paying account"
-            hint="Preselects Paying Account (credit/source) on Payment and Pay Check when no sticky CoA account is active."
+            hint="Preselects Paying Account (credit/source) on Payment and Pay Check when no sticky CoA account is active. Type code or name to search the chart."
           >
             <SelectBox
-              dataSource={[
-                { id: '', code: '— None —', name: 'No default' },
-                ...payingAccounts,
-              ]}
-              value={prefs.default_paying_account_id || ''}
+              dataSource={payingAccountStore}
+              value={prefs.default_paying_account_id || null}
               valueExpr="id"
-              displayExpr={(a: any) =>
-                !a?.id ? a?.code || '— None —' : `${a.code}${a.name ? ` — ${a.name}` : ''}`
-              }
+              displayExpr={accountDisplay}
               searchEnabled
-              searchExpr={['code', 'name']}
+              searchTimeout={200}
+              minSearchLength={0}
+              showDataBeforeSearch
               showClearButton
+              placeholder="Search account code or name…"
               stylingMode="outlined"
               width="100%"
               disabled={!ready || saving === 'default_paying_account_id'}

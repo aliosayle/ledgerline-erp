@@ -462,8 +462,8 @@ export function VouchersPage({
         ];
         setDebitLines(starter);
         debitLinesRef.current = starter;
-        void refreshPartyBalance(multiPayment ? next.cashAccountId : partyAccountId);
-        // Default paying account (when no sticky) applied after prefs/currency settle — see seed effect.
+        if (!multiPayment) void refreshPartyBalance(partyAccountId);
+        // Multi-payment Acc Info binds to first debit once lines are entered.
       }
     }
     void load();
@@ -560,6 +560,21 @@ export function VouchersPage({
     [defaultCurrencyId]
   );
 
+  /** Acc Info / Bal / Acc. Amount track the first debit line (not the paying account). */
+  const syncAccInfoFromFirstDebit = useCallback(
+    (rows?: DebitLine[]) => {
+      const list = rows || debitLinesRef.current;
+      const first = list.find((l) => l.accountId || l.accountCode);
+      if (!first?.accountId) {
+        setPartyBalance(null);
+        setForm((f) => ({ ...f, accAmount: null }));
+        return;
+      }
+      void refreshPartyBalance(first.accountId);
+    },
+    [refreshPartyBalance]
+  );
+
   const applyPayingAccount = useCallback(
     (account: Account) => {
       const money = currencyFieldsFromAccount(account);
@@ -596,9 +611,9 @@ export function VouchersPage({
           return next;
         });
       }
-      void refreshPartyBalance(account.id);
+      // Acc Info stays on first debit — do not bind Bal to paying cash.
     },
-    [currencyFieldsFromAccount, refreshPartyBalance]
+    [currencyFieldsFromAccount]
   );
 
   /** Sticky CoA wins; else Settings default paying account. */
@@ -712,7 +727,12 @@ export function VouchersPage({
     ];
     setDebitLines(starter);
     debitLinesRef.current = starter;
-    void refreshPartyBalance(multiPayment ? next.cashAccountId : partyAccountId);
+    if (multiPayment) {
+      setPartyBalance(null);
+      setForm((f) => ({ ...f, accAmount: null }));
+    } else {
+      void refreshPartyBalance(partyAccountId);
+    }
     setMode('form');
     void seedPayingAccount();
   };
@@ -762,9 +782,9 @@ export function VouchersPage({
         if (v) {
           const mapped = mapVoucherToForm(v);
           setForm(mapped);
-          void refreshPartyBalance(
-            multiPayment ? v.cashAccountId || partyAccountId : v.partyAccountId || partyAccountId
-          );
+          if (!multiPayment) {
+            void refreshPartyBalance(v.partyAccountId || partyAccountId);
+          }
           if (multiPayment && mapped.cashAccountId && !mapped.cashAccountName) {
             void apiService.getAccount(String(mapped.cashAccountId)).then((r) => {
               if (!r.data?.id) return;
@@ -802,6 +822,7 @@ export function VouchersPage({
             const next = dls.length ? dls : [blankDebitLine(1)];
             setDebitLines(next);
             debitLinesRef.current = next;
+            syncAccInfoFromFirstDebit(next);
           } else {
             // Legacy payment: party was the single debit — seed one debit line.
             const seed: DebitLine[] = [
@@ -818,6 +839,7 @@ export function VouchersPage({
             ];
             setDebitLines(seed);
             debitLinesRef.current = seed;
+            syncAccInfoFromFirstDebit(seed);
           }
           setLines([blankLine(1)]);
         } else {
@@ -841,9 +863,9 @@ export function VouchersPage({
         debitLinesRef.current = fallback;
       }
     })();
-    void refreshPartyBalance(
-      multiPayment ? row.cashAccountId || partyAccountId : row.partyAccountId || partyAccountId
-    );
+    if (!multiPayment) {
+      void refreshPartyBalance(row.partyAccountId || partyAccountId);
+    }
     setMode('form');
   };
 
@@ -973,9 +995,10 @@ export function VouchersPage({
         : [blankDebitLine(1, { currencyId: formRef.current.currencyId, currRate: formRef.current.currRate })];
       debitLinesRef.current = out;
       syncDebitTotals(out);
+      syncAccInfoFromFirstDebit(out);
       return out;
     });
-  }, [syncDebitTotals]);
+  }, [syncDebitTotals, syncAccInfoFromFirstDebit]);
 
   const applyAccountToDebitLine = useCallback(
     (rowData: Record<string, unknown>, accountValue: unknown) => {
@@ -994,6 +1017,7 @@ export function VouchersPage({
               l.lineNo === lineNo ? { ...l, accountId: '', accountCode: '', accountName: '' } : l
             );
             debitLinesRef.current = next;
+            syncAccInfoFromFirstDebit(next);
             return next;
           });
         }
@@ -1032,11 +1056,15 @@ export function VouchersPage({
           const next = prev.map((l) => (l.lineNo === lineNo ? { ...l, ...patch } : l));
           debitLinesRef.current = next;
           syncDebitTotals(next);
+          syncAccInfoFromFirstDebit(next);
           return next;
         });
       }
       const needsFetch = !cached?.code || (cached && !cached.currencyId && !cached.currencyCode);
-      if (!needsFetch && cached?.code) return;
+      if (!needsFetch && cached?.code) {
+        syncAccInfoFromFirstDebit();
+        return;
+      }
       void apiService.getAccount(id).then((r) => {
         const a = r.data as Account;
         if (!a?.id) return;
@@ -1059,11 +1087,12 @@ export function VouchersPage({
           });
           debitLinesRef.current = next;
           syncDebitTotals(next);
+          syncAccInfoFromFirstDebit(next);
           return next;
         });
       });
     },
-    [currencyFieldsFromAccount, syncDebitTotals]
+    [currencyFieldsFromAccount, syncDebitTotals, syncAccInfoFromFirstDebit]
   );
 
   const accountDisplay = useCallback(
@@ -1288,9 +1317,7 @@ export function VouchersPage({
                         cashAccountId: '',
                         cashAccountCode: '',
                         cashAccountName: '',
-                        accAmount: null,
                       }));
-                      setPartyBalance(null);
                       return;
                     }
                     void apiService.getAccount(String(id)).then((r) => {
@@ -1324,14 +1351,26 @@ export function VouchersPage({
               />
             </div>
             <div className="flex shrink-0 items-baseline gap-1.5 text-[11px]">
-              <span className="font-semibold text-brand-ink">
-                {multiPayment ? form.cashAccountCode || '—' : form.partyCode || '—'}
-              </span>
-              <span className="max-w-[180px] truncate text-slate-600">
-                {multiPayment
-                  ? form.cashAccountName || ''
-                  : form.partyName || form.partyDisplayName || ''}
-              </span>
+              {multiPayment ? (
+                <>
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Acc Info
+                  </span>
+                  <span className="font-semibold text-brand-ink">
+                    {debitLines.find((l) => l.accountId || l.accountCode)?.accountCode || '—'}
+                  </span>
+                  <span className="max-w-[180px] truncate text-slate-600">
+                    {debitLines.find((l) => l.accountId || l.accountCode)?.accountName || ''}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="font-semibold text-brand-ink">{form.partyCode || '—'}</span>
+                  <span className="max-w-[180px] truncate text-slate-600">
+                    {form.partyName || form.partyDisplayName || ''}
+                  </span>
+                </>
+              )}
               <span className="tabular-nums text-slate-700">
                 Bal{' '}
                 <strong>
@@ -1852,6 +1891,7 @@ export function VouchersPage({
                         ];
                     debitLinesRef.current = out;
                     syncDebitTotals(out);
+                    syncAccInfoFromFirstDebit(out);
                     return out;
                   });
                 }}
