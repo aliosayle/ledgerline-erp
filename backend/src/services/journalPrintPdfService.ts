@@ -207,18 +207,19 @@ export async function resolveJournalPrintModel(id: string): Promise<PrintModel |
 
 /** Column widths that always sum exactly to innerW (no right-edge clip). */
 function buildColumns(innerW: number): Col[] {
+  // Landscape: give Account room; Note takes remaining flex (primary reason for landscape).
   // Fixed cols sized for large LC amounts (e.g. 113,629,554.50 ≈ 70pt @ 8pt bold).
   const fixed: Array<Omit<Col, 'w'> & { w: number }> = [
-    { key: 'code', label: 'Acc #', w: 56, align: 'left' },
-    { key: 'name', label: 'Account', w: 92, align: 'left' },
-    { key: 'curr', label: 'Curr.', w: 30, align: 'center' },
-    { key: 'debit', label: 'Debit', w: 58, align: 'right' },
-    { key: 'credit', label: 'Credit', w: 58, align: 'right' },
-    { key: 'debitLc', label: 'Debit LC', w: 74, align: 'right' },
-    { key: 'creditLc', label: 'Credit LC', w: 74, align: 'right' },
+    { key: 'code', label: 'Acc #', w: 62, align: 'left' },
+    { key: 'name', label: 'Account', w: 120, align: 'left' },
+    { key: 'curr', label: 'Curr.', w: 32, align: 'center' },
+    { key: 'debit', label: 'Debit', w: 64, align: 'right' },
+    { key: 'credit', label: 'Credit', w: 64, align: 'right' },
+    { key: 'debitLc', label: 'Debit LC', w: 78, align: 'right' },
+    { key: 'creditLc', label: 'Credit LC', w: 78, align: 'right' },
   ];
   const fixedSum = fixed.reduce((s, c) => s + c.w, 0);
-  const noteW = Math.max(80, innerW - fixedSum);
+  const noteW = Math.max(160, innerW - fixedSum);
   // Insert Note after Account
   const cols: Col[] = [
     fixed[0],
@@ -319,6 +320,7 @@ export async function buildJournalPrintPdf(id: string): Promise<{
   const buffer = await new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
+      layout: 'landscape',
       margin: PAGE_MARGIN,
       bufferPages: true,
       info: {
@@ -599,7 +601,7 @@ export async function buildJournalPrintPdf(id: string): Promise<{
 
       // Multi-line note/name if needed — expand row
       const nameLines = wrapLines(doc, row.accountName, cols[1].w - 6, 7.5, 2);
-      const noteLines = wrapLines(doc, row.note, cols[2].w - 6, 7.5, 3);
+      const noteLines = wrapLines(doc, row.note, cols[2].w - 6, 7.5, 4);
       const linesUsed = Math.max(1, nameLines.length, noteLines.length);
       const rowH = Math.max(DATA_ROW_H, 4 + linesUsed * 9);
 
@@ -650,7 +652,7 @@ export async function buildJournalPrintPdf(id: string): Promise<{
     for (const line of model.lines) {
       // Peek height
       const nameLines = wrapLines(doc, line.accountName, cols[1].w - 6, 7.5, 2);
-      const noteLines = wrapLines(doc, line.note, cols[2].w - 6, 7.5, 3);
+      const noteLines = wrapLines(doc, line.note, cols[2].w - 6, 7.5, 4);
       const need = Math.max(DATA_ROW_H, 4 + Math.max(1, nameLines.length, noteLines.length) * 9);
       if (y + need + DATA_ROW_H + 8 > tableBottomLimit) {
         // Close current table side borders to footer, paint footer, new page
