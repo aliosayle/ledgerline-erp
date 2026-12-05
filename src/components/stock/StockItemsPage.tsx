@@ -24,6 +24,7 @@ import type { DataGridRef } from 'devextreme-react/data-grid';
 import { Item as FormItem, Label, RequiredRule, EmptyItem, GroupItem } from 'devextreme-react/form';
 import { Popup as DxPopup } from 'devextreme-react/popup';
 import SelectBox from 'devextreme/ui/select_box';
+import query from 'devextreme/data/query';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { StockItem, StockSitePrice, StockSitePriceHistoryEntry } from '../../types';
@@ -74,9 +75,59 @@ const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v2';
 const SITES_STORAGE_KEY = 'ledgerline-stock-items-sites-grid-v1';
 const SITE_PRICES_STORAGE_KEY = 'ledgerline-stock-items-site-prices-grid-v1';
 const PENDING_STORAGE_KEY = 'ledgerline-stock-items-pending-grid-v1';
+/** Filtered List item ids for Statement Prev/Next (same page + session backup). */
+const STATEMENT_NAV_IDS_KEY = 'ledgerline-stock-statement-nav-ids';
 const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
 
 type StockTab = 'list' | 'statement' | 'sites' | 'sitePrices' | 'pending';
+
+/** Apply List grid filter/sort to local rows → ordered ids (full set, not just current page). */
+function snapshotFilteredStockItemIds(
+  grid: { getCombinedFilter?: (withFilterRow?: boolean) => unknown; getDataSource?: () => any } | null | undefined,
+  allRows: StockItem[]
+): string[] {
+  if (!allRows.length) return [];
+  try {
+    const filter = grid?.getCombinedFilter?.(true);
+    const sortOpts = grid?.getDataSource?.()?.sort?.() as
+      | { selector?: string; desc?: boolean }[]
+      | null
+      | undefined;
+    let q = query(allRows.slice());
+    if (filter) q = q.filter(filter as any);
+    if (Array.isArray(sortOpts)) {
+      for (const s of sortOpts) {
+        if (!s?.selector) continue;
+        q = q.sortBy(s.selector, !!s.desc);
+      }
+    }
+    return q
+      .toArray()
+      .map((r: StockItem) => String(r?.id || ''))
+      .filter(Boolean);
+  } catch {
+    return allRows.map((r) => String(r.id)).filter(Boolean);
+  }
+}
+
+function readStoredStatementNavIds(): string[] {
+  try {
+    const raw = sessionStorage.getItem(STATEMENT_NAV_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredStatementNavIds(ids: string[]) {
+  try {
+    sessionStorage.setItem(STATEMENT_NAV_IDS_KEY, JSON.stringify(ids));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
 
 export function StockItemsPage() {
   const { hasAnyPermission, user } = useAuth();
@@ -153,6 +204,8 @@ export function StockItemsPage() {
   const [priceHistoryRows, setPriceHistoryRows] = useState<StockSitePriceHistoryEntry[]>([]);
   const [priceHistoryLoading, setPriceHistoryLoading] = useState(false);
   const [priceHistoryAll, setPriceHistoryAll] = useState(false);
+  /** Ordered item ids from the filtered List when Statement was opened (Prev/Next). */
+  const [statementNavIds, setStatementNavIds] = useState<string[]>(() => readStoredStatementNavIds());
 
   const listRef = useRef<DataGridRef>(null);
   const statementRef = useRef<DataGridRef>(null);
@@ -375,6 +428,23 @@ export function StockItemsPage() {
     [canEditStockOps, stockTw.updateMaxAgeDays]
   );
 
+  const captureStatementNavFromList = useCallback(
+    (preferId?: string | null) => {
+      const grid = listRef.current?.instance?.() as
+        | { getCombinedFilter?: (withFilterRow?: boolean) => unknown; getDataSource?: () => any }
+        | undefined;
+      let ids = snapshotFilteredStockItemIds(grid, rows);
+      const prefer = preferId ? String(preferId) : '';
+      if (prefer && !ids.includes(prefer)) {
+        ids = [...ids, prefer];
+      }
+      setStatementNavIds(ids);
+      writeStoredStatementNavIds(ids);
+      return ids;
+    },
+    [rows]
+  );
+
   /** List double-click → select item and open Statement (same pattern as Accounts → Movements). */
   const openItemStatement = useCallback(
     (row: StockItem | null | undefined) => {
@@ -383,10 +453,41 @@ export function StockItemsPage() {
         toast.error('No permission to view statement');
         return;
       }
+      captureStatementNavFromList(row.id);
       setSelected(row);
       setTab('statement');
     },
-    [canViewStatement]
+    [canViewStatement, captureStatementNavFromList]
+  );
+
+  const goStatementNav = useCallback(
+    (dir: -1 | 1) => {
+      const ids = statementNavIds.length ? statementNavIds : readStoredStatementNavIds();
+      if (!ids.length) {
+        toast.message('Open Statement from the List (double-click) to navigate filtered items');
+        return;
+      }
+      const curId = selected?.id ? String(selected.id) : '';
+      let idx = curId ? ids.indexOf(curId) : -1;
+      if (idx < 0) idx = 0;
+      const nextIdx = idx + dir;
+      if (nextIdx < 0 || nextIdx >= ids.length) return;
+      const nextId = ids[nextIdx];
+      const nextRow = rows.find((r) => String(r.id) === nextId) || null;
+      if (!nextRow) {
+        toast.message('Item no longer in the loaded list — refresh List');
+        return;
+      }
+      setSelected(nextRow);
+      try {
+        listRef.current?.instance()?.selectRows?.([nextId], false);
+      } catch {
+        /* ignore */
+      }
+      // Stay on Statement; useEffect reloads movements for the new item.
+      if (tab !== 'statement') setTab('statement');
+    },
+    [statementNavIds, selected, rows, tab]
   );
 
   useEffect(() => {
@@ -425,8 +526,20 @@ export function StockItemsPage() {
       toast.message('Select an item on the List tab first');
       return;
     }
+    // Entering Statement from the tab button: refresh nav from current List filters.
+    if (next === 'statement') {
+      captureStatementNavFromList(selected.id);
+    }
     setTab(next);
   };
+
+  const statementNavIndex = useMemo(() => {
+    const ids = statementNavIds.length ? statementNavIds : readStoredStatementNavIds();
+    if (!selected?.id || !ids.length) return -1;
+    return ids.indexOf(String(selected.id));
+  }, [statementNavIds, selected?.id]);
+
+  const statementNavCount = statementNavIds.length || readStoredStatementNavIds().length;
 
   const pinToolbarOptions = useMemo(
     () => pinActionsToolbarOptions(listLayout.pinned, listLayout.togglePinned),
@@ -445,6 +558,32 @@ export function StockItemsPage() {
       onClick: () => selected?.itemCode && void loadMovements(selected.itemCode),
     }),
     [loadMovements, selected]
+  );
+
+  const prevStatementToolbar = useMemo(
+    () => ({
+      icon: 'chevronprev',
+      hint:
+        statementNavCount > 0
+          ? `Previous item (${Math.max(statementNavIndex, 0) + 1} of ${statementNavCount})`
+          : 'Previous filtered item',
+      disabled: statementNavIndex <= 0,
+      onClick: () => goStatementNav(-1),
+    }),
+    [goStatementNav, statementNavIndex, statementNavCount]
+  );
+
+  const nextStatementToolbar = useMemo(
+    () => ({
+      icon: 'chevronnext',
+      hint:
+        statementNavCount > 0
+          ? `Next item (${Math.max(statementNavIndex, 0) + 1} of ${statementNavCount})`
+          : 'Next filtered item',
+      disabled: statementNavIndex < 0 || statementNavIndex >= statementNavCount - 1,
+      onClick: () => goStatementNav(1),
+    }),
+    [goStatementNav, statementNavIndex, statementNavCount]
   );
 
   const refreshSitesToolbar = useMemo(
@@ -995,6 +1134,8 @@ export function StockItemsPage() {
               stateStoringProps={statementLayout.stateStoringProps}
             />
             <Toolbar>
+              <GridItem widget="dxButton" location="before" options={prevStatementToolbar} />
+              <GridItem widget="dxButton" location="before" options={nextStatementToolbar} />
               <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
@@ -1034,6 +1175,38 @@ export function StockItemsPage() {
                 onClick={(e) => void openStatementDocument(e.row?.data)}
               />
             </Column>
+            <Summary recalculateWhileEditing={false}>
+              <TotalItem
+                column="qtyIn"
+                summaryType="sum"
+                valueFormat="#,##0.###"
+                displayFormat="{0}"
+              />
+              <TotalItem
+                column="qtyOut"
+                summaryType="sum"
+                valueFormat="#,##0.###"
+                displayFormat="{0}"
+              />
+              <TotalItem
+                column="qtyDelta"
+                summaryType="sum"
+                valueFormat="#,##0.###"
+                displayFormat="{0}"
+              />
+              <TotalItem
+                column="reserveDelta"
+                summaryType="sum"
+                valueFormat="#,##0.###"
+                displayFormat="{0}"
+              />
+              <TotalItem
+                column="orderDelta"
+                summaryType="sum"
+                valueFormat="#,##0.###"
+                displayFormat="{0}"
+              />
+            </Summary>
           </DataGrid>
         )}
       </div>
