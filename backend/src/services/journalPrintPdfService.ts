@@ -52,7 +52,6 @@ const FRAME_PAD = 10;
 const HEADER_ROW_H = 18;
 const DATA_ROW_H = 16;
 const META_H = 22;
-const FOOTER_BAND_H = 34;
 const LETTERHEAD_H = 78;
 
 function n(v: unknown) {
@@ -479,57 +478,6 @@ export async function buildJournalPrintPdf(id: string): Promise<{
       return metaBottom;
     };
 
-    const paintFooter = (tableBottom: number) => {
-      const footerTop = frameB - FRAME_PAD - FOOTER_BAND_H;
-      // Ensure table frame closes at footer
-      const closeY = Math.min(tableBottom, footerTop);
-
-      doc
-        .moveTo(innerL, footerTop)
-        .lineTo(innerR, footerTop)
-        .strokeColor(C.rule)
-        .lineWidth(0.8)
-        .stroke();
-
-      const colW = innerW / 3;
-      const addr = [company?.address1, company?.address2]
-        .map((s) => String(s || '').trim())
-        .filter(Boolean)
-        .join(' · ');
-      const tel = [company?.tel1, company?.tel2]
-        .map((s) => String(s || '').trim())
-        .filter(Boolean)
-        .join(' · ');
-      const fax = String(company?.fax || '').trim();
-
-      const blocks = [
-        { label: 'Address', value: addr },
-        { label: 'Tel', value: tel },
-        { label: 'Fax', value: fax },
-      ];
-      blocks.forEach((b, i) => {
-        const x = innerL + i * colW;
-        doc
-          .font('Helvetica-Bold')
-          .fontSize(7)
-          .fillColor(C.mute)
-          .text(b.label, x + 2, footerTop + 4, { width: colW - 8, lineBreak: false });
-        const lines = wrapLines(doc, b.value || '—', colW - 8, 7, 2);
-        lines.forEach((ln, li) => {
-          doc
-            .font('Helvetica')
-            .fontSize(7)
-            .fillColor(C.ink)
-            .text(ln, x + 2, footerTop + 14 + li * 9, {
-              width: colW - 8,
-              lineBreak: false,
-            });
-        });
-      });
-
-      return closeY;
-    };
-
     const drawTableHeader = (y: number) => {
       doc.rect(innerL, y, innerW, HEADER_ROW_H).fill(C.headerBg);
       doc
@@ -644,31 +592,28 @@ export async function buildJournalPrintPdf(id: string): Promise<{
     };
 
     // —— Page 1 ——
+    // Table extends to inner bottom of frame (no Address/Tel/Fax footer — letterhead already has it).
     let y = paintChrome();
     y = drawTableHeader(y);
-    const footerTop = frameB - FRAME_PAD - FOOTER_BAND_H;
-    const tableBottomLimit = footerTop;
+    const tableBottomLimit = frameB - FRAME_PAD;
 
     for (const line of model.lines) {
-      // Peek height
       const nameLines = wrapLines(doc, line.accountName, cols[1].w - 6, 7.5, 2);
       const noteLines = wrapLines(doc, line.note, cols[2].w - 6, 7.5, 4);
       const need = Math.max(DATA_ROW_H, 4 + Math.max(1, nameLines.length, noteLines.length) * 9);
       if (y + need + DATA_ROW_H + 8 > tableBottomLimit) {
-        // Close current table side borders to footer, paint footer, new page
         doc
           .moveTo(innerL, y)
-          .lineTo(innerL, footerTop)
+          .lineTo(innerL, tableBottomLimit)
           .strokeColor(C.ruleSoft)
           .lineWidth(0.45)
           .stroke();
         doc
           .moveTo(innerR, y)
-          .lineTo(innerR, footerTop)
+          .lineTo(innerR, tableBottomLimit)
           .strokeColor(C.ruleSoft)
           .lineWidth(0.45)
           .stroke();
-        paintFooter(y);
         doc.addPage();
         y = paintChrome();
         y = drawTableHeader(y);
@@ -676,20 +621,17 @@ export async function buildJournalPrintPdf(id: string): Promise<{
       y = drawDataRow(y, line);
     }
 
-    // Totals row
     if (y + DATA_ROW_H + 8 > tableBottomLimit) {
-      paintFooter(y);
       doc.addPage();
       y = paintChrome();
       y = drawTableHeader(y);
     }
     y = drawDataRow(y, null, true);
 
-    // Fill remaining table area with empty grid rows (Minerva framed look — no dead void)
+    // Fill remaining table area with empty grid rows down to frame bottom
     while (y + DATA_ROW_H <= tableBottomLimit) {
       y = drawDataRow(y, null, false);
     }
-    // Snap last edge to footer
     if (y < tableBottomLimit) {
       doc
         .rect(innerL, y, innerW, tableBottomLimit - y)
@@ -697,16 +639,11 @@ export async function buildJournalPrintPdf(id: string): Promise<{
         .lineWidth(0.45)
         .stroke();
       drawVLines(doc, xs, tableRight, y, tableBottomLimit);
-      y = tableBottomLimit;
     }
 
-    paintFooter(y);
-
-    // Footers on all pages (continuation pages already painted; ensure each page has footer)
     const range = doc.bufferedPageRange();
     for (let i = 0; i < range.count; i++) {
       doc.switchToPage(i);
-      // Outer frame again for safety on continued pages
       doc
         .rect(frameL, frameT, frameW, frameB - frameT)
         .strokeColor(C.rule)
