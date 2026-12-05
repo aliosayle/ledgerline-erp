@@ -862,6 +862,24 @@ class ApiService {
   getJournal(id: string) {
     return this.request<{ success: boolean; data: any }>(`/journals/${encodeURIComponent(id)}`);
   }
+
+  async downloadJournalPrintPdf(id: string) {
+    const headers: Record<string, string> = {};
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const res = await fetch(
+      `${API_BASE}/journals/${encodeURIComponent(id)}/print.pdf`,
+      { headers }
+    );
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      throw new Error((json as any).error || `Print failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename="([^"]+)"/i.exec(disposition);
+    const filename = match?.[1] || `journal-entry-${id}.pdf`;
+    return { blob, filename };
+  }
   createJournal(body: any) {
     return this.request<{ success: boolean; data: any }>('/journals', {
       method: 'POST',

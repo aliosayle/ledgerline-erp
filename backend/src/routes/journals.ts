@@ -7,6 +7,7 @@ import {
   postGlJournal,
   updateJournal,
 } from '../services/journalService';
+import { buildJournalPrintPdf } from '../services/journalPrintPdfService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
@@ -31,6 +32,40 @@ router.get(
         limit: req.query.limit ? Number(req.query.limit) : 200,
       }),
     });
+  })
+);
+
+router.get(
+  '/:id/print.pdf',
+  requirePermission('journals:view_list', 'journals:view_detail', 'journals:read'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await buildJournalPrintPdf(req.params.id);
+      await writeAuditLog({
+        userId: req.user?.id,
+        username: req.user?.username,
+        action: 'export',
+        actionCategory: 'journals',
+        entityType: 'gl_journal',
+        entityId: req.params.id,
+        entityReference: result.docNo,
+        page: 'journals',
+        newValue: { kind: 'journal_entry_pdf' },
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${result.filename.replace(/"/g, '')}"`
+      );
+      res.send(result.buffer);
+    } catch (err: any) {
+      const status = Number(err?.status) || 500;
+      res.status(status).json({
+        success: false,
+        error: err?.message || 'Failed to generate journal PDF',
+        code: err?.code,
+      });
+    }
   })
 );
 

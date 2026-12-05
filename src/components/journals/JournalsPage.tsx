@@ -374,6 +374,7 @@ export function JournalsPage({
   const [editingId, setEditingId] = useState<string | null>(documentId || null);
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [colsReady, setColsReady] = useState(false);
   const [accInfo, setAccInfo] = useState<{
@@ -934,6 +935,29 @@ export function JournalsPage({
 
   const setField = <K extends keyof typeof header>(key: K, value: (typeof header)[K]) => {
     setHeader((h) => ({ ...h, [key]: value }));
+  };
+
+  const printPdf = async () => {
+    const id = editingId || header.postedJournalId;
+    if (!id) {
+      toast.message('Save the journal before printing');
+      return;
+    }
+    setPrinting(true);
+    try {
+      const { blob, filename } = await apiService.downloadJournalPrintPdf(String(id));
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Journal PDF downloaded');
+    } catch (e: any) {
+      toast.error(e?.message || 'Print failed');
+    } finally {
+      setPrinting(false);
+    }
   };
 
   /** Save + post to statement in one action (no separate Post button). */
@@ -2125,6 +2149,15 @@ export function JournalsPage({
                 >
                   Acc Window
                 </button>
+                <button
+                  type="button"
+                  disabled={printing || !(editingId || header.postedJournalId)}
+                  onClick={() => void printPdf()}
+                  className="atlas-je-footer-btn atlas-je-footer-btn-ghost"
+                  title="Download journal entry PDF"
+                >
+                  {printing ? 'PDF…' : 'Print PDF'}
+                </button>
                 {(() => {
                   const isNew = !editingId;
                   const canSavePerm = (isNew ? canCreate : canEdit) && canPost;
@@ -2437,6 +2470,42 @@ export function JournalsPage({
                 location="after"
                 options={{ icon: 'refresh', onClick: () => void load() }}
               />
+              <GridItem
+                widget="dxButton"
+                location="after"
+                options={{
+                  text: printing ? 'PDF…' : 'Print PDF',
+                  hint: 'Download PDF for selected journal',
+                  disabled: printing,
+                  onClick: async () => {
+                    const grid = gridRef.current?.instance?.();
+                    const keys = grid?.getSelectedRowKeys?.() || [];
+                    const focused = grid?.option?.('focusedRowKey');
+                    const id = focused ?? keys[0];
+                    if (!id) {
+                      toast.message('Select a journal to print');
+                      return;
+                    }
+                    setPrinting(true);
+                    try {
+                      const { blob, filename } = await apiService.downloadJournalPrintPdf(
+                        String(id)
+                      );
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = filename;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      toast.success('Journal PDF downloaded');
+                    } catch (e: any) {
+                      toast.error(e?.message || 'Print failed');
+                    } finally {
+                      setPrinting(false);
+                    }
+                  },
+                }}
+              />
             </Toolbar>
             <Column dataField="docNo" caption="No" width={120} />
             <Column dataField="journalDate" caption="Date" dataType="date" width={100} />
@@ -2445,8 +2514,31 @@ export function JournalsPage({
             <Column dataField="transactionType" caption="Txn" width={70} />
             <Column dataField="controlAccountCode" caption="Control" width={110} />
             <Column dataField="note" caption="Note" />
-            <Column type="buttons" width={88} fixed={pinned} fixedPosition="right" caption="Actions">
+            <Column type="buttons" width={120} fixed={pinned} fixedPosition="right" caption="Actions">
               <GridButton icon="edit" hint="Edit" onClick={(e) => void openEdit(e.row?.data)} />
+              <GridButton
+                icon="print"
+                hint="Print PDF"
+                onClick={async (e) => {
+                  const id = e.row?.data?.id;
+                  if (!id) return;
+                  setPrinting(true);
+                  try {
+                    const { blob, filename } = await apiService.downloadJournalPrintPdf(String(id));
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = filename;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    toast.success('Journal PDF downloaded');
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Print failed');
+                  } finally {
+                    setPrinting(false);
+                  }
+                }}
+              />
               {canDelete ? (
                 <GridButton
                   icon="trash"

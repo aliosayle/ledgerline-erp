@@ -36,6 +36,7 @@ export function JournalDetailsPage({
 }) {
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [printing, setPrinting] = useState(false);
   const gridRef = useRef<DataGridRef>(null);
   const {
     layoutReady,
@@ -59,6 +60,25 @@ export function JournalDetailsPage({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const printPdf = useCallback(async () => {
+    if (!journalId) return;
+    setPrinting(true);
+    try {
+      const { blob, filename } = await apiService.downloadJournalPrintPdf(String(journalId));
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Journal PDF downloaded');
+    } catch (e: any) {
+      toast.error(e?.message || 'Print failed');
+    } finally {
+      setPrinting(false);
+    }
+  }, [journalId]);
 
   const head = rows[0];
   const debit = rows.reduce((s, r) => s + Number(r.debit || 0), 0);
@@ -122,6 +142,16 @@ export function JournalDetailsPage({
               widget="dxButton"
               location="after"
               options={{ icon: 'refresh', hint: 'Refresh', onClick: () => void load() }}
+            />
+            <GridItem
+              widget="dxButton"
+              location="after"
+              options={{
+                text: printing ? 'PDF…' : 'Print PDF',
+                hint: 'Download journal entry PDF',
+                disabled: printing,
+                onClick: () => void printPdf(),
+              }}
             />
           </Toolbar>
           <Column dataField="accountCode" caption="Acc#" width={110} />

@@ -74,6 +74,7 @@ export function JournalsListPage() {
   const [loading, setLoading] = useState(true);
   const [gridSeeded, setGridSeeded] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const gridRef = useRef<DataGridRef>(null);
   const loadSeq = useRef(0);
   const seededRef = useRef(false);
@@ -157,6 +158,40 @@ export function JournalsListPage() {
     }, 50);
     return () => window.clearTimeout(t);
   }, [layoutReady, loadAll]);
+
+  const printFocused = useCallback(async () => {
+    const grid = gridRef.current?.instance?.();
+    if (!grid) return;
+    const focused = grid.option('focusedRowKey');
+    const keys = grid.getSelectedRowKeys?.() || [];
+    const key = focused ?? keys[0];
+    if (key == null) {
+      toast.message('Select a journal line to print');
+      return;
+    }
+    const rowIndex = grid.getRowIndexByKey(key);
+    const row = grid.getVisibleRows?.()?.[rowIndex]?.data;
+    const journalId = row?.journalId;
+    if (!journalId) {
+      toast.message('No journal id on this row');
+      return;
+    }
+    setPrinting(true);
+    try {
+      const { blob, filename } = await apiService.downloadJournalPrintPdf(String(journalId));
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Journal PDF downloaded');
+    } catch (e: any) {
+      toast.error(e?.message || 'Print failed');
+    } finally {
+      setPrinting(false);
+    }
+  }, []);
 
   const openDetails = useCallback(
     async (row: any) => {
@@ -320,6 +355,16 @@ export function JournalsListPage() {
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshToolbarOptions} />
+              <GridItem
+                widget="dxButton"
+                location="after"
+                options={{
+                  text: printing ? 'PDF…' : 'Print PDF',
+                  hint: 'Download PDF for the focused journal',
+                  disabled: printing,
+                  onClick: () => void printFocused(),
+                }}
+              />
             </Toolbar>
 
             <Column dataField="siteCode" caption="Site" width={80} />
