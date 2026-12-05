@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import TextBox from 'devextreme-react/text-box';
 import TextArea from 'devextreme-react/text-area';
 import { toast } from 'sonner';
-import { Building2, ImagePlus, RefreshCw, Trash2 } from 'lucide-react';
+import { ImagePlus, Trash2 } from 'lucide-react';
 import apiService from '../../services/apiService';
 
 type CompanyInfo = {
@@ -19,12 +19,8 @@ type CompanyInfo = {
   registrationNumber: string | null;
   vatNo: string | null;
   note: string | null;
-  dollyReg: string | null;
   hasLogo: boolean;
   logoMime: string | null;
-  sourceSystem: string | null;
-  importedAt: string | null;
-  updatedAt: string | null;
 };
 
 type FormState = {
@@ -40,7 +36,6 @@ type FormState = {
   registrationNumber: string;
   vatNo: string;
   note: string;
-  dollyReg: string;
 };
 
 const EMPTY: FormState = {
@@ -56,8 +51,9 @@ const EMPTY: FormState = {
   registrationNumber: '',
   vatNo: '',
   note: '',
-  dollyReg: '',
 };
+
+const BOX = { height: 30, stylingMode: 'outlined' as const };
 
 function toForm(c: CompanyInfo | null): FormState {
   if (!c) return { ...EMPTY };
@@ -74,34 +70,34 @@ function toForm(c: CompanyInfo | null): FormState {
     registrationNumber: c.registrationNumber || '',
     vatNo: c.vatNo || '',
     note: c.note || '',
-    dollyReg: c.dollyReg || '',
   };
 }
 
 function Field({
   label,
   children,
+  className,
 }: {
   label: string;
   children: React.ReactNode;
+  className?: string;
 }) {
   return (
-    <label className="grid gap-1 sm:grid-cols-[minmax(10rem,14rem)_minmax(0,1fr)] sm:items-center sm:gap-x-4">
-      <span className="text-sm font-medium text-slate-700">{label}</span>
+    <label className={`grid min-w-0 gap-0.5 ${className || ''}`}>
+      <span className="text-[11px] font-medium leading-none text-slate-600">{label}</span>
       <span className="min-w-0">{children}</span>
     </label>
   );
 }
 
 export function CompanyInfoPage() {
-  const [meta, setMeta] = useState<CompanyInfo | null>(null);
+  const [, setMeta] = useState<CompanyInfo | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
   const [clearLogo, setClearLogo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const logoObjectUrl = useRef<string | null>(null);
 
@@ -171,6 +167,7 @@ export function CompanyInfoPage() {
   const onSave = async () => {
     setSaving(true);
     try {
+      // Omit dollyReg — keep DB value; UI no longer edits it.
       const body: Record<string, unknown> = { ...form };
       if (clearLogo) body.clearLogo = true;
       else if (logoDataUrl) body.logoDataUrl = logoDataUrl;
@@ -189,210 +186,180 @@ export function CompanyInfoPage() {
     }
   };
 
-  const onImport = async () => {
-    setImporting(true);
-    try {
-      const res = await apiService.importCompanyInfoFromMinerva();
-      setMeta(res.data);
-      setForm(toForm(res.data));
-      setLogoDataUrl(null);
-      setClearLogo(false);
-      if (res.data.hasLogo) await loadLogoBlob();
-      else setLogoPreview(null);
-      toast.success(
-        res.data.companyName
-          ? `Imported from Minerva: ${res.data.companyName}`
-          : 'Imported from Minerva'
-      );
-    } catch (e: any) {
-      toast.error(e?.message || 'Minerva import failed');
-    } finally {
-      setImporting(false);
-    }
-  };
-
   return (
     <div
       data-company-info-page="1"
-      className="flex h-full min-h-0 w-full flex-col overflow-auto bg-white"
+      className="flex h-full min-h-0 w-full max-w-none flex-col overflow-hidden bg-white"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-brand-ink">
-            <Building2 className="h-4 w-4" />
-          </span>
-          <div>
-            <h1 className="text-base font-semibold text-brand-ink">Company Info</h1>
-            <p className="text-[11px] text-slate-500">
-              Admin-only company letterhead profile. Seeded from Minerva COMPANY (ALIOSS read-only).
-              {meta?.importedAt ? ` Last import: ${meta.importedAt}` : null}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={importing || loading || saving}
-            onClick={() => void onImport()}
-            className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-3 text-[12px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${importing ? 'animate-spin' : ''}`} />
-            Re-import Minerva
-          </button>
-          <button
-            type="button"
-            disabled={saving || loading || importing}
-            onClick={() => void onSave()}
-            className="inline-flex h-8 items-center gap-1.5 rounded bg-brand-ink px-3 text-[12px] font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-          >
-            {saving ? 'Saving…' : 'Apply / Save'}
-          </button>
-        </div>
-      </div>
-
       {loading ? (
-        <div className="px-4 py-8 text-sm text-slate-500">Loading…</div>
+        <div className="px-3 py-6 text-sm text-slate-500">Loading…</div>
       ) : (
-        <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-5">
-          <section className="space-y-3">
-            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Company Logo
-            </div>
-            <div className="flex flex-wrap items-end gap-4">
-              <div className="flex h-28 w-28 items-center justify-center overflow-hidden rounded border border-slate-200 bg-slate-50">
-                {logoPreview ? (
-                  <img src={logoPreview} alt="Company logo" className="max-h-full max-w-full object-contain" />
-                ) : (
-                  <span className="text-[11px] text-slate-400">No logo</span>
-                )}
+        <>
+          <div className="min-h-0 flex-1 overflow-hidden px-3 py-2.5 md:px-4">
+            <div className="grid h-full min-h-0 grid-cols-1 gap-x-5 gap-y-2 lg:grid-cols-[7.5rem_minmax(0,1fr)]">
+              {/* Logo column */}
+              <div className="flex flex-col gap-1.5 lg:pt-0.5">
+                <span className="text-[11px] font-medium leading-none text-slate-600">
+                  Company Logo
+                </span>
+                <div className="flex h-[5.5rem] w-[5.5rem] shrink-0 items-center justify-center overflow-hidden border border-slate-200 bg-slate-50">
+                  {logoPreview ? (
+                    <img
+                      src={logoPreview}
+                      alt="Company logo"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[10px] text-slate-400">No logo</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => onPickLogo(e.target.files?.[0] || null)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <ImagePlus className="h-3 w-3" />
+                    Logo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClearLogo(true);
+                      setLogoDataUrl(null);
+                      setLogoPreview(null);
+                    }}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Clear
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => onPickLogo(e.target.files?.[0] || null)}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-200 px-3 text-[12px] font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  <ImagePlus className="h-3.5 w-3.5" />
-                  Choose logo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setClearLogo(true);
-                    setLogoDataUrl(null);
-                    setLogoPreview(null);
-                  }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-200 px-3 text-[12px] font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Clear
-                </button>
-              </div>
-            </div>
-          </section>
 
-          <section className="space-y-3.5">
-            <Field label="Company Name">
-              <TextBox
-                value={form.companyName}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('companyName', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Arabic Company Name">
-              <TextBox
-                value={form.arabicName}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('arabicName', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Address 1">
-              <TextBox
-                value={form.address1}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('address1', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Address 2">
-              <TextBox
-                value={form.address2}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('address2', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Tel 1">
-              <TextBox
-                value={form.tel1}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('tel1', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Tel 2">
-              <TextBox
-                value={form.tel2}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('tel2', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Fax">
-              <TextBox
-                value={form.fax}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('fax', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="E-mail">
-              <TextBox
-                value={form.email}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('email', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Po Box">
-              <TextBox
-                value={form.poBox}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('poBox', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Registration Number">
-              <TextBox
-                value={form.registrationNumber}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('registrationNumber', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Vat No">
-              <TextBox
-                value={form.vatNo}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('vatNo', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Note">
-              <TextArea
-                value={form.note}
-                height={64}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('note', String(e.value || ''))}
-              />
-            </Field>
-            <Field label="Dolly Reg">
-              <TextBox
-                value={form.dollyReg}
-                stylingMode="outlined"
-                onValueChanged={(e) => setField('dollyReg', String(e.value || ''))}
-              />
-            </Field>
-          </section>
-        </div>
+              {/* Fields — dense 2–3 columns */}
+              <div className="grid min-h-0 content-start gap-x-4 gap-y-2 sm:grid-cols-2 xl:grid-cols-3">
+                <Field label="Company Name" className="sm:col-span-2 xl:col-span-2">
+                  <TextBox
+                    value={form.companyName}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('companyName', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="Arabic Company Name">
+                  <TextBox
+                    value={form.arabicName}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('arabicName', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="Address 1" className="sm:col-span-2 xl:col-span-2">
+                  <TextBox
+                    value={form.address1}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('address1', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="Address 2">
+                  <TextBox
+                    value={form.address2}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('address2', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="Tel 1">
+                  <TextBox
+                    value={form.tel1}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('tel1', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="Tel 2">
+                  <TextBox
+                    value={form.tel2}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('tel2', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="Fax">
+                  <TextBox
+                    value={form.fax}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('fax', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="E-mail">
+                  <TextBox
+                    value={form.email}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('email', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="Po Box">
+                  <TextBox
+                    value={form.poBox}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('poBox', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="Registration Number">
+                  <TextBox
+                    value={form.registrationNumber}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) =>
+                      setField('registrationNumber', String(e.value || ''))
+                    }
+                  />
+                </Field>
+                <Field label="Vat No">
+                  <TextBox
+                    value={form.vatNo}
+                    {...BOX}
+                    width="100%"
+                    onValueChanged={(e) => setField('vatNo', String(e.value || ''))}
+                  />
+                </Field>
+                <Field label="Note" className="sm:col-span-2 xl:col-span-3">
+                  <TextArea
+                    value={form.note}
+                    height={52}
+                    stylingMode="outlined"
+                    width="100%"
+                    onValueChanged={(e) => setField('note', String(e.value || ''))}
+                  />
+                </Field>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end border-t border-slate-200 px-3 py-2 md:px-4">
+            <button
+              type="button"
+              disabled={saving || loading}
+              onClick={() => void onSave()}
+              className="inline-flex h-8 items-center rounded bg-brand-ink px-4 text-[12px] font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </>
       )}
     </div>
   );
