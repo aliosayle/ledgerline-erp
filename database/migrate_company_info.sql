@@ -1,0 +1,23 @@
+-- Singleton company profile (Minerva COMPANY → ATLAS).
+CREATE TABLE IF NOT EXISTS company_info (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  company_name VARCHAR(200) NULL,
+  arabic_name VARCHAR(200) NULL,
+  address1 VARCHAR(200) NULL,
+  address2 VARCHAR(200) NULL,
+  tel1 VARCHAR(64) NULL,
+  tel2 VARCHAR(64) NULL,
+  fax VARCHAR(64) NULL,
+  email VARCHAR(200) NULL,
+  po_box VARCHAR(64) NULL,
+  registration_number VARCHAR(64) NULL,
+  vat_no VARCHAR(64) NULL,
+  note VARCHAR(255) NULL,
+  dolly_reg VARCHAR(64) NULL,
+  logo LONGBLOB NULL,
+  logo_mime VARCHAR(64) NULL,
+  source_system VARCHAR(32) NULL,
+  imported_at DATETIME NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

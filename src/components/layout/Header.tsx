@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut, RefreshCw, Settings, UserRound, X } from 'lucide-react';
+import { Building2, LogOut, RefreshCw, Settings, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../contexts/AuthContext';
 import { useActiveAccount } from '../../contexts/ActiveAccountContext';
@@ -8,6 +8,7 @@ import { useTabs } from '../../contexts/TabContext';
 import { cn } from '../../lib/utils';
 import apiService from '../../services/apiService';
 import { AtlasMark, AtlasWordmark } from '../brand/AtlasMark';
+import { CompanyInfoPage } from '../company/CompanyInfoPage';
 import { SettingsPage } from '../settings/SettingsPage';
 
 type SyncJob = {
@@ -156,6 +157,16 @@ export function Header() {
     });
   };
 
+  const openCompanyInfo = () => {
+    setMenuOpen(false);
+    addTab({
+      title: 'Company Info',
+      path: '/company-info',
+      component: <CompanyInfoPage />,
+      closable: true,
+    });
+  };
+
   return (
     <header
       className={cn(
@@ -264,6 +275,17 @@ export function Header() {
                     <Settings className="h-4 w-4 text-slate-500" />
                     Settings
                   </button>
+                  {isAdmin() ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={openCompanyInfo}
+                      className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                    >
+                      <Building2 className="h-4 w-4 text-slate-500" />
+                      Company Info
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     role="menuitem"

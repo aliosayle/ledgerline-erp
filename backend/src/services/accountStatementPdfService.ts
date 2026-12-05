@@ -4,6 +4,7 @@ import {
   listAccountMovements,
   resolveAccountScope,
 } from './accountMovementService';
+import { getCompanyInfo, getCompanyLogo } from './companyInfoService';
 
 export type AccountStatementFilters = {
   accountId: string;
@@ -312,12 +313,21 @@ async function openingBalanceBefore(
   return Number(row?.bal || 0);
 }
 
+type LetterheadCompany = {
+  companyName?: string | null;
+  address1?: string | null;
+  address2?: string | null;
+  logo?: Buffer | null;
+  logoMime?: string | null;
+};
+
 function drawLetterhead(
   doc: PDFKit.PDFDocument,
   left: number,
   pageWidth: number,
   generated: string,
-  continued?: { code: string; name: string; period: string }
+  continued?: { code: string; name: string; period: string },
+  company?: LetterheadCompany | null
 ) {
   const top = doc.page.margins.top;
 
@@ -328,12 +338,29 @@ function drawLetterhead(
     .lineWidth(1)
     .stroke();
 
+  let textLeft = left;
+  if (company?.logo && company.logoMime && /png|jpe?g/i.test(company.logoMime)) {
+    try {
+      const logoH = 28;
+      const logoW = 28;
+      doc.image(company.logo, left, top + 6, { fit: [logoW, logoH] });
+      textLeft = left + logoW + 8;
+    } catch {
+      /* keep text-only letterhead */
+    }
+  }
+
+  const brand = (company?.companyName || '').trim() || 'ATLAS ERP';
+  const sub =
+    [company?.address1, company?.address2].filter((s) => !!String(s || '').trim()).join(' · ') ||
+    'Financial statements';
+
   const row1 = top + 10;
   doc
     .font('Helvetica-Bold')
     .fontSize(10)
     .fillColor(C.navy)
-    .text('ATLAS ERP', left, row1, { width: pageWidth * 0.42, lineBreak: false });
+    .text(brand, textLeft, row1, { width: pageWidth * 0.42 - (textLeft - left), lineBreak: false });
   doc
     .font('Helvetica-Bold')
     .fontSize(12)
@@ -349,8 +376,8 @@ function drawLetterhead(
     .font('Helvetica')
     .fontSize(8)
     .fillColor(C.mute)
-    .text('Financial statements', left, row2, {
-      width: pageWidth * 0.42,
+    .text(sub, textLeft, row2, {
+      width: pageWidth * 0.42 - (textLeft - left),
       lineBreak: false,
     });
   doc.text(`Generated ${generated}`, left + pageWidth * 0.42, row2, {
@@ -541,7 +568,7 @@ export async function buildAccountStatementPdf(
     }
   }
 
-  const [movements, openingRaw, acctDetail] = await Promise.all([
+  const [movements, openingRaw, acctDetail, companyMeta, companyLogo] = await Promise.all([
     listAccountMovements({
       accountId: filters.accountId,
       includeChildren,
@@ -582,7 +609,18 @@ export async function buildAccountStatementPdf(
        LIMIT 1`,
       [filters.accountId]
     ),
+    getCompanyInfo().catch(() => null),
+    getCompanyLogo().catch(() => null),
   ]);
+  const letterheadCompany: LetterheadCompany | null = companyMeta
+    ? {
+        companyName: companyMeta.companyName,
+        address1: companyMeta.address1,
+        address2: companyMeta.address2,
+        logo: companyLogo?.buffer || null,
+        logoMime: companyLogo?.mime || companyMeta.logoMime,
+      }
+    : null;
 
   if (!movements.account) {
     throw Object.assign(new Error('Account not found'), { status: 404 });
@@ -712,13 +750,13 @@ export async function buildAccountStatementPdf(
     const ensureSpace = (need: number) => {
       if (doc.y + need > contentBottom()) {
         doc.addPage();
-        drawLetterhead(doc, left, pageWidth, stamp.display, contMeta);
+        drawLetterhead(doc, left, pageWidth, stamp.display, contMeta, letterheadCompany);
         drawTableHeader();
       }
     };
 
     // ---- Page 1 ----
-    drawLetterhead(doc, left, pageWidth, stamp.display);
+    drawLetterhead(doc, left, pageWidth, stamp.display, undefined, letterheadCompany);
 
     // Title — exclusive row, then gap
     doc

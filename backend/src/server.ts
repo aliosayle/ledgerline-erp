@@ -31,7 +31,9 @@ import gridLayoutRoutes from './routes/gridLayouts';
 import userPreferenceRoutes from './routes/userPreferences';
 import roleRoutes from './routes/roles';
 import minervaSyncRoutes from './routes/minervaSync';
+import companyInfoRoutes from './routes/companyInfo';
 import { ensureGridLayoutsTable } from './services/gridLayoutService';
+import { ensureCompanyInfoSchema } from './services/companyInfoService';
 import { ensureUserPreferencesTable } from './services/userPreferenceService';
 import { ensureRbacSchema } from './services/rbacBootstrapService';
 import { ensureAccountMovementsTable } from './services/accountMovementService';
@@ -79,7 +81,7 @@ app.use(
   })
 );
 app.use(morgan('dev'));
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, app: 'atlas-erp', product: 'ATLAS ERP', time: new Date().toISOString() });
@@ -104,6 +106,7 @@ app.use(`${API_PREFIX}/journal-ledger`, journalLedgerRoutes);
 app.use(`${API_PREFIX}/grid-layouts`, gridLayoutRoutes);
 app.use(`${API_PREFIX}/user-preferences`, userPreferenceRoutes);
 app.use(`${API_PREFIX}/minerva-sync`, minervaSyncRoutes);
+app.use(`${API_PREFIX}/company-info`, companyInfoRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
@@ -127,6 +130,7 @@ async function start() {
   await ensurePurchaseOrdersSchema();
   await ensureJournalsSchema();
   await ensureMinervaOpsImportSchema();
+  await ensureCompanyInfoSchema();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ATLAS ERP API listening on 0.0.0.0:${PORT}${API_PREFIX}`);
   });

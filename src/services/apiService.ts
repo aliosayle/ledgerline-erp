@@ -919,6 +919,33 @@ class ApiService {
       body: JSON.stringify(body || { slice: 'movements,docs' }),
     });
   }
+
+  getCompanyInfo(opts?: { seed?: boolean }) {
+    const seed = opts?.seed === false ? '0' : '1';
+    return this.request<{ success: boolean; data: any }>(`/company-info?seed=${seed}`);
+  }
+
+  updateCompanyInfo(body: Record<string, unknown>) {
+    return this.request<{ success: boolean; data: any }>('/company-info', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  }
+
+  importCompanyInfoFromMinerva() {
+    return this.request<{ success: boolean; data: any; import?: any }>(
+      '/company-info/import-minerva',
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+  }
+
+  async getCompanyInfoLogoBlob(): Promise<Blob> {
+    const headers: Record<string, string> = {};
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const res = await fetch(`${API_BASE}/company-info/logo`, { headers });
+    if (!res.ok) throw new Error('No logo');
+    return res.blob();
+  }
 }
 
 export const apiService = new ApiService();
