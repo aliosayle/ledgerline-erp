@@ -18,6 +18,7 @@ import DateBox from 'devextreme-react/date-box';
 import TextBox from 'devextreme-react/text-box';
 import DxPopup from 'devextreme-react/popup';
 import CustomStore from 'devextreme/data/custom_store';
+import query from 'devextreme/data/query';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
@@ -37,6 +38,56 @@ import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 type AccountsView = 'accounts' | 'movements';
 
 const STORAGE_KEY = 'ledgerline-accounts-grid-v8';
+/** Filtered CoA account ids for Statement Prev/Next (same page + session backup). */
+const STATEMENT_NAV_IDS_KEY = 'ledgerline-accounts-statement-nav-ids';
+
+/** Apply CoA grid filter/sort to local rows → ordered ids (full set, not just current page). */
+function snapshotFilteredAccountIds(
+  grid: { getCombinedFilter?: (withFilterRow?: boolean) => unknown; getDataSource?: () => any } | null | undefined,
+  allRows: Account[]
+): string[] {
+  if (!allRows.length) return [];
+  try {
+    const filter = grid?.getCombinedFilter?.(true);
+    const sortOpts = grid?.getDataSource?.()?.sort?.() as
+      | { selector?: string; desc?: boolean }[]
+      | null
+      | undefined;
+    let q = query(allRows.slice());
+    if (filter) q = q.filter(filter as any);
+    if (Array.isArray(sortOpts)) {
+      for (const s of sortOpts) {
+        if (!s?.selector) continue;
+        q = q.sortBy(s.selector, !!s.desc);
+      }
+    }
+    return q
+      .toArray()
+      .map((r: Account) => String(r?.id || ''))
+      .filter(Boolean);
+  } catch {
+    return allRows.map((r) => String(r.id)).filter(Boolean);
+  }
+}
+
+function readStoredStatementNavIds(): string[] {
+  try {
+    const raw = sessionStorage.getItem(STATEMENT_NAV_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredStatementNavIds(ids: string[]) {
+  try {
+    sessionStorage.setItem(STATEMENT_NAV_IDS_KEY, JSON.stringify(ids));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
 const FORCE_VISIBLE = [
   'code',
   'name',
@@ -108,6 +159,8 @@ export function AccountsPage() {
   const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
   const [view, setView] = useState<AccountsView>('accounts');
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
+  /** Ordered account ids from the filtered CoA when Statement was opened (Prev/Next). */
+  const [statementNavIds, setStatementNavIds] = useState<string[]>(() => readStoredStatementNavIds());
   /** Prefer shared prefs context (Settings page + CoA toolbar). */
   const hideMainAccounts = prefs.coa_hide_main_accounts;
   const [statementAccount, setStatementAccount] = useState<Account | null>(null);
@@ -202,15 +255,74 @@ export function AccountsPage() {
     statementQ,
   ]);
 
-  const openMovements = useCallback((row: Account | undefined | null) => {
-    if (!row?.id) {
-      toast.message('Select an account first');
-      return;
-    }
-    setSelectedAccount(row);
-    syncActiveFromRow(row);
-    setView('movements');
-  }, [syncActiveFromRow]);
+  const captureStatementNavFromList = useCallback(
+    (preferId?: string | null) => {
+      const grid = gridRef.current?.instance?.() as
+        | { getCombinedFilter?: (withFilterRow?: boolean) => unknown; getDataSource?: () => any }
+        | undefined;
+      let ids = snapshotFilteredAccountIds(grid, displayRows);
+      const prefer = preferId ? String(preferId) : '';
+      if (prefer && !ids.includes(prefer)) {
+        ids = [...ids, prefer];
+      }
+      setStatementNavIds(ids);
+      writeStoredStatementNavIds(ids);
+      return ids;
+    },
+    [displayRows]
+  );
+
+  const openMovements = useCallback(
+    (row: Account | undefined | null) => {
+      if (!row?.id) {
+        toast.message('Select an account first');
+        return;
+      }
+      captureStatementNavFromList(row.id);
+      setSelectedAccount(row);
+      syncActiveFromRow(row);
+      setView('movements');
+    },
+    [syncActiveFromRow, captureStatementNavFromList]
+  );
+
+  const goStatementNav = useCallback(
+    (dir: -1 | 1) => {
+      const ids = statementNavIds.length ? statementNavIds : readStoredStatementNavIds();
+      if (!ids.length) {
+        toast.message('Open Statement from the CoA list (double-click) to navigate filtered accounts');
+        return;
+      }
+      const curId = selectedAccount?.id ? String(selectedAccount.id) : '';
+      let idx = curId ? ids.indexOf(curId) : -1;
+      if (idx < 0) idx = 0;
+      const nextIdx = idx + dir;
+      if (nextIdx < 0 || nextIdx >= ids.length) return;
+      const nextId = ids[nextIdx];
+      const nextRow = displayRows.find((r) => String(r.id) === nextId) || rows.find((r) => String(r.id) === nextId) || null;
+      if (!nextRow) {
+        toast.message('Account no longer in the loaded CoA — refresh Accounts');
+        return;
+      }
+      setSelectedAccount(nextRow);
+      syncActiveFromRow(nextRow);
+      try {
+        gridRef.current?.instance()?.selectRows?.([nextId], false);
+      } catch {
+        /* ignore */
+      }
+      if (view !== 'movements') setView('movements');
+    },
+    [statementNavIds, selectedAccount, displayRows, rows, syncActiveFromRow, view]
+  );
+
+  const statementNavIndex = useMemo(() => {
+    const ids = statementNavIds.length ? statementNavIds : readStoredStatementNavIds();
+    if (!selectedAccount?.id || !ids.length) return -1;
+    return ids.indexOf(String(selectedAccount.id));
+  }, [statementNavIds, selectedAccount?.id]);
+
+  const statementNavCount = statementNavIds.length || readStoredStatementNavIds().length;
 
   const {
     layoutReady,
@@ -451,9 +563,9 @@ export function AccountsPage() {
     [priceCategories, loadCategoryMasters]
   );
 
-  const movementsLabel = selectedAccount
-    ? `${selectedAccount.code} — ${selectedAccount.name}`
-    : 'Movements';
+  const statementTabLabel = selectedAccount
+    ? `Statement · ${selectedAccount.code}`
+    : 'Statement';
 
   const refreshToolbarOptions = useMemo(
     () => ({
@@ -481,15 +593,13 @@ export function AccountsPage() {
   );
 
   const tabStrip = (
-    <div className="accounts-view-tabs flex items-center gap-1 border-b border-slate-200/80 bg-white px-2 py-1.5">
+    <div className="accounts-view-tabs flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200/80 bg-white px-2 py-1.5 text-sm">
       <button
         type="button"
         onClick={() => setView('accounts')}
         className={cn(
-          'rounded-md px-3 py-1 text-xs font-semibold tracking-wide transition',
-          view === 'accounts'
-            ? 'bg-brand-ink text-white'
-            : 'text-brand-ink/70 hover:bg-slate-100 hover:text-brand-ink'
+          'rounded px-2 py-1',
+          view === 'accounts' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
         )}
       >
         Accounts
@@ -499,19 +609,19 @@ export function AccountsPage() {
         onClick={() => openMovements(selectedAccount)}
         title={
           selectedAccount
-            ? `Ledger for ${selectedAccount.code}`
+            ? `Statement for ${selectedAccount.code}`
             : 'Select an account (or double-click a row)'
         }
         className={cn(
-          'max-w-[min(28rem,55vw)] truncate rounded-md px-3 py-1 text-xs font-semibold tracking-wide transition',
+          'max-w-[min(28rem,55vw)] truncate rounded px-2 py-1',
           view === 'movements'
-            ? 'bg-brand-steel text-white'
+            ? 'bg-slate-800 text-white'
             : selectedAccount
-              ? 'text-brand-steel hover:bg-slate-100 hover:text-brand-ink'
+              ? 'text-slate-600 hover:bg-slate-100'
               : 'cursor-not-allowed text-slate-400'
         )}
       >
-        {movementsLabel}
+        {statementTabLabel}
       </button>
     </div>
   );
@@ -1078,11 +1188,19 @@ export function AccountsPage() {
           aria-hidden={!showMovements}
         >
           <AccountMovementsPage
-            key={selectedAccount.id}
             embedded
             accountId={selectedAccount.id}
             accountCode={selectedAccount.code}
             accountName={selectedAccount.name}
+            onPrevAccount={() => goStatementNav(-1)}
+            onNextAccount={() => goStatementNav(1)}
+            prevAccountDisabled={statementNavIndex <= 0}
+            nextAccountDisabled={statementNavIndex < 0 || statementNavIndex >= statementNavCount - 1}
+            accountNavHint={
+              statementNavCount > 0
+                ? `${Math.max(statementNavIndex, 0) + 1} of ${statementNavCount}`
+                : undefined
+            }
           />
         </div>
       ) : null}

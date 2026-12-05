@@ -290,12 +290,23 @@ export function AccountMovementsPage({
   accountCode,
   accountName,
   embedded = false,
+  onPrevAccount,
+  onNextAccount,
+  prevAccountDisabled = false,
+  nextAccountDisabled = false,
+  accountNavHint,
 }: {
   accountId: string;
   accountCode?: string;
   accountName?: string;
   /** When true, title is slim — parent Accounts page already shows the account tab. */
   embedded?: boolean;
+  /** CoA-filtered Prev/Next (parent Accounts page). */
+  onPrevAccount?: () => void;
+  onNextAccount?: () => void;
+  prevAccountDisabled?: boolean;
+  nextAccountDisabled?: boolean;
+  accountNavHint?: string;
 }) {
   const { hasAnyPermission, isAdmin } = useAuth();
   const { addTab } = useTabs();
@@ -316,6 +327,16 @@ export function AccountMovementsPage({
       ? { code: accountCode || '', name: accountName || '', isHeader: false }
       : null
   );
+
+  // Keep header labels in sync when parent Prev/Next changes account without remounting.
+  useEffect(() => {
+    if (!accountCode && !accountName) return;
+    setAccount((prev) => ({
+      code: accountCode || prev?.code || '',
+      name: accountName || prev?.name || '',
+      isHeader: prev?.isHeader ?? false,
+    }));
+  }, [accountId, accountCode, accountName]);
   /** From user Settings — no dedicated strip toggle on this page. */
   const [includeChildren, setIncludeChildren] = useState(false);
   const [rowCount, setRowCount] = useState(0);
@@ -512,6 +533,26 @@ export function AccountMovementsPage({
     [loadAll, loading, pdfBusy]
   );
 
+  const prevAccountToolbar = useMemo(
+    () => ({
+      icon: 'chevronprev',
+      hint: accountNavHint ? `Previous account (${accountNavHint})` : 'Previous filtered account',
+      disabled: prevAccountDisabled || loading || pdfBusy || !onPrevAccount,
+      onClick: () => onPrevAccount?.(),
+    }),
+    [onPrevAccount, prevAccountDisabled, accountNavHint, loading, pdfBusy]
+  );
+
+  const nextAccountToolbar = useMemo(
+    () => ({
+      icon: 'chevronnext',
+      hint: accountNavHint ? `Next account (${accountNavHint})` : 'Next filtered account',
+      disabled: nextAccountDisabled || loading || pdfBusy || !onNextAccount,
+      onClick: () => onNextAccount?.(),
+    }),
+    [onNextAccount, nextAccountDisabled, accountNavHint, loading, pdfBusy]
+  );
+
   const pdfToolbarOptions = useMemo(
     () => ({
       icon: 'exportpdf',
@@ -632,6 +673,12 @@ export function AccountMovementsPage({
               stateStoringProps={stateStoringProps}
             />
             <Toolbar>
+              {onPrevAccount || onNextAccount ? (
+                <>
+                  <GridItem widget="dxButton" location="before" options={prevAccountToolbar} />
+                  <GridItem widget="dxButton" location="before" options={nextAccountToolbar} />
+                </>
+              ) : null}
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
