@@ -352,8 +352,10 @@ export interface SalesOrder {
   postedJournalId?: string | null;
   postedAt?: string | null;
   postedBy?: string | null;
-  /** SI linked to SO — post consumes reserve */
+  /** SI linked to SO — post may consume reserve / skip stock when DO delivered */
   sourceOrderId?: string | null;
+  /** SI linked to delivered DO (AR-only stock path) */
+  sourceDeliveryId?: string | null;
   stockCommitted?: boolean;
   lines?: SalesOrderLine[];
   createdAt?: string;

@@ -87,6 +87,16 @@ export const PERMISSION_SEED: SeedPerm[] = [
     ['export', 'Export sales invoices'],
   ]),
 
+  ...verbs('delivery_orders', [
+    ['view_list', 'List delivery orders'],
+    ['view_detail', 'Open delivery order'],
+    ['create', 'Create delivery orders (office)'],
+    ['edit', 'Edit draft delivery orders'],
+    ['delete', 'Delete draft delivery orders'],
+    ['post', 'Post delivery orders to depot'],
+    ['confirm', 'Confirm delivery at depot (stock out)'],
+  ]),
+
   ...verbs('purchase_orders', [
     ['read', 'View purchase orders (legacy)'],
     ['write', 'Manage purchase orders (legacy)'],
@@ -296,7 +306,7 @@ export type SystemRoleSeed = {
   permissions: string[];
   /** Default scopes copied onto user at role assign (§13 copy-on-assign). */
   scopes: Array<{
-    entityType: 'account' | 'stock_item' | 'department';
+    entityType: 'account' | 'stock_item' | 'department' | 'site';
     scopeMode: 'all' | 'include' | 'include_subtree';
     entityId?: string | null;
   }>;
@@ -347,6 +357,11 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       'sales_invoices:create',
       'sales_invoices:edit',
       'sales_invoices:post',
+      'delivery_orders:view_list',
+      'delivery_orders:view_detail',
+      'delivery_orders:create',
+      'delivery_orders:edit',
+      'delivery_orders:post',
       'purchase_orders:view_list',
       'purchase_orders:view_detail',
       'purchase_orders:create',
@@ -395,7 +410,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
   {
     code: 'stock_clerk',
     name: 'Stock clerk',
-    description: 'Stock items and stock operations.',
+    description: 'Stock items, stock operations, and depot delivery confirm.',
     permissions: [
       'dashboard:view_list',
       'stock:view_list',
@@ -411,8 +426,14 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       'stock_ops:post',
       'stock_movements:view_list',
       'stock_movements:view_history',
+      'delivery_orders:view_list',
+      'delivery_orders:view_detail',
+      'delivery_orders:confirm',
     ],
-    scopes: [{ entityType: 'stock_item', scopeMode: 'all' }],
+    scopes: [
+      { entityType: 'stock_item', scopeMode: 'all' },
+      { entityType: 'site', scopeMode: 'all' },
+    ],
   },
   {
     code: 'auditor_readonly',
@@ -433,6 +454,8 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       'sales_orders:view_list',
       'sales_orders:view_detail',
       'sales_invoices:view_list',
+      'delivery_orders:view_list',
+      'delivery_orders:view_detail',
       'purchase_orders:view_list',
       'purchase_orders:view_detail',
       'purchase_invoices:view_list',

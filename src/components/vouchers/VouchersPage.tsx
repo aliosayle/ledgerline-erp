@@ -284,6 +284,7 @@ function emptyForm(
     chequeDueDate: '',
     status: 'draft',
     postedJournalId: null as string | null,
+    sourceOrderId: '' as string,
   };
 }
 
@@ -294,6 +295,7 @@ export function VouchersPage({
   partyName = null,
   startNew = false,
   documentId = null,
+  sourceOrderId = null,
 }: {
   docType: VoucherDocType;
   partyAccountId?: string | null;
@@ -303,6 +305,8 @@ export function VouchersPage({
   startNew?: boolean;
   /** Open this document in form mode (Journals list → Details). */
   documentId?: string | null;
+  /** Link receipt/payment to a Sales Order hub */
+  sourceOrderId?: string | null;
 }) {
   const { hasAnyPermission } = useAuth();
   const { prefs } = useUserPreferences();
@@ -452,6 +456,7 @@ export function VouchersPage({
       setEditingId(null);
       if (startNew) {
         const next = emptyForm(docType, partyAccountId, partyCode, partyName, defaultCurrencyId);
+        if (sourceOrderId) next.sourceOrderId = sourceOrderId;
         setForm(next);
         setLines([blankLine(1)]);
         const starter = [
@@ -477,6 +482,7 @@ export function VouchersPage({
     refreshPartyBalance,
     documentId,
     defaultCurrencyId,
+    sourceOrderId,
   ]);
 
   useEffect(() => {
@@ -770,6 +776,7 @@ export function VouchersPage({
     chequeDueDate: v.chequeDueDate || '',
     status: v.status || 'draft',
     postedJournalId: v.postedJournalId || null,
+    sourceOrderId: v.sourceOrderId || sourceOrderId || '',
   });
 
   const openEdit = (row: any) => {
@@ -1172,6 +1179,7 @@ export function VouchersPage({
           chequeNo: form.chequeNo || null,
           chequeBank: form.chequeBank || null,
           chequeDueDate: form.chequeDueDate || form.dueDate || null,
+          sourceOrderId: form.sourceOrderId || sourceOrderId || null,
           lines: activeDebits.map((l, i) => ({
             lineNo: i + 1,
             accountId: l.accountId || null,
@@ -1216,6 +1224,7 @@ export function VouchersPage({
           chequeNo: form.chequeNo || null,
           chequeBank: form.chequeBank || null,
           chequeDueDate: form.chequeDueDate || form.dueDate || null,
+          sourceOrderId: form.sourceOrderId || sourceOrderId || null,
           lines: lines.filter((l) => !isAllocEmpty(l)),
         };
       }
@@ -1289,6 +1298,12 @@ export function VouchersPage({
             <JournalsPage docType="journal_entry" startNew />
           ) : (
         <div className="atlas-so-form atlas-voucher-dense">
+          {(form.sourceOrderId || sourceOrderId) && (
+            <div className="border-b border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-950">
+              Linked to Sales Order{' '}
+              <span className="font-semibold">{form.sourceOrderId || sourceOrderId}</span>
+            </div>
+          )}
           <div className="atlas-so-party-bar flex items-center gap-2 px-2 py-1">
             <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
               {partyLabel}

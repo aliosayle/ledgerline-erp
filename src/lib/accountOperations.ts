@@ -4,6 +4,8 @@ export type AccountOpId =
   | 'sales_order'
   | 'sales_invoice'
   | 'sales_return'
+  | 'delivery_order'
+  | 'delivery_pending'
   | 'purchase_order'
   | 'purchase_invoice'
   | 'purchase_return'
@@ -21,7 +23,11 @@ export type AccountOpId =
 export type AccountOpGroup = {
   id: string;
   label: string | null;
-  items: { id: AccountOpId; label: string; family: 'sales' | 'purchase' | 'voucher' | 'journal' }[];
+  items: {
+    id: AccountOpId;
+    label: string;
+    family: 'sales' | 'purchase' | 'voucher' | 'journal' | 'delivery';
+  }[];
 };
 
 /** Minerva-ordered Operations menu for Accounts. */
@@ -33,6 +39,8 @@ export const ACCOUNT_OP_GROUPS: AccountOpGroup[] = [
       { id: 'sales_order', label: 'Sales Order', family: 'sales' },
       { id: 'sales_invoice', label: 'Sales Invoice', family: 'sales' },
       { id: 'sales_return', label: 'Return Sale', family: 'sales' },
+      { id: 'delivery_order', label: 'Delivery Order', family: 'delivery' },
+      { id: 'delivery_pending', label: 'Pending Depot', family: 'delivery' },
     ],
   },
   {

@@ -33,6 +33,7 @@ import { AuditLogsPage } from '../components/admin/AuditLogsPage';
 import { CurrenciesPage } from '../components/currencies/CurrenciesPage';
 import { AccountsPage } from '../components/accounts/AccountsPage';
 import { StockItemsPage } from '../components/stock/StockItemsPage';
+import { DeliveryOrdersPage } from '../components/delivery/DeliveryOrdersPage';
 import { JournalsListPage } from '../components/journals/JournalsListPage';
 import {
   JobsPage,
@@ -73,6 +74,8 @@ const OP_ICONS: Partial<Record<AccountOpId, React.ElementType>> = {
   sales_order: ClipboardList,
   sales_invoice: FileText,
   sales_return: FileText,
+  delivery_order: Package,
+  delivery_pending: Package,
   purchase_order: ClipboardList,
   purchase_invoice: FileText,
   purchase_return: FileText,
@@ -96,6 +99,10 @@ function opRequiredPermissions(opId: AccountOpId): Permission[] {
     case 'sales_invoice':
     case 'sales_return':
       return ['sales_invoices:view_list', 'sales_invoices:create', 'sales_orders:read'];
+    case 'delivery_order':
+      return ['delivery_orders:view_list', 'delivery_orders:create'];
+    case 'delivery_pending':
+      return ['delivery_orders:view_list', 'delivery_orders:confirm'];
     case 'purchase_order':
       return ['purchase_orders:view_list', 'purchase_orders:create', 'purchase_orders:read'];
     case 'purchase_invoice':
@@ -220,6 +227,7 @@ export const mainNavItems: NavItem[] = [
       'journals:read',
       'sales_orders:view_list',
       'sales_orders:read',
+      'delivery_orders:view_list',
       'purchase_orders:view_list',
       'purchase_orders:read',
     ],
@@ -286,6 +294,15 @@ export const mainNavItems: NavItem[] = [
         icon: CircleDot,
         component: <StockItemsPage />,
         requiredPermissions: ['stock_ops:opening', 'stock:write'],
+      },
+      { kind: 'section', id: 'stock-delivery', label: 'Delivery' },
+      {
+        kind: 'link',
+        path: '/stock/delivery/pending',
+        label: 'Pending Depot',
+        icon: Package,
+        component: <DeliveryOrdersPage pendingDepot />,
+        requiredPermissions: ['delivery_orders:view_list', 'delivery_orders:confirm'],
       },
     ],
   },

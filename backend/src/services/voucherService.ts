@@ -124,6 +124,8 @@ function map(row: any, lines?: any[]) {
     postedJournalId: row.posted_journal_id != null ? String(row.posted_journal_id) : null,
     postedAt: row.posted_at || null,
     postedBy: row.posted_by || null,
+    /** Link receipt/payment to a Sales Order hub */
+    sourceOrderId: row.source_order_id || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     // `lines` already mapped by loadLines — do not mapLine again.
@@ -198,6 +200,11 @@ export async function ensureVouchersSchema() {
     'vouchers',
     'amount2',
     'amount2 DECIMAL(18, 4) NULL AFTER amount_fin'
+  );
+  await ensureColumn(
+    'vouchers',
+    'source_order_id',
+    'source_order_id VARCHAR(36) NULL'
   );
 
   await executeQuery(`
@@ -520,8 +527,8 @@ export async function createVoucher(data: any, createdBy?: string | null) {
       id, doc_type, status, doc_no, ref_no, voucher_date, party_account_id, party_code,
       party_display_name, cash_account_id, cash_account_2_id, currency_id, curr_rate, rate2, curr_value,
       amount, amount_fin, amount2, amount_lc, acc_amount, due_date, auto_no, job, contact, department,
-      transaction_type, note, cheque_no, cheque_bank, cheque_due_date, cheque_status, created_by
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      transaction_type, note, cheque_no, cheque_bank, cheque_due_date, cheque_status, source_order_id, created_by
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       id,
       docType,
@@ -554,6 +561,7 @@ export async function createVoucher(data: any, createdBy?: string | null) {
       data.chequeBank || null,
       toMysqlDate(data.chequeDueDate),
       data.chequeStatus || null,
+      data.sourceOrderId || null,
       createdBy || null,
     ]
   );
@@ -616,7 +624,8 @@ export async function updateVoucher(id: string, data: any) {
       cash_account_id = ?, cash_account_2_id = ?, currency_id = ?, curr_rate = ?, rate2 = ?, curr_value = ?,
       amount = ?, amount_fin = ?, amount2 = ?, amount_lc = ?, acc_amount = ?, due_date = ?, auto_no = ?,
       job = ?, contact = ?, department = ?, transaction_type = ?,
-      note = ?, cheque_no = ?, cheque_bank = ?, cheque_due_date = ?, cheque_status = ?
+      note = ?, cheque_no = ?, cheque_bank = ?, cheque_due_date = ?, cheque_status = ?,
+      source_order_id = ?
      WHERE id = ?`,
     [
       data.status ?? existing.status,
@@ -660,6 +669,9 @@ export async function updateVoucher(id: string, data: any) {
       data.chequeBank !== undefined ? data.chequeBank : existing.chequeBank,
       data.chequeDueDate !== undefined ? toMysqlDate(data.chequeDueDate) : existing.chequeDueDate,
       data.chequeStatus !== undefined ? data.chequeStatus : existing.chequeStatus,
+      data.sourceOrderId !== undefined
+        ? data.sourceOrderId
+        : (existing as any).sourceOrderId || null,
       id,
     ]
   );

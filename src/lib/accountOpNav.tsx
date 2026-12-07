@@ -1,5 +1,6 @@
 import React from 'react';
 import { SalesOrdersPage } from '../components/sales/SalesOrdersPage';
+import { DeliveryOrdersPage } from '../components/delivery/DeliveryOrdersPage';
 import { PurchasesPage } from '../components/purchases/PurchasesPage';
 import { VouchersPage } from '../components/vouchers/VouchersPage';
 import { JournalsPage } from '../components/journals/JournalsPage';
@@ -138,6 +139,10 @@ export function accountOpComponent(op: AccountOpId): React.ReactNode {
     case 'sales_invoice':
     case 'sales_return':
       return <SalesOpWithActiveAccount docType={op} />;
+    case 'delivery_order':
+      return <DeliveryOrdersPage startNew />;
+    case 'delivery_pending':
+      return <DeliveryOrdersPage pendingDepot />;
     case 'purchase_order':
     case 'purchase_invoice':
     case 'purchase_return':

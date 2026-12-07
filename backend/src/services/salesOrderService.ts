@@ -4,6 +4,20 @@ import { toMysqlDate } from '../utils/mysqlDate';
 import { assertPostableAccount, postJournal, resolveAccountByIdOrCode } from './postingService';
 import { applyStockLedger } from './stockLedgerService';
 
+/** Posted = committed (SO reserve or SI/RS journal). SO no longer requires a journal. */
+export function isSalesDocPosted(order: {
+  postedJournalId?: string | null;
+  postedAt?: string | null;
+  stockCommitted?: boolean;
+  status?: string | null;
+}): boolean {
+  if (order.postedJournalId || order.postedAt) return true;
+  if (order.stockCommitted && (order.status === 'confirmed' || order.status === 'closed')) {
+    return true;
+  }
+  return false;
+}
+
 /** Minerva-aligned default sales / VAT CoA when SO header leaves them blank. */
 const DEFAULT_SALES_ACCOUNT_CODE = '7010002';
 const DEFAULT_VAT_ACCOUNT_CODE = '4427002';
@@ -74,8 +88,10 @@ export type SalesOrderWrite = {
   extraNote?: string | null;
   toPrint?: boolean;
   closed?: boolean;
-  /** Link SI → SO so post consumes reserve_qty */
+  /** Link SI → SO so post can consume reserve / skip stock when DO delivered */
   sourceOrderId?: string | null;
+  /** Optional SI → delivered DO (AR-only stock path) */
+  sourceDeliveryId?: string | null;
   lines?: SalesOrderLineInput[];
 };
 
@@ -210,6 +226,7 @@ function mapHeader(row: any, lines?: any[]) {
     postedAt: row.posted_at || null,
     postedBy: row.posted_by || null,
     sourceOrderId: row.source_order_id || null,
+    sourceDeliveryId: row.source_delivery_id || null,
     stockCommitted: Boolean(row.stock_committed),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -337,6 +354,7 @@ export async function ensureSalesOrdersSchema() {
   await ensureColumn('sales_orders', 'posted_at', 'posted_at DATETIME NULL');
   await ensureColumn('sales_orders', 'posted_by', 'posted_by VARCHAR(100) NULL');
   await ensureColumn('sales_orders', 'source_order_id', 'source_order_id VARCHAR(36) NULL');
+  await ensureColumn('sales_orders', 'source_delivery_id', 'source_delivery_id VARCHAR(36) NULL');
   await ensureColumn(
     'sales_orders',
     'stock_committed',
@@ -491,9 +509,9 @@ export async function createSalesOrder(data: SalesOrderWrite, createdBy?: string
       customer_account_id, customer_code, currency_id, curr_rate, rate2,
       job, contact, department, address, phone, warehouse, price_category, ship_name,
       inv_account_id, vat_account_id, transaction_type, order_no, over_cost_pct,
-      note, extra_note, to_print, closed, source_order_id,
+      note, extra_note, to_print, closed, source_order_id, source_delivery_id,
       subtotal, vat_amt, discount_amt, tax_amt, net_amt, created_by
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       id,
       docType,
@@ -525,6 +543,7 @@ export async function createSalesOrder(data: SalesOrderWrite, createdBy?: string
       Boolean(data.toPrint),
       Boolean(data.closed),
       data.sourceOrderId || null,
+      data.sourceDeliveryId || null,
       totals.subtotal,
       totals.vat_amt,
       totals.discount_amt,
@@ -541,7 +560,7 @@ export async function updateSalesOrder(id: string, data: Partial<SalesOrderWrite
   await ensureSalesOrdersSchema();
   const existing = await getSalesOrderById(id);
   if (!existing) throw Object.assign(new Error('Sales order not found'), { status: 404 });
-  if (existing.postedJournalId && data.lines !== undefined) {
+  if (isSalesDocPosted(existing) && data.lines !== undefined) {
     throw Object.assign(new Error('Posted sales order lines are locked — unpost is not available yet'), {
       status: 400,
     });
@@ -573,7 +592,7 @@ export async function updateSalesOrder(id: string, data: Partial<SalesOrderWrite
       price_category = ?, ship_name = ?, inv_account_id = ?, vat_account_id = ?,
       transaction_type = ?, order_no = ?, over_cost_pct = ?, note = ?, extra_note = ?,
       to_print = ?, closed = ?,
-      source_order_id = ?,
+      source_order_id = ?, source_delivery_id = ?,
       subtotal = ?, vat_amt = ?, discount_amt = ?, tax_amt = ?, net_amt = ?
      WHERE id = ?`,
     [
@@ -612,6 +631,9 @@ export async function updateSalesOrder(id: string, data: Partial<SalesOrderWrite
       data.sourceOrderId !== undefined
         ? data.sourceOrderId
         : (existing as any).sourceOrderId || null,
+      data.sourceDeliveryId !== undefined
+        ? data.sourceDeliveryId
+        : (existing as any).sourceDeliveryId || null,
       totals.subtotal,
       totals.vat_amt,
       totals.discount_amt,
@@ -631,17 +653,17 @@ export async function deleteSalesOrder(id: string) {
   await ensureSalesOrdersSchema();
   const existing = await getSalesOrderById(id);
   if (!existing) return;
-  if (existing.postedJournalId) {
+  if (isSalesDocPosted(existing)) {
     throw Object.assign(new Error('Cannot delete a posted sales order'), { status: 400 });
   }
   await executeQuery(`DELETE FROM sales_orders WHERE id = ?`, [id]);
 }
 
 /**
- * Post a sales document to account_movements.
- * Invoice/order: Cr sales, Cr VAT, Dr customer.
- * Return: reverse (Dr sales, Dr VAT, Cr customer).
- * Invoice/return also adjust stock_items qty.
+ * Post a sales document.
+ * - sales_order: reserve-only (no GL by default — Ali 2026-12-07).
+ * - sales_invoice: AR journal; stock out only when no delivered DO for linked SO (legacy).
+ * - sales_return: reverse AR + qty in.
  */
 export async function postSalesOrder(id: string, postedBy?: string | null) {
   await ensureSalesOrdersSchema();
@@ -651,7 +673,7 @@ export async function postSalesOrder(id: string, postedBy?: string | null) {
   if (order.status === 'cancelled') {
     throw Object.assign(new Error('Cannot post a cancelled document'), { status: 400 });
   }
-  if (order.postedJournalId) {
+  if (isSalesDocPosted(order)) {
     return order;
   }
 
@@ -670,6 +692,38 @@ export async function postSalesOrder(id: string, postedBy?: string | null) {
     throw Object.assign(new Error('Nothing to post — net amount is zero'), { status: 400 });
   }
 
+  const who = (postedBy || '').slice(0, 100) || null;
+
+  // —— Sales Order: reserve only, no GL ——
+  if (docType === 'sales_order') {
+    for (const line of lines) {
+      const qty = n(line.totalQty);
+      if (!qty) continue;
+      await applyStockLedger({
+        itemCode: line.itemCode,
+        reserveDelta: qty,
+        docFamily: 'sales',
+        docType,
+        docId: id,
+        docNo: order.docNo,
+        lineId: line.id,
+        note: 'SO reserve',
+        postedBy: who,
+      });
+    }
+    await executeQuery(
+      `UPDATE sales_orders
+       SET status = 'confirmed',
+           posted_at = NOW(),
+           posted_by = ?,
+           stock_committed = 1
+       WHERE id = ? AND posted_at IS NULL AND posted_journal_id IS NULL`,
+      [who, id]
+    );
+    return getSalesOrderById(id);
+  }
+
+  // —— SI / RS: GL journal ——
   const customer = await resolveAccountByIdOrCode({
     id: order.customerAccountId,
     code: order.customerCode,
@@ -697,7 +751,6 @@ export async function postSalesOrder(id: string, postedBy?: string | null) {
   const noteRaw = (order.note || `${meta.label} ${order.docNo || ''}`).trim();
   const note = noteRaw ? noteRaw.slice(0, 500) : null;
   const note2 = `atlas:${docType}:${id}`.slice(0, 500);
-  const who = (postedBy || '').slice(0, 100) || null;
   const custAmt = net > 0 ? net : round4(subtotal + vatAmt);
 
   const mvLines = [];
@@ -769,54 +822,57 @@ export async function postSalesOrder(id: string, postedBy?: string | null) {
   });
 
   let stockCommitted = 0;
-  if (docType === 'sales_order') {
-    for (const line of lines) {
-      const qty = n(line.totalQty);
-      if (!qty) continue;
-      await applyStockLedger({
-        itemCode: line.itemCode,
-        reserveDelta: qty,
-        docFamily: 'sales',
-        docType,
-        docId: id,
-        docNo: order.docNo,
-        lineId: line.id,
-        note: 'SO reserve',
-        postedBy: who,
-      });
-    }
-    stockCommitted = 1;
-  } else if (docType === 'sales_invoice') {
+  if (docType === 'sales_invoice') {
     const sourceOrderId = (order as any).sourceOrderId as string | null;
-    let sourceLines: any[] = [];
-    if (sourceOrderId) {
-      const src = await getSalesOrderById(sourceOrderId);
-      sourceLines = src?.lines || [];
-    }
-    for (const line of lines) {
-      const qty = n(line.totalQty);
-      if (!qty) continue;
-      let reserveConsume = 0;
-      if (sourceOrderId && sourceLines.length) {
-        const match = sourceLines.find(
-          (s) => String(s.itemCode || '').trim() === String(line.itemCode || '').trim()
+    const sourceDeliveryId = (order as any).sourceDeliveryId as string | null;
+    // AR-only when DO already issued stock for this SO (or SI explicitly linked to a DO).
+    let stockAlreadyIssued = Boolean(sourceDeliveryId);
+    if (!stockAlreadyIssued && sourceOrderId) {
+      // Inline count avoids circular import with deliveryOrderService.
+      try {
+        const row = await executeQuerySingle<{ c: number }>(
+          `SELECT COUNT(*) AS c FROM delivery_orders
+           WHERE source_order_id = ? AND status = 'delivered'`,
+          [sourceOrderId]
         );
-        if (match) reserveConsume = Math.min(qty, n(match.totalQty));
+        stockAlreadyIssued = Number(row?.c || 0) > 0;
+      } catch {
+        stockAlreadyIssued = false;
       }
-      await applyStockLedger({
-        itemCode: line.itemCode,
-        qtyDelta: -qty,
-        reserveDelta: reserveConsume ? -reserveConsume : 0,
-        docFamily: 'sales',
-        docType,
-        docId: id,
-        docNo: order.docNo,
-        lineId: line.id,
-        note: reserveConsume ? 'SI consume reserve' : 'SI qty out',
-        postedBy: who,
-      });
     }
-    stockCommitted = 1;
+
+    if (!stockAlreadyIssued) {
+      // Legacy path: SI without delivered DO still moves stock.
+      let sourceLines: any[] = [];
+      if (sourceOrderId) {
+        const src = await getSalesOrderById(sourceOrderId);
+        sourceLines = src?.lines || [];
+      }
+      for (const line of lines) {
+        const qty = n(line.totalQty);
+        if (!qty) continue;
+        let reserveConsume = 0;
+        if (sourceOrderId && sourceLines.length) {
+          const match = sourceLines.find(
+            (s) => String(s.itemCode || '').trim() === String(line.itemCode || '').trim()
+          );
+          if (match) reserveConsume = Math.min(qty, n(match.totalQty));
+        }
+        await applyStockLedger({
+          itemCode: line.itemCode,
+          qtyDelta: -qty,
+          reserveDelta: reserveConsume ? -reserveConsume : 0,
+          docFamily: 'sales',
+          docType,
+          docId: id,
+          docNo: order.docNo,
+          lineId: line.id,
+          note: reserveConsume ? 'SI consume reserve' : 'SI qty out',
+          postedBy: who,
+        });
+      }
+      stockCommitted = 1;
+    }
   } else if (docType === 'sales_return') {
     for (const line of lines) {
       const qty = n(line.totalQty);
