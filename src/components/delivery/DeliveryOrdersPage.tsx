@@ -425,18 +425,71 @@ export function DeliveryOrdersPage({
   }, []);
 
   const appendLine = useCallback(() => {
+    if (locked) return -1;
     const cur = linesRef.current;
     const newIndex = cur.length;
     const next = [...cur, blankLine(cur.length + 1)];
     linesRef.current = next;
     setLines(next);
     return newIndex;
-  }, []);
+  }, [locked]);
+
+  /** JE / voucher: Ctrl+D deletes the focused line (not duplicate). */
+  const deleteFocusedLine = useCallback(() => {
+    if (locked) return;
+    const grid = linesGridRef.current?.instance?.();
+    let target: DoLine | undefined;
+    try {
+      const focused = grid?.option?.('focusedRowKey');
+      const keys = grid?.getSelectedRowKeys?.() || [];
+      const key = focused ?? keys[0];
+      if (key != null) {
+        target = linesRef.current.find((l) => l.id === key);
+      }
+      if (!target) {
+        const rowIdx =
+          (grid as any)?.getController?.('keyboardNavigation')?.getVisibleRowIndex?.() ??
+          (grid as any)?.option?.('focusedRowIndex');
+        if (typeof rowIdx === 'number' && rowIdx >= 0) {
+          target = grid?.getVisibleRows?.()?.[rowIdx]?.data as DoLine | undefined;
+        }
+      }
+    } catch {
+      /* fall through */
+    }
+    if (!target) {
+      const editorTd = document.querySelector(
+        '.atlas-so-body .dx-datagrid-rowsview .dx-data-row td.dx-editor-cell'
+      ) as HTMLElement | null;
+      const rowEl = editorTd?.closest('.dx-data-row') as HTMLElement | null;
+      const idx = rowEl?.parentElement
+        ? [...rowEl.parentElement.querySelectorAll(':scope > .dx-data-row')].indexOf(rowEl)
+        : -1;
+      if (idx >= 0) target = linesRef.current[idx];
+    }
+    if (!target) return;
+    if (isStockLineEmpty(target) && linesRef.current.length <= 1) {
+      toast.message('Nothing to delete');
+      return;
+    }
+    try {
+      grid?.closeEditCell?.();
+    } catch {
+      /* ignore */
+    }
+    setLines((prev) => {
+      const next = prev.filter((l) => l.id !== target!.id);
+      const out = next.length ? next : [blankLine(1)];
+      linesRef.current = out;
+      return out;
+    });
+  }, [locked]);
 
   const linesArrowOpts = useMemo(
     () => ({
       isPosted: locked,
       leftmostDataField: 'itemCode',
+      lookupDataFields: ['itemCode'],
       onAppend: appendLine,
     }),
     [appendLine, locked]
@@ -704,6 +757,7 @@ export function DeliveryOrdersPage({
               showBorders
               columnAutoWidth={false}
               repaintChangesOnly
+              focusedRowEnabled
               keyboardNavigation={{
                 editOnKeyPress: true,
                 enterKeyAction: 'moveFocus',
@@ -713,7 +767,24 @@ export function DeliveryOrdersPage({
                 prepareLinesFilterEditors(e);
                 attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
               }}
-              onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
+              onKeyDown={(e) => {
+                const ev = e.event as KeyboardEvent | undefined;
+                const key = String(ev?.key || '');
+                if (
+                  !locked &&
+                  (ev?.ctrlKey || ev?.metaKey) &&
+                  (key === 'd' || key === 'D') &&
+                  !ev?.altKey
+                ) {
+                  ev?.preventDefault?.();
+                  ev?.stopPropagation?.();
+                  ev?.stopImmediatePropagation?.();
+                  if (ev) (ev as any).__atlasArrowHandled = true;
+                  deleteFocusedLine();
+                  return;
+                }
+                handleLinesArrowKey(e, linesArrowOpts);
+              }}
               onRowUpdated={(e) => {
                 const data = e.data as DoLine;
                 setLines((prev) => {
