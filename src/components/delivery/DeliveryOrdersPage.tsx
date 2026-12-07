@@ -8,15 +8,16 @@ import DataGrid, {
   Item as GridItem,
 } from 'devextreme-react/data-grid';
 import type { DataGridRef } from 'devextreme-react/data-grid';
-import { DateBox } from 'devextreme-react/date-box';
-import { SelectBox } from 'devextreme-react/select-box';
-import { TextArea } from 'devextreme-react/text-area';
-import { TextBox } from 'devextreme-react/text-box';
+import DateBox from 'devextreme-react/date-box';
+import SelectBox from 'devextreme-react/select-box';
+import TextArea from 'devextreme-react/text-area';
+import TextBox from 'devextreme-react/text-box';
 import { toast } from 'sonner';
 import CustomStore from 'devextreme/data/custom_store';
 import apiService from '../../services/apiService';
 import type { SalesOrder, StockItem } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -25,14 +26,28 @@ import {
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
 import {
+  AtlasSoLinesFilter,
+  atlasSoAddLineHeader,
+  atlasSoField,
   attachLinesArrowOnEditorPreparing,
   handleLinesArrowKey,
   isStockLineEmpty,
   lineDeleteCancelFlag,
   normalizeStockCode,
+  prepareLinesFilterEditors,
+  stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
 import { cn, newClientId } from '../../lib/utils';
+
+function todayFromDx(value: Date | string) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 export type DeliveryOrdersPageProps = {
   /** Depot queue: only pending_depot */
@@ -63,6 +78,12 @@ type DoHeader = {
   customerCode?: string;
   customerName?: string;
   sourceOrderDocNo?: string;
+  /** Display-only party fields copied from linked SO (not persisted on DO). */
+  contact?: string;
+  phone?: string;
+  address?: string;
+  shipName?: string;
+  job?: string;
 };
 
 function blankLine(n: number): DoLine {
@@ -107,11 +128,14 @@ export function DeliveryOrdersPage({
   documentId = null,
 }: DeliveryOrdersPageProps) {
   const { hasAnyPermission } = useAuth();
+  const { prefs } = useUserPreferences();
+  const dateFmt = prefs.date_display_format;
   const canCreate = hasAnyPermission(['delivery_orders:create'] as any);
   const canEdit = hasAnyPermission(['delivery_orders:edit'] as any);
   const canPost = hasAnyPermission(['delivery_orders:post'] as any);
   const canConfirm = hasAnyPermission(['delivery_orders:confirm'] as any);
   const canDelete = hasAnyPermission(['delivery_orders:delete'] as any);
+  const field = atlasSoField;
 
   const storageKey = pendingDepot
     ? 'ledgerline-delivery-pending-grid-v1'
@@ -212,6 +236,11 @@ export function DeliveryOrdersPage({
         customerCode: o.customerCode,
         customerName: o.customerName || undefined,
         sourceOrderDocNo: o.docNo || undefined,
+        contact: o.contact || '',
+        phone: o.phone || '',
+        address: o.address || '',
+        shipName: o.shipName || '',
+        job: o.job || '',
       }));
       const nextLines: DoLine[] = (o.lines || [])
         .filter((l) => String(l.itemCode || '').trim() && Number(l.totalQty) > 0)
@@ -230,7 +259,7 @@ export function DeliveryOrdersPage({
           (ful.data?.lineSummary || []).map((x: any) => [String(x.itemCode), Number(x.remaining) || 0])
         );
         for (const line of nextLines) {
-          if (rem.has(line.itemCode)) line.qty = rem.get(line.itemCode) || 0;
+          if (rem.has(line.itemCode)) line.qty = Number(rem.get(line.itemCode) ?? 0);
         }
       } catch {
         /* use full SO qty */
@@ -274,6 +303,23 @@ export function DeliveryOrdersPage({
           linesRef.current = next.length ? next : [blankLine(1)];
           setLines(linesRef.current);
           setLocked(d.status !== 'draft');
+          if (d.sourceOrderId) {
+            void apiService
+              .getSalesOrder(d.sourceOrderId)
+              .then((sr) => {
+                const o = sr.data as SalesOrder;
+                setHeader((h) => ({
+                  ...h,
+                  contact: o.contact || '',
+                  phone: o.phone || '',
+                  address: o.address || '',
+                  shipName: o.shipName || '',
+                  job: o.job || '',
+                  sourceOrderDocNo: h.sourceOrderDocNo || o.docNo || undefined,
+                }));
+              })
+              .catch(() => undefined);
+          }
         })
         .catch((e: any) => toast.error(e.message || 'Failed to open delivery order'));
     } else {
@@ -302,6 +348,82 @@ export function DeliveryOrdersPage({
     }
   }, []);
 
+  const stockDisplay = useCallback(
+    (s: StockItem | string | null | undefined) => stockLookupDisplayExpr(s, stockCacheRef.current),
+    []
+  );
+
+  const stockStore = useMemo(
+    () =>
+      new CustomStore({
+        key: 'itemCode',
+        useDefaultSearch: false,
+        byKey: async (key: string) => {
+          const code = String(key || '').trim();
+          const cached = stockCacheRef.current.get(code);
+          if (cached) return cached;
+          const res = await apiService.getStockItemByCode(code);
+          const item = res.data as StockItem;
+          if (item?.itemCode) stockCacheRef.current.set(item.itemCode, item);
+          return item;
+        },
+        load: async (loadOptions) => {
+          let q = String(loadOptions.searchValue ?? '').trim();
+          if (!q && Array.isArray(loadOptions.filter)) {
+            const walk = (node: unknown): string => {
+              if (!Array.isArray(node)) return '';
+              if (typeof node[0] === 'string' && node.length >= 3) return String(node[2] ?? '');
+              for (const part of node) {
+                const found = walk(part);
+                if (found) return found;
+              }
+              return '';
+            };
+            q = walk(loadOptions.filter).trim();
+          }
+          const res = await apiService.searchStockItems(q, { limit: 200 });
+          const rows = (res.data || []) as StockItem[];
+          rememberStock(rows);
+          return rows;
+        },
+      }),
+    [rememberStock]
+  );
+
+  const applyStockToLine = useCallback((rowData: Record<string, unknown>, itemCode: unknown) => {
+    const code = normalizeStockCode(itemCode);
+    rowData.itemCode = code;
+    if (!code) {
+      rowData.description = '';
+      return;
+    }
+    if (!(Number(rowData.qty) > 0)) rowData.qty = 1;
+    const cached = stockCacheRef.current.get(code);
+    if (cached) {
+      rowData.description = cached.description || '';
+      return;
+    }
+    void apiService.getStockItemByCode(code).then((r) => {
+      const item = r.data as StockItem;
+      if (!item?.itemCode) return;
+      stockCacheRef.current.set(item.itemCode, item);
+      setLines((prev) => {
+        const next = prev.map((l) =>
+          l.itemCode === code
+            ? {
+                ...l,
+                itemCode: code,
+                description: item.description || l.description,
+                qty: Number(l.qty) > 0 ? l.qty : 1,
+              }
+            : l
+        );
+        linesRef.current = next;
+        return next;
+      });
+    });
+  }, []);
+
   const appendLine = useCallback(() => {
     const cur = linesRef.current;
     const newIndex = cur.length;
@@ -313,10 +435,11 @@ export function DeliveryOrdersPage({
 
   const linesArrowOpts = useMemo(
     () => ({
+      isPosted: locked,
       leftmostDataField: 'itemCode',
       onAppend: appendLine,
     }),
-    [appendLine]
+    [appendLine, locked]
   );
 
   const saveDraft = async (andPost = false) => {
@@ -408,199 +531,279 @@ export function DeliveryOrdersPage({
   if (mode === 'form') {
     const isDraft = header.status === 'draft';
     const isPending = header.status === 'pending_depot';
+    const isDelivered = header.status === 'delivered';
+    const lineQtyTotal = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
+    const lineCount = lines.filter((l) => String(l.itemCode || '').trim()).length;
+
     return (
       <div className="atlas-so-host">
         <div className="atlas-so-form">
-          <div className="atlas-so-header-grid atlas-so-header-dense">
-            <label className="atlas-so-field">
-              <span>Sales Order</span>
-              <SelectBox
-                dataSource={sourceOrders}
-                value={header.sourceOrderId || null}
-                displayExpr={(o: SalesOrder) =>
-                  o ? `${o.docNo || o.id.slice(0, 8)} — ${o.customerCode}` : ''
-                }
-                valueExpr="id"
-                searchEnabled
-                disabled={locked || Boolean(sourceOrderId)}
-                onValueChanged={(e) => {
-                  const sid = e.value || '';
-                  setHeader((h) => ({ ...h, sourceOrderId: sid }));
-                  if (sid && !locked) void fillFromOrder(sid);
-                }}
-              />
-            </label>
-            <label className="atlas-so-field">
-              <span>Site</span>
-              <SelectBox
-                dataSource={siteLookupStore()}
-                value={header.site || null}
-                displayExpr={siteDisplay}
-                valueExpr="code"
-                searchEnabled
-                disabled={locked}
-                onValueChanged={(e) =>
-                  setHeader((h) => ({ ...h, site: e.value || '' }))
-                }
-              />
-            </label>
-            <label className="atlas-so-field">
-              <span>Date</span>
-              <DateBox
-                value={header.docDate}
-                type="date"
-                displayFormat="dd/MM/yyyy"
-                disabled={locked}
-                onValueChanged={(e) => {
-                  const v = e.value;
-                  if (!v) return;
-                  const d = v instanceof Date ? v : new Date(v);
-                  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                  setHeader((h) => ({ ...h, docDate: iso }));
-                }}
-              />
-            </label>
-            <label className="atlas-so-field">
-              <span>Doc No</span>
-              <TextBox
-                value={header.docNo}
-                disabled={locked}
-                onValueChanged={(e) => setHeader((h) => ({ ...h, docNo: e.value || '' }))}
-              />
-            </label>
-            <div className="atlas-so-field">
-              <span>Status</span>
-              <div
-                className={cn(
-                  'mt-1 inline-flex rounded px-2 py-1 text-[11px] font-semibold uppercase',
-                  header.status === 'delivered'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : header.status === 'pending_depot'
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'bg-slate-200 text-slate-700'
-                )}
-              >
-                {header.status}
-              </div>
+          <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
+            <div className="flex flex-col gap-0.5">
+              <div className="atlas-so-section-label">Document</div>
+              {field(
+                'Account',
+                <TextBox
+                  value={
+                    header.customerCode
+                      ? `${header.customerCode}${header.customerName ? ` — ${header.customerName}` : ''}`
+                      : ''
+                  }
+                  height={24}
+                  stylingMode="outlined"
+                  readOnly
+                />
+              )}
+              {field(
+                'From SO',
+                <SelectBox
+                  dataSource={sourceOrders}
+                  value={header.sourceOrderId || null}
+                  valueExpr="id"
+                  displayExpr={(o: SalesOrder) =>
+                    o
+                      ? `${o.docNo || o.id.slice(0, 8)} · ${o.customerCode || ''} · ${o.netAmt ?? ''}`
+                      : ''
+                  }
+                  searchEnabled
+                  showClearButton={!sourceOrderId}
+                  placeholder="Link sales order…"
+                  stylingMode="outlined"
+                  height={24}
+                  disabled={locked || Boolean(sourceOrderId)}
+                  onValueChanged={(e) => {
+                    const sid = (e.value as string) || '';
+                    setHeader((h) => ({ ...h, sourceOrderId: sid }));
+                    if (sid && !locked) void fillFromOrder(sid);
+                  }}
+                />
+              )}
+              {field(
+                'No',
+                <TextBox
+                  value={header.docNo}
+                  height={24}
+                  stylingMode="outlined"
+                  disabled={locked}
+                  onValueChanged={(e) => setHeader((h) => ({ ...h, docNo: e.value || '' }))}
+                />
+              )}
+              {field(
+                'Date',
+                <DateBox
+                  value={header.docDate}
+                  displayFormat={dateFmt}
+                  height={24}
+                  stylingMode="outlined"
+                  openOnFieldClick
+                  disabled={locked}
+                  onValueChanged={(e) =>
+                    setHeader((h) => ({
+                      ...h,
+                      docDate: e.value ? todayFromDx(e.value) : '',
+                    }))
+                  }
+                />
+              )}
             </div>
-            {(header.customerCode || header.sourceOrderDocNo) && (
-              <div className="atlas-so-field text-[12px] text-slate-600">
-                <span>Customer</span>
-                <div className="mt-1 font-medium text-brand-ink">
-                  {header.customerCode}
-                  {header.customerName ? ` — ${header.customerName}` : ''}
+
+            <div className="flex flex-col gap-0.5">
+              <div className="atlas-so-section-label">Party / ship</div>
+              {field(
+                'Contact',
+                <TextBox value={header.contact || ''} height={24} stylingMode="outlined" readOnly />
+              )}
+              {field(
+                'Tel',
+                <TextBox value={header.phone || ''} height={24} stylingMode="outlined" readOnly />
+              )}
+              {field(
+                'Address',
+                <TextBox value={header.address || ''} height={24} stylingMode="outlined" readOnly />
+              )}
+              {field(
+                'Ware House',
+                <SelectBox
+                  dataSource={siteLookupStore()}
+                  value={header.site || null}
+                  valueExpr="code"
+                  displayExpr={siteDisplay}
+                  searchEnabled
+                  showClearButton
+                  placeholder="Warehouse / site…"
+                  stylingMode="outlined"
+                  height={24}
+                  disabled={locked}
+                  onValueChanged={(e) => setHeader((h) => ({ ...h, site: e.value || '' }))}
+                />
+              )}
+              {field(
+                'Job',
+                <TextBox value={header.job || ''} height={24} stylingMode="outlined" readOnly />
+              )}
+              {field(
+                'Name',
+                <TextBox value={header.shipName || ''} height={24} stylingMode="outlined" readOnly />
+              )}
+            </div>
+
+            <div className="flex flex-col gap-0.5">
+              <div className="atlas-so-section-label">Delivery</div>
+              {field(
+                'SO No',
+                <TextBox
+                  value={header.sourceOrderDocNo || ''}
+                  height={24}
+                  stylingMode="outlined"
+                  readOnly
+                />
+              )}
+              {field(
+                'Status',
+                <div
+                  className={cn(
+                    'flex h-6 items-center rounded px-1.5 text-[10px] font-semibold uppercase tracking-wide',
+                    isDelivered
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : isPending
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-slate-200/80 text-slate-700'
+                  )}
+                >
+                  {header.status || 'draft'}
                 </div>
-              </div>
-            )}
+              )}
+              {field(
+                'Lines',
+                <TextBox
+                  value={String(lineCount)}
+                  height={24}
+                  stylingMode="outlined"
+                  readOnly
+                />
+              )}
+              {field(
+                'Qty',
+                <TextBox
+                  value={lineQtyTotal.toFixed(3)}
+                  height={24}
+                  stylingMode="outlined"
+                  readOnly
+                />
+              )}
+            </div>
           </div>
 
-          <div className="atlas-so-lines min-h-[220px]">
+          <div className="atlas-so-body">
             <DataGrid
               ref={linesGridRef}
               dataSource={lines}
               keyExpr="id"
               height="100%"
+              width="100%"
               showBorders
               columnAutoWidth={false}
+              repaintChangesOnly
+              keyboardNavigation={{
+                editOnKeyPress: true,
+                enterKeyAction: 'moveFocus',
+                enterKeyDirection: 'column',
+              }}
+              onEditorPreparing={(e) => {
+                prepareLinesFilterEditors(e);
+                attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+              }}
               onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
-              onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
-              onRowUpdating={(e) => {
-                const id = (e.oldData as DoLine).id;
+              onRowUpdated={(e) => {
+                const data = e.data as DoLine;
                 setLines((prev) => {
-                  const next = prev.map((l) =>
-                    l.id === id ? { ...l, ...(e.newData as DoLine) } : l
-                  );
+                  const next = prev.map((l) => (l.id === data.id ? { ...l, ...data } : l));
                   linesRef.current = next;
                   return next;
                 });
               }}
-              onRowInserting={(e) => {
+              onRowInserted={(e) => {
+                const nextNo = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
                 const row = {
-                  ...blankLine(linesRef.current.length + 1),
+                  ...blankLine(nextNo),
                   ...(e.data as DoLine),
+                  lineNo: nextNo,
+                  id: newClientId(),
                 };
-                const next = [...linesRef.current, row];
-                linesRef.current = next;
-                setLines(next);
-                e.cancel = true;
+                setLines((prev) => {
+                  const next = [...prev, row];
+                  linesRef.current = next;
+                  return next;
+                });
               }}
               onRowRemoving={(e) => {
                 e.cancel = lineDeleteCancelFlag(isStockLineEmpty(e.data as DoLine));
               }}
               onRowRemoved={(e) => {
                 const id = (e.data as DoLine).id;
-                const next = linesRef.current.filter((l) => l.id !== id);
-                linesRef.current = next.length ? next : [blankLine(1)];
-                setLines(linesRef.current);
+                setLines((prev) => {
+                  const next = prev.filter((l) => l.id !== id);
+                  const out = next.length ? next : [blankLine(1)];
+                  linesRef.current = out;
+                  return out;
+                });
               }}
             >
+              <AtlasSoLinesFilter />
               <Editing
                 mode="cell"
                 allowUpdating={!locked}
-                allowAdding={!locked}
+                allowAdding={false}
                 allowDeleting={!locked}
+                useIcons
+                confirmDelete={false}
                 newRowPosition="last"
+                selectTextOnEditStart={false}
               />
               <Column
                 dataField="itemCode"
-                caption="Item"
-                width={140}
-                editCellRender={(cell) => (
-                  <SelectBox
-                    dataSource={
-                      new CustomStore({
-                        key: 'itemCode',
-                        useDefaultSearch: false,
-                        byKey: async (key: string) => {
-                          const code = normalizeStockCode(key);
-                          if (!code) return { itemCode: '' };
-                          const cached = stockCacheRef.current.get(code);
-                          if (cached) return cached;
-                          const r = await apiService.searchStockItems(code, { limit: 20 });
-                          rememberStock(r.data || []);
-                          return (
-                            (r.data || []).find((x) => x.itemCode === code) || {
-                              itemCode: code,
-                            }
-                          );
-                        },
-                        load: async (opts) => {
-                          const q = String(opts.searchValue ?? '').trim();
-                          const r = await apiService.searchStockItems(q, { limit: 80 });
-                          rememberStock(r.data || []);
-                          return r.data || [];
-                        },
-                      })
-                    }
-                    value={cell.value}
-                    displayExpr={(s: any) => stockLookupDisplayExpr(s, stockCacheRef.current)}
-                    valueExpr="itemCode"
-                    searchEnabled
-                    disabled={locked}
-                    onValueChanged={(e) => {
-                      const code = normalizeStockCode(e.value);
-                      const item = stockCacheRef.current.get(code);
-                      cell.setValue(code);
-                      const id = (cell.data as DoLine).id;
-                      setLines((prev) => {
-                        const next = prev.map((l) =>
-                          l.id === id
-                            ? {
-                                ...l,
-                                itemCode: code,
-                                description: item?.description || l.description,
-                              }
-                            : l
-                        );
-                        linesRef.current = next;
-                        return next;
-                      });
-                    }}
-                  />
-                )}
+                caption="ITEM"
+                minWidth={280}
+                calculateDisplayValue={stockLineDisplayValue}
+                selectedFilterOperation="contains"
+                filterOperations={['contains', 'startswith', '=']}
+                calculateFilterExpression={(filterValue: string, selectedFilterOperation?: string) => {
+                  if (filterValue == null || filterValue === '') return null;
+                  const op = selectedFilterOperation || 'contains';
+                  return [
+                    ['itemCode', op, filterValue],
+                    'or',
+                    ['description', op, filterValue],
+                  ];
+                }}
+                headerCellRender={() =>
+                  atlasSoAddLineHeader('ITEM', () => void appendLine(), {
+                    disabled: locked,
+                    title: 'Add line',
+                  })
+                }
+                setCellValue={(rowData, value) =>
+                  applyStockToLine(rowData as Record<string, unknown>, value)
+                }
+              >
+                <Lookup
+                  dataSource={stockStore}
+                  valueExpr="itemCode"
+                  displayExpr={stockDisplay}
+                  searchEnabled
+                  searchExpr={['itemCode', 'description', 'description2']}
+                  showClearButton
+                  allowClearing
+                />
+              </Column>
+              <Column dataField="description" caption="Description" visible={false} allowEditing={false} />
+              <Column dataField="qty" caption="QTY" dataType="number" width={90} />
+              <Column
+                caption="WH"
+                width={100}
+                allowEditing={false}
+                calculateCellValue={() => header.site || ''}
               />
-              <Column dataField="description" caption="Description" />
-              <Column dataField="qty" caption="Qty" dataType="number" width={90} />
             </DataGrid>
           </div>
 
@@ -611,52 +814,87 @@ export function DeliveryOrdersPage({
                 <TextArea
                   value={header.note}
                   height={44}
+                  minHeight={44}
+                  stylingMode="outlined"
+                  autoResizeEnabled={false}
                   disabled={locked && !isPending}
                   onValueChanged={(e) => setHeader((h) => ({ ...h, note: e.value || '' }))}
                 />
               </label>
             </div>
-            <div className="atlas-so-footer-buttons flex flex-wrap gap-2 p-2">
-              <button
-                type="button"
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
-                onClick={() => {
-                  setMode('list');
-                  setEditingId(null);
-                }}
+            <div className="atlas-so-footer-mid">
+              <span
+                className={cn(
+                  'atlas-so-footer-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                  isDelivered
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : isPending
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-slate-200/80 text-slate-700'
+                )}
               >
-                Back
-              </button>
-              {isDraft && (canCreate || canEdit) ? (
+                {header.status || 'draft'}
+              </span>
+              <span className="atlas-so-footer-doc text-[12px] font-semibold text-brand-ink">
+                Delivery Order
+              </span>
+              {header.customerCode ? (
+                <span className="max-w-[140px] truncate text-[11px] text-slate-600">
+                  {header.customerCode}
+                </span>
+              ) : null}
+            </div>
+            <div className="atlas-so-footer-cluster">
+              <div className="atlas-so-footer-buttons">
                 <button
                   type="button"
-                  disabled={saving}
-                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
-                  onClick={() => void saveDraft(false)}
+                  onClick={() => {
+                    setMode('list');
+                    setEditingId(null);
+                  }}
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50"
                 >
-                  {saving ? 'Saving…' : 'Save draft'}
+                  Cancel
                 </button>
-              ) : null}
-              {isDraft && canPost ? (
-                <button
-                  type="button"
-                  disabled={saving}
-                  className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white"
-                  onClick={() => void saveDraft(true)}
-                >
-                  {saving ? '…' : 'Post to depot'}
-                </button>
-              ) : null}
-              {isPending && canConfirm ? (
-                <button
-                  type="button"
-                  disabled={saving}
-                  className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white"
-                  onClick={() => void confirmDepot()}
-                >
-                  {saving ? '…' : 'Confirm delivery'}
-                </button>
-              ) : null}
+                {isDraft && (canCreate || canEdit) ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void saveDraft(false)}
+                    className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    {saving ? 'Saving…' : 'Save'}
+                  </button>
+                ) : null}
+                {isDraft && canPost ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void saveDraft(true)}
+                    className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                    title="Save and post to depot queue"
+                  >
+                    {saving ? '…' : 'Post'}
+                  </button>
+                ) : null}
+                {isPending && canConfirm ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void confirmDepot()}
+                    className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
+                    title="Confirm delivery — stock out"
+                  >
+                    {saving ? '…' : 'Confirm'}
+                  </button>
+                ) : null}
+              </div>
+              <div className="atlas-so-totals atlas-so-totals-table">
+                <span className="k">Lines</span>
+                <span className="tabular-nums v">{lineCount}</span>
+                <span className="k net">Qty</span>
+                <span className="tabular-nums v net">{lineQtyTotal.toFixed(3)}</span>
+              </div>
             </div>
           </div>
         </div>
