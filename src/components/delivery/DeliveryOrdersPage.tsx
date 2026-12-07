@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import DataGrid, {
   Column,
   Button as GridButton,
@@ -430,7 +431,27 @@ export function DeliveryOrdersPage({
     const newIndex = cur.length;
     const next = [...cur, blankLine(cur.length + 1)];
     linesRef.current = next;
-    setLines(next);
+    // Flush so atlasLinesNav can editCell the new row immediately.
+    flushSync(() => setLines(next));
+    // Lookup ITEM editor can mount after editCell — retry focus land (atlas JE/SO chrome).
+    const land = (attempt: number) => {
+      try {
+        const grid = linesGridRef.current?.instance?.();
+        if (!grid) return;
+        grid.editCell(newIndex, 'itemCode');
+        const cell = grid.getCellElement(newIndex, 'itemCode') as HTMLElement | undefined;
+        const input = cell?.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null;
+        if (input) {
+          input.focus({ preventScroll: true } as FocusOptions);
+          if (typeof input.select === 'function') input.select();
+          if (document.activeElement === input) return;
+        }
+      } catch {
+        /* ignore */
+      }
+      if (attempt < 8) window.setTimeout(() => land(attempt + 1), 30);
+    };
+    window.setTimeout(() => land(0), 0);
     return newIndex;
   }, [locked]);
 
@@ -494,6 +515,33 @@ export function DeliveryOrdersPage({
     }),
     [appendLine, locked]
   );
+
+  /** Stable ref — inline calculateCellValue re-creates each render and steals line focus after append. */
+  const whCellValue = useCallback(() => header.site || '', [header.site]);
+
+  // Capture Ctrl+D while a line editor has focus (grid onKeyDown alone misses that path).
+  useEffect(() => {
+    if (mode !== 'form' || locked) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+      if (ev.key !== 'd' && ev.key !== 'D') return;
+      if ((ev as any).__atlasArrowHandled) return;
+      const host = document.querySelector('.atlas-so-form .atlas-so-body');
+      if (!host) return;
+      const t = ev.target as Node | null;
+      const inHost = !!(t && host.contains(t));
+      const editing = !!host.querySelector('.dx-datagrid-rowsview td.dx-editor-cell');
+      // Also accept when focus briefly bounced to body but a line cell is still editing.
+      if (!inHost && !(editing && (t === document.body || t === document.documentElement))) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      (ev as any).__atlasArrowHandled = true;
+      deleteFocusedLine();
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [mode, locked, deleteFocusedLine]);
 
   const saveDraft = async (andPost = false) => {
     if (locked && header.status !== 'draft') {
@@ -757,7 +805,6 @@ export function DeliveryOrdersPage({
               showBorders
               columnAutoWidth={false}
               repaintChangesOnly
-              focusedRowEnabled
               keyboardNavigation={{
                 editOnKeyPress: true,
                 enterKeyAction: 'moveFocus',
@@ -873,7 +920,7 @@ export function DeliveryOrdersPage({
                 caption="WH"
                 width={100}
                 allowEditing={false}
-                calculateCellValue={() => header.site || ''}
+                calculateCellValue={whCellValue}
               />
             </DataGrid>
           </div>
