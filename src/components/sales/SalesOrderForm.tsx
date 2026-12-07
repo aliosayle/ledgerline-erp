@@ -22,7 +22,7 @@ import {
   isStockLineEmpty,
   normalizeStockCode,
   prepareLinesFilterEditors,
-  relandActiveLinesFocus,
+  scheduleRelandActiveLinesFocus,
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
@@ -202,9 +202,7 @@ export function SalesOrderForm({
       linesRef.current = next;
       return next;
     });
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => relandActiveLinesFocus());
-    });
+    scheduleRelandActiveLinesFocus();
   }, []);
 
   const applyStockToLine = useCallback(
@@ -279,9 +277,7 @@ export function SalesOrderForm({
           linesRef.current = next;
           return next;
         });
-        window.requestAnimationFrame(() => {
-          window.requestAnimationFrame(() => relandActiveLinesFocus());
-        });
+        scheduleRelandActiveLinesFocus();
       });
     },
     [syncLine]

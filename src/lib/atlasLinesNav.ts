@@ -512,6 +512,22 @@ function caretModeForArrival(
   return direction === -1 ? 'end' : 'start';
 }
 
+function targetInputFocused(
+  grid: dxDataGrid,
+  rowIndex: number,
+  field: string | number
+): boolean {
+  try {
+    const cell = grid.getCellElement(rowIndex, field as any) as HTMLElement | undefined;
+    const active = document.activeElement as HTMLElement | null;
+    if (!cell || !active) return false;
+    if (!cell.contains(active)) return false;
+    return active.matches?.('input.dx-texteditor-input') || active.tagName === 'INPUT';
+  } catch {
+    return false;
+  }
+}
+
 function applyArrivalCaret(
   grid: dxDataGrid,
   rowIndex: number,
@@ -520,62 +536,84 @@ function applyArrivalCaret(
   gen: number
 ) {
   /**
-   * Acc→Cur (and similar) often remounts the target editor a tick later when the
-   * leaving cell's setCellValue syncs React state (currency/rate autofill). Re-run
-   * editCell+focus for a short window so left→right keeps the caret.
+   * Acc→Cur remount recovery: retry editCell only while the target input is not
+   * focused. Never re-select after a successful land — that forced Ali to press
+   * arrows twice (select restored mid-hop / first key only collapsed selection).
    */
+  let appliedCaret = false;
   const apply = () => {
     if (gen !== navGen) return;
-    if (pendingCaretMode !== caretMode && pendingCaretMode != null) return;
     if (!syncNav || syncNav.gen !== gen || syncNav.field !== String(field)) return;
+
+    if (targetInputFocused(grid, rowIndex, field)) {
+      if (!appliedCaret && pendingCaretMode === caretMode) {
+        placeCaretInInput(rowsViewInput(), caretMode);
+        appliedCaret = true;
+        // Select-all is done; clear so the next arrow leaves (one key = one cell).
+        // Keep start/end until hop / timeout so text fields still leave on first →/←.
+        if (caretMode === 'select') pendingCaretMode = null;
+      }
+      return;
+    }
+
     try {
       grid.editCell(rowIndex, field as any);
     } catch {
       /* row may still be mounting */
     }
     if (focusRowsEditorInput(grid, rowIndex, field)) {
-      placeCaretInInput(rowsViewInput(), caretMode);
+      if (!appliedCaret) {
+        placeCaretInInput(rowsViewInput(), caretMode);
+        appliedCaret = true;
+        if (caretMode === 'select') pendingCaretMode = null;
+      }
     }
   };
   apply();
   requestAnimationFrame(apply);
-  scheduleCaret(apply, 40);
-  scheduleCaret(apply, 90);
-  scheduleCaret(apply, 160);
-  scheduleCaret(apply, 260);
+  scheduleCaret(apply, 50);
+  scheduleCaret(apply, 120);
+  scheduleCaret(apply, 220);
   scheduleCaret(() => {
     if (gen === navGen && pendingCaretMode === caretMode) pendingCaretMode = null;
-  }, Math.max(HOP_CHAIN_MS, 280));
+  }, HOP_CHAIN_MS);
 }
 
 /**
- * Re-land focus on the active nav cell after a React remount (account→currency sync, etc.).
- * Safe no-op when no line grid is navigating.
+ * Re-land focus after a React remount. Uses scheduleCaret so bumpNavGen (next
+ * arrow/Tab) cancels pending relands — rAF relands were eating the first arrow.
  */
 export function relandActiveLinesFocus(retries = 0): void {
   const grid = activeLinesGrid;
-  const opts = activeLinesOpts;
   const nav = syncNav;
   if (!grid || !nav) return;
   if (nav.gen !== navGen) return;
+  if (targetInputFocused(grid, nav.row, nav.field)) return;
   try {
     grid.editCell(nav.row, nav.field as any);
   } catch {
     /* ignore */
   }
-  const ok = focusRowsEditorInput(grid, nav.row, nav.field);
-  if (ok) {
-    const mode: CaretMode =
-      pendingCaretMode ||
-      (opts && (isLookupField(grid, nav.field, opts) || isNumberDataField(grid, nav.field))
-        ? 'select'
-        : 'start');
-    placeCaretInInput(rowsViewInput(), mode);
-    return;
+  if (focusRowsEditorInput(grid, nav.row, nav.field)) return;
+  if (retries < 8) {
+    scheduleCaret(() => relandActiveLinesFocus(retries + 1), 30);
   }
-  if (retries < 12) {
-    scheduleCaret(() => relandActiveLinesFocus(retries + 1), 25);
-  }
+}
+
+/** Queue remount recovery on the clearable caret timer lane (not raw rAF). */
+export function scheduleRelandActiveLinesFocus(): void {
+  const gen = navGen;
+  const row = syncNav?.row;
+  const field = syncNav?.field;
+  if (row == null || field == null) return;
+  const run = () => {
+    if (gen !== navGen) return;
+    if (!syncNav || syncNav.row !== row || syncNav.field !== field) return;
+    relandActiveLinesFocus(0);
+  };
+  scheduleCaret(run, 0);
+  scheduleCaret(run, 45);
+  scheduleCaret(run, 120);
 }
 
 /**

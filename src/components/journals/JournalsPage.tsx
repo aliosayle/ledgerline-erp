@@ -42,7 +42,7 @@ import {
   isGlLineEmpty,
   normalizeAccountId,
   prepareLinesFilterEditors,
-  relandActiveLinesFocus,
+  scheduleRelandActiveLinesFocus,
 } from '../../lib/atlasSoForm';
 import {
   ErpGridChrome,
@@ -463,10 +463,8 @@ export function JournalsPage({
       linesRef.current = next;
       return next;
     });
-    // Acc→Cur remounts Cur when currency/rate sync — re-land after paint.
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => relandActiveLinesFocus());
-    });
+    // Acc→Cur remounts Cur when currency/rate sync — re-land via clearable timers.
+    scheduleRelandActiveLinesFocus();
     return true;
   }, []);
 
@@ -690,9 +688,7 @@ export function JournalsPage({
             linesRef.current = next;
             return next;
           });
-          window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => relandActiveLinesFocus());
-          });
+          scheduleRelandActiveLinesFocus();
         }
         void refreshAccInfo(a);
       });

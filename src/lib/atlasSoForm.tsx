@@ -292,5 +292,6 @@ export {
   handleLinesArrowKey,
   attachLinesArrowOnEditorPreparing,
   relandActiveLinesFocus,
+  scheduleRelandActiveLinesFocus,
   handleLinesArrowDown,
 } from './atlasLinesNav';
