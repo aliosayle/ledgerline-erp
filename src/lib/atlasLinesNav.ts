@@ -400,7 +400,7 @@ function focusEditCell(
   if (gen !== navGen) return;
   const rows = dataRowCount(grid);
   if (rowIndex >= rows) {
-    if (retries < 10) {
+    if (retries < 12) {
       scheduleCaret(() => focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1), 30);
     }
     return;
@@ -408,16 +408,16 @@ function focusEditCell(
   try {
     grid.editCell(rowIndex, dataFieldOrCol as any);
   } catch {
-    if (retries < 6) {
+    if (retries < 10) {
       scheduleCaret(() => focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1), 30);
     }
     return;
   }
-  if (!focusRowsEditorInput(grid, rowIndex, dataFieldOrCol) && retries < 2) {
+  if (!focusRowsEditorInput(grid, rowIndex, dataFieldOrCol) && retries < 10) {
     scheduleCaret(() => {
       if (gen !== navGen) return;
       focusEditCell(grid, rowIndex, dataFieldOrCol, gen, retries + 1);
-    }, 16);
+    }, 25);
   }
 }
 
@@ -519,20 +519,63 @@ function applyArrivalCaret(
   caretMode: CaretMode,
   gen: number
 ) {
+  /**
+   * Acc→Cur (and similar) often remounts the target editor a tick later when the
+   * leaving cell's setCellValue syncs React state (currency/rate autofill). Re-run
+   * editCell+focus for a short window so left→right keeps the caret.
+   */
   const apply = () => {
     if (gen !== navGen) return;
-    if (pendingCaretMode !== caretMode) return;
+    if (pendingCaretMode !== caretMode && pendingCaretMode != null) return;
     if (!syncNav || syncNav.gen !== gen || syncNav.field !== String(field)) return;
-    focusRowsEditorInput(grid, rowIndex, field);
-    placeCaretInInput(rowsViewInput(), caretMode);
+    try {
+      grid.editCell(rowIndex, field as any);
+    } catch {
+      /* row may still be mounting */
+    }
+    if (focusRowsEditorInput(grid, rowIndex, field)) {
+      placeCaretInInput(rowsViewInput(), caretMode);
+    }
   };
   apply();
   requestAnimationFrame(apply);
-  // One short delayed paint for NumberBox — not a retry storm.
   scheduleCaret(apply, 40);
+  scheduleCaret(apply, 90);
+  scheduleCaret(apply, 160);
+  scheduleCaret(apply, 260);
   scheduleCaret(() => {
     if (gen === navGen && pendingCaretMode === caretMode) pendingCaretMode = null;
-  }, HOP_CHAIN_MS);
+  }, Math.max(HOP_CHAIN_MS, 280));
+}
+
+/**
+ * Re-land focus on the active nav cell after a React remount (account→currency sync, etc.).
+ * Safe no-op when no line grid is navigating.
+ */
+export function relandActiveLinesFocus(retries = 0): void {
+  const grid = activeLinesGrid;
+  const opts = activeLinesOpts;
+  const nav = syncNav;
+  if (!grid || !nav) return;
+  if (nav.gen !== navGen) return;
+  try {
+    grid.editCell(nav.row, nav.field as any);
+  } catch {
+    /* ignore */
+  }
+  const ok = focusRowsEditorInput(grid, nav.row, nav.field);
+  if (ok) {
+    const mode: CaretMode =
+      pendingCaretMode ||
+      (opts && (isLookupField(grid, nav.field, opts) || isNumberDataField(grid, nav.field))
+        ? 'select'
+        : 'start');
+    placeCaretInInput(rowsViewInput(), mode);
+    return;
+  }
+  if (retries < 12) {
+    scheduleCaret(() => relandActiveLinesFocus(retries + 1), 25);
+  }
 }
 
 /**
@@ -907,13 +950,15 @@ export function attachLinesArrowOnEditorPreparing(
 
   const applyFocusCaret = (component: any, element?: HTMLElement | null) => {
     // Never close an already-open list here — Enter-open would lose to focusIn.
-    if (!isLookupListVisible()) closeEditorDropdown(component);
+    // Also don't force-close on focusIn: that fought SelectBox search typing (SO ITEM / JE Acc).
     const row = activeEditRowIndex(e.component as dxDataGrid, editorRowIndex);
     if (!syncNav || syncNav.field !== dataField || syncNav.row !== row) {
       setSyncNav(row, dataField, null, navGen);
     }
     if (isLookupCol || isNumberCol) {
       if (!isNumberCol && (pendingCaretMode === 'start' || pendingCaretMode === 'end')) return;
+      // Don't select-all while the dropdown is open — that erases in-progress search text.
+      if (isLookupCol && isLookupListVisible()) return;
       pendingCaretMode = null;
       selectEditorContents(component, element);
       return;
@@ -980,6 +1025,18 @@ export function attachLinesArrowOnEditorPreparing(
       if (syncNav) {
         syncNav.hopDir = null;
         syncNav.hopUntil = 0;
+      }
+      // Lookup search: openOnKeyDown is false (Enter-open), but typing should still
+      // open the list so the caret doesn't vanish into a closed SelectBox.
+      if (
+        isLookupCol &&
+        key.length === 1 &&
+        !listOpen &&
+        !args?.event?.ctrlKey &&
+        !args?.event?.metaKey &&
+        !args?.event?.altKey
+      ) {
+        openEditorDropdown(editor);
       }
     }
 

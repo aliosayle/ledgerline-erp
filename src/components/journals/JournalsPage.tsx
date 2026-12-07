@@ -42,6 +42,7 @@ import {
   isGlLineEmpty,
   normalizeAccountId,
   prepareLinesFilterEditors,
+  relandActiveLinesFocus,
 } from '../../lib/atlasSoForm';
 import {
   ErpGridChrome,
@@ -443,6 +444,18 @@ export function JournalsPage({
   }, []);
 
   const syncLine = useCallback((lineNo: number, patch: Partial<JeLine>) => {
+    const cur = linesRef.current.find((l) => l.lineNo === lineNo);
+    if (cur) {
+      const changed = (Object.keys(patch) as (keyof JeLine)[]).some((k) => {
+        const a = (cur as any)[k];
+        const b = (patch as any)[k];
+        if (typeof a === 'number' || typeof b === 'number') {
+          return Number(a ?? 0) !== Number(b ?? 0);
+        }
+        return String(a ?? '') !== String(b ?? '');
+      });
+      if (!changed) return false;
+    }
     setLines((prev) => {
       const next = prev.map((l) =>
         l.lineNo === lineNo ? recomputeLine(l, patch, headerRef.current.autoExchange) : l
@@ -450,6 +463,11 @@ export function JournalsPage({
       linesRef.current = next;
       return next;
     });
+    // Acc→Cur remounts Cur when currency/rate sync — re-land after paint.
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => relandActiveLinesFocus());
+    });
+    return true;
   }, []);
 
   const refreshAccInfo = useCallback(async (account: Account | null | undefined) => {
@@ -625,29 +643,57 @@ export function JournalsPage({
         accountCacheRef.current.set(String(a.id), a);
         const extras: Record<string, unknown> = {};
         applyCurrencyFromAccount(extras, a);
-        setLines((prev) => {
-          const next = prev.map((l) =>
-            l.accountId === id || (lineNo && l.lineNo === lineNo)
-              ? recomputeLine(
-                  l,
-                  {
-                    accountId: a.id,
-                    accountCode: a.code || '',
-                    accountName: a.name || '',
-                    currencyId: String(extras.currencyId || l.currencyId || ''),
-                    currencyCode: String(extras.currencyCode || l.currencyCode || ''),
-                    currRate: (extras.currRate as number | null) ?? l.currRate,
-                    rate2: (extras.rate2 as number | null) ?? l.rate2,
-                    job: String(extras.job || l.job || ''),
-                    department: String(extras.department || l.department || ''),
-                  },
-                  headerRef.current.autoExchange
-                )
-              : l
-          );
-          linesRef.current = next;
-          return next;
-        });
+        const patchAsync: Partial<JeLine> = {
+          accountId: a.id,
+          accountCode: a.code || '',
+          accountName: a.name || '',
+          currencyId: String(extras.currencyId || ''),
+          currencyCode: String(extras.currencyCode || ''),
+          currRate: (extras.currRate as number | null) ?? null,
+          rate2: (extras.rate2 as number | null) ?? null,
+          job: String(extras.job || ''),
+          department: String(extras.department || ''),
+        };
+        // Prefer syncLine (skip no-op + reland) over raw setLines.
+        if (lineNo) {
+          const existing = linesRef.current.find((l) => l.lineNo === lineNo);
+          syncLine(lineNo, {
+            ...patchAsync,
+            currencyId: String(extras.currencyId || existing?.currencyId || ''),
+            currencyCode: String(extras.currencyCode || existing?.currencyCode || ''),
+            currRate: (extras.currRate as number | null) ?? existing?.currRate ?? null,
+            rate2: (extras.rate2 as number | null) ?? existing?.rate2 ?? null,
+            job: String(extras.job || existing?.job || ''),
+            department: String(extras.department || existing?.department || ''),
+          });
+        } else {
+          setLines((prev) => {
+            const next = prev.map((l) =>
+              l.accountId === id
+                ? recomputeLine(
+                    l,
+                    {
+                      accountId: a.id,
+                      accountCode: a.code || '',
+                      accountName: a.name || '',
+                      currencyId: String(extras.currencyId || l.currencyId || ''),
+                      currencyCode: String(extras.currencyCode || l.currencyCode || ''),
+                      currRate: (extras.currRate as number | null) ?? l.currRate,
+                      rate2: (extras.rate2 as number | null) ?? l.rate2,
+                      job: String(extras.job || l.job || ''),
+                      department: String(extras.department || l.department || ''),
+                    },
+                    headerRef.current.autoExchange
+                  )
+                : l
+            );
+            linesRef.current = next;
+            return next;
+          });
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => relandActiveLinesFocus());
+          });
+        }
         void refreshAccInfo(a);
       });
     },

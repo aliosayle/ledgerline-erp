@@ -22,6 +22,7 @@ import {
   isStockLineEmpty,
   normalizeStockCode,
   prepareLinesFilterEditors,
+  relandActiveLinesFocus,
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
@@ -184,10 +185,25 @@ export function SalesOrderForm({
   }, []);
 
   const syncLine = useCallback((lineNo: number, patch: Partial<SalesOrderLine>) => {
+    const cur = linesRef.current.find((l) => l.lineNo === lineNo);
+    if (cur) {
+      const changed = (Object.keys(patch) as (keyof SalesOrderLine)[]).some((k) => {
+        const a = (cur as any)[k];
+        const b = (patch as any)[k];
+        if (typeof a === 'number' || typeof b === 'number') {
+          return Number(a ?? 0) !== Number(b ?? 0);
+        }
+        return String(a ?? '') !== String(b ?? '');
+      });
+      if (!changed) return;
+    }
     setLines((prev) => {
       const next = prev.map((l) => (l.lineNo === lineNo ? recalcLine({ ...l, ...patch }) : l));
       linesRef.current = next;
       return next;
+    });
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => relandActiveLinesFocus());
     });
   }, []);
 
@@ -231,9 +247,23 @@ export function SalesOrderForm({
         const item = r.data as StockItem;
         if (!item?.itemCode) return;
         stockCacheRef.current.set(item.itemCode, item);
+        if (lineNo) {
+          syncLine(lineNo, {
+            itemCode: code,
+            description: item.description || '',
+            qty: Number(linesRef.current.find((l) => l.lineNo === lineNo)?.qty) > 0
+              ? Number(linesRef.current.find((l) => l.lineNo === lineNo)?.qty)
+              : 1,
+            price: Number(item.price) || 0,
+            vatPct: Number(item.vatPct) || 0,
+            pack: item.pack != null && Number(item.pack) > 0 ? Number(item.pack) : 1,
+            warehouse: item.warehouse || '',
+          });
+          return;
+        }
         setLines((prev) => {
           const next = prev.map((l) =>
-            l.itemCode === code || (lineNo && l.lineNo === lineNo)
+            l.itemCode === code
               ? recalcLine({
                   ...l,
                   itemCode: code,
@@ -248,6 +278,9 @@ export function SalesOrderForm({
           );
           linesRef.current = next;
           return next;
+        });
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => relandActiveLinesFocus());
         });
       });
     },
