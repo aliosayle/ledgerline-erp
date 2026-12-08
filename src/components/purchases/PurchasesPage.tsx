@@ -32,7 +32,7 @@ import {
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
-import { siteLookupDisplay, siteLookupStore } from '../../lib/masterLookups';
+import { masterSelectInitialized, siteLookupDisplay, siteLookupStore } from '../../lib/masterLookups';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -711,6 +711,7 @@ export function PurchasesPage({
                 showClearButton
                 height={24}
                 stylingMode="outlined"
+                onInitialized={masterSelectInitialized}
                 onValueChanged={(e) => setField('warehouse', e.value || '')}
               />
             )}

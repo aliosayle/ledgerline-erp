@@ -57,13 +57,17 @@ export function prepareLinesFilterEditors(e: DataGridTypes.EditorPreparingEvent)
   };
 }
 
-/** Labeled dense field used across ATLAS document forms. */
+/**
+ * Labeled dense field used across ATLAS document forms.
+ * Use a div (not label): wrapping SelectBox in <label> makes the dropdown
+ * arrow open-then-close (label re-activates the field / openOnFieldClick).
+ */
 export function atlasSoField(label: string, child: ReactNode, className?: string) {
   return (
-    <label className={cn('atlas-so-field', className)}>
+    <div className={cn('atlas-so-field', className)}>
       <span className="atlas-so-label">{label}</span>
       <span className="atlas-so-control">{child}</span>
-    </label>
+    </div>
   );
 }
 

@@ -19,33 +19,12 @@ import {
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
+import {
+  masterSelectInitialized,
+  siteLookupDisplay,
+  siteLookupStore,
+} from '../../lib/masterLookups';
 import { newClientId } from '../../lib/utils';
-
-function siteLookupStore() {
-  return new CustomStore({
-    key: 'code',
-    useDefaultSearch: false,
-    byKey: async (key: string) => {
-      const code = String(key || '').trim();
-      if (!code) return { id: '', code: '', name: '' };
-      const rows = (await apiService.searchSites(code, 20)).data || [];
-      return rows.find((r) => r.code === code) || rows[0] || { id: code, code, name: code };
-    },
-    load: async (opts) => {
-      const q = String(opts.searchValue ?? '').trim();
-      return (await apiService.searchSites(q, 80)).data || [];
-    },
-  });
-}
-
-function siteDisplay(s: { code?: string; name?: string; id?: string } | string | null | undefined) {
-  if (!s) return '';
-  if (typeof s === 'string') return s;
-  const name = String(s.name || '').trim();
-  const code = String(s.code || s.id || '').trim();
-  if (name && code && name !== code) return name;
-  return name || code;
-}
 
 export type StockDocType =
   | 'stock_adjust_in'
@@ -205,11 +184,12 @@ export function StockDocumentsPage({ docType }: Props) {
                 dataSource={siteStore}
                 value={siteFrom || null}
                 valueExpr="code"
-                displayExpr={siteDisplay}
+                displayExpr={siteLookupDisplay}
                 searchEnabled
                 showClearButton
                 stylingMode="outlined"
                 height={28}
+                onInitialized={masterSelectInitialized}
                 onValueChanged={(e) => setSiteFrom(String(e.value || ''))}
               />
             </div>
@@ -220,11 +200,12 @@ export function StockDocumentsPage({ docType }: Props) {
                   dataSource={siteStore}
                   value={siteTo || null}
                   valueExpr="code"
-                  displayExpr={siteDisplay}
+                  displayExpr={siteLookupDisplay}
                   searchEnabled
                   showClearButton
                   stylingMode="outlined"
                   height={28}
+                  onInitialized={masterSelectInitialized}
                   onValueChanged={(e) => setSiteTo(String(e.value || ''))}
                 />
               </div>

@@ -39,6 +39,7 @@ import {
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
 import { JournalsPage } from '../journals/JournalsPage';
+import { masterSelectInitialized } from '../../lib/masterLookups';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
@@ -1542,6 +1543,7 @@ export function VouchersPage({
                     height={H}
                     stylingMode="outlined"
                     disabled={posted}
+                    onInitialized={masterSelectInitialized}
                     onValueChanged={(e) => setField('job', e.value || '')}
                     onCustomItemCreating={(e) => {
                       const v = String(e.text || '').trim();
@@ -1563,6 +1565,7 @@ export function VouchersPage({
                     height={H}
                     stylingMode="outlined"
                     disabled={posted}
+                    onInitialized={masterSelectInitialized}
                     onValueChanged={(e) => setField('contact', e.value || '')}
                     onCustomItemCreating={(e) => {
                       const v = String(e.text || '').trim();
@@ -1586,6 +1589,7 @@ export function VouchersPage({
                     height={H}
                     stylingMode="outlined"
                     disabled={posted}
+                    onInitialized={masterSelectInitialized}
                     onValueChanged={(e) => setField('department', e.value || '')}
                     onCustomItemCreating={(e) => {
                       const v = String(e.text || '').trim();

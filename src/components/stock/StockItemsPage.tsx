@@ -40,7 +40,11 @@ import {
 } from '../../lib/erpDataGrid';
 import { subscribeStockOp, subscribeStockOpClose } from '../../lib/stockOpBus';
 import { canUpdateEntryDate, getUserTimeWindow } from '../../lib/timeWindows';
-import { siteLookupDisplay, siteLookupStore } from '../../lib/masterLookups';
+import {
+  masterSelectInitialized,
+  siteLookupDisplay,
+  siteLookupStore,
+} from '../../lib/masterLookups';
 import { StockOpModal } from './StockOpModal';
 import type { StockDocType } from './StockDocumentsPage';
 
@@ -391,6 +395,7 @@ export function StockItemsPage() {
       searchEnabled: true,
       showClearButton: true,
       placeholder: '',
+      onInitialized: masterSelectInitialized,
     }),
     []
   );

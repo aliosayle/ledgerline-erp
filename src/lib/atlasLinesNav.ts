@@ -14,6 +14,7 @@ import type dxDataGrid from 'devextreme/ui/data_grid';
 import NumberBox from 'devextreme/ui/number_box';
 import SelectBox from 'devextreme/ui/select_box';
 import TextBox from 'devextreme/ui/text_box';
+import { stabilizeSelectDropdownOpen } from './masterLookups';
 
 export type LinesArrowOpts = {
   isPosted?: boolean;
@@ -1163,6 +1164,11 @@ export function attachLinesArrowOnEditorPreparing(
   e.editorOptions.onKeyDown = onEditorKeyDown;
 
   e.editorOptions.onInitialized = (args: any) => {
+    try {
+      stabilizeSelectDropdownOpen(args?.element);
+    } catch {
+      /* ignore */
+    }
     try {
       prevInit?.(args);
     } catch {

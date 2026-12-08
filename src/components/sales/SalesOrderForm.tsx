@@ -36,6 +36,7 @@ import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import {
   masterLookupDisplay,
   masterLookupStore,
+  masterSelectInitialized,
   siteLookupDisplay,
   siteLookupStore,
 } from '../../lib/masterLookups';
@@ -778,6 +779,7 @@ export function SalesOrderForm({
               showClearButton
               height={24}
               stylingMode="outlined"
+              onInitialized={masterSelectInitialized}
               onValueChanged={(e) => setField('contact', e.value || '')}
             />
           )}
@@ -800,6 +802,7 @@ export function SalesOrderForm({
               showClearButton
               height={24}
               stylingMode="outlined"
+              onInitialized={masterSelectInitialized}
               onValueChanged={(e) => setField('warehouse', e.value || '')}
             />
           )}
@@ -814,6 +817,7 @@ export function SalesOrderForm({
               showClearButton
               height={24}
               stylingMode="outlined"
+              onInitialized={masterSelectInitialized}
               onValueChanged={(e) => setField('job', e.value || '')}
             />
           )}
@@ -884,6 +888,7 @@ export function SalesOrderForm({
               showClearButton
               height={24}
               stylingMode="outlined"
+              onInitialized={masterSelectInitialized}
               onValueChanged={(e) => setField('department', e.value || '')}
             />
           )}

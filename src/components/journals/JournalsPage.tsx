@@ -52,6 +52,7 @@ import {
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
 import { showAtlasConfirm } from '../../lib/atlasConfirm';
+import { masterSelectInitialized } from '../../lib/masterLookups';
 import { setTabCloseGuard } from '../../lib/tabCloseGuard';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
@@ -1502,6 +1503,7 @@ export function JournalsPage({
                     readOnly={editorsLocked}
                     stylingMode="outlined"
                     height={H}
+                    onInitialized={masterSelectInitialized}
                     onValueChanged={(e) => setField('job', e.value || '')}
                   />
                 )

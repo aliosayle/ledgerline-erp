@@ -7,7 +7,6 @@ import { NumberBox } from 'devextreme-react/number-box';
 import { SelectBox } from 'devextreme-react/select-box';
 import { TextBox } from 'devextreme-react/text-box';
 import { toast } from 'sonner';
-import CustomStore from 'devextreme/data/custom_store';
 import { X } from 'lucide-react';
 import apiService from '../../services/apiService';
 import type { StockItem } from '../../types';
@@ -21,6 +20,12 @@ import {
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
+import {
+  masterLookupStore,
+  masterSelectInitialized,
+  siteLookupDisplay,
+  siteLookupStore,
+} from '../../lib/masterLookups';
 import { setStockOpCloseGuard } from '../../lib/stockOpBus';
 import { cn, newClientId } from '../../lib/utils';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
@@ -32,47 +37,7 @@ import {
 } from '../../lib/timeWindows';
 import type { StockDocType } from './StockDocumentsPage';
 
-type SiteOpt = { id: string; code: string; name: string };
 type LookupOpt = { id: string; name: string };
-
-function masterLookupStore(kind: 'jobs' | 'contacts' | 'departments') {
-  return new CustomStore({
-    key: 'id',
-    useDefaultSearch: false,
-    byKey: async (key: string) => ({ id: String(key), name: String(key) }),
-    load: async (opts) => {
-      const q = String(opts.searchValue ?? '').trim();
-      return (await apiService.getLookups(kind, q || undefined)).data || [];
-    },
-  });
-}
-
-function siteLookupStore() {
-  return new CustomStore({
-    key: 'code',
-    useDefaultSearch: false,
-    byKey: async (key: string) => {
-      const code = String(key || '').trim();
-      if (!code) return { id: '', code: '', name: '' };
-      const rows = (await apiService.searchSites(code, 20)).data || [];
-      const hit = rows.find((r) => r.code === code) || rows[0];
-      return hit || { id: code, code, name: code };
-    },
-    load: async (opts) => {
-      const q = String(opts.searchValue ?? '').trim();
-      return (await apiService.searchSites(q, 80)).data || [];
-    },
-  });
-}
-
-function siteDisplay(s: SiteOpt | string | null | undefined) {
-  if (!s) return '';
-  if (typeof s === 'string') return s;
-  const name = String(s.name || '').trim();
-  const code = String(s.code || s.id || '').trim();
-  if (name && code && name !== code) return name;
-  return name || code;
-}
 
 const LABELS: Record<StockDocType, string> = {
   stock_adjust_in: 'Adjust In',
@@ -231,11 +196,12 @@ function Field({
   children: React.ReactNode;
   className?: string;
 }) {
+  // div not label — SelectBox arrow inside <label> open-then-closes (double activate).
   return (
-    <label className={cn('flex min-w-0 items-center gap-1.5 text-[11px] text-slate-600', className)}>
+    <div className={cn('flex min-w-0 items-center gap-1.5 text-[11px] text-slate-600', className)}>
       <span className="w-[72px] shrink-0 text-right font-medium leading-none text-slate-500">{label}</span>
       <div className="min-w-0 flex-1 [&_.dx-texteditor]:w-full [&_.dx-texteditor]:max-w-none">{children}</div>
-    </label>
+    </div>
   );
 }
 
@@ -770,6 +736,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
+                onInitialized={masterSelectInitialized}
                 onValueChanged={(e) => setH('job', String(e.value || ''))}
               />
             </Field>
@@ -785,6 +752,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
+                onInitialized={masterSelectInitialized}
                 onValueChanged={(e) => setH('department', String(e.value || ''))}
               />
             </Field>
@@ -812,6 +780,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
+                onInitialized={masterSelectInitialized}
                 onValueChanged={(e) => setH('contact', String(e.value || ''))}
               />
             </Field>
@@ -820,7 +789,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
                 dataSource={siteStore}
                 value={header.siteFrom || null}
                 valueExpr="code"
-                displayExpr={siteDisplay}
+                displayExpr={siteLookupDisplay}
                 searchEnabled
                 searchTimeout={200}
                 showClearButton
@@ -828,6 +797,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
                 height={editorH}
                 stylingMode="outlined"
                 placeholder="Select site…"
+                onInitialized={masterSelectInitialized}
                 onValueChanged={(e) => setH('siteFrom', String(e.value || ''))}
               />
             </Field>
@@ -837,7 +807,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
                   dataSource={siteStore}
                   value={siteTo || null}
                   valueExpr="code"
-                  displayExpr={siteDisplay}
+                  displayExpr={siteLookupDisplay}
                   searchEnabled
                   searchTimeout={200}
                   showClearButton
@@ -845,6 +815,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
                   height={editorH}
                   stylingMode="outlined"
                   placeholder="Select site…"
+                  onInitialized={masterSelectInitialized}
                   onValueChanged={(e) => setSiteTo(String(e.value || ''))}
                 />
               </Field>

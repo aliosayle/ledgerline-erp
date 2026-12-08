@@ -34,7 +34,11 @@ import { cn } from '../../lib/utils';
 import { useActiveAccount } from '../../contexts/ActiveAccountContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
-import { masterLookupDisplay, masterLookupStore } from '../../lib/masterLookups';
+import {
+  masterLookupDisplay,
+  masterLookupStore,
+  masterSelectInitialized,
+} from '../../lib/masterLookups';
 
 type AccountsView = 'accounts' | 'movements';
 
@@ -584,6 +588,7 @@ export function AccountsPage() {
       searchEnabled: true,
       showClearButton: true,
       placeholder: '',
+      onInitialized: masterSelectInitialized,
     }),
     [jobStore]
   );
@@ -596,6 +601,7 @@ export function AccountsPage() {
       searchEnabled: true,
       showClearButton: true,
       placeholder: '',
+      onInitialized: masterSelectInitialized,
     }),
     [departStore]
   );
@@ -609,6 +615,7 @@ export function AccountsPage() {
       searchExpr: ['id', 'name'],
       showClearButton: true,
       placeholder: '',
+      onInitialized: masterSelectInitialized,
       onFocusIn: () => {
         void loadContactMasters();
       },
