@@ -105,7 +105,7 @@ function lineTotals(line: SalesOrderLineInput) {
   const qty = n(line.qty);
   const frac = n(line.frac);
   const pack = n(line.pack, 1) || 1;
-  const price = n(line.price);
+  let price = n(line.price); // net unit (after discount) when discount applied
   let d1 = n(line.discountPct);
   const d2Legacy = n(line.discount2Pct);
   // UI dropped %2 — fold legacy compound into a single Disc%.
@@ -116,22 +116,40 @@ function lineTotals(line: SalesOrderLineInput) {
   const totalQty = line.totalQty != null ? n(line.totalQty) : qty * pack + frac;
   const modeRaw = String((line as any).discountInputMode || '').toLowerCase();
   const mode: 'percent' | 'amount' = modeRaw === 'amount' ? 'amount' : 'percent';
-  // discountAmt is UNIT discount off item price (not line-total).
+  let onPrice =
+    line.onPrice != null && Number.isFinite(Number(line.onPrice)) ? n(line.onPrice) : null;
+  // discountAmt = UNIT discount off list (onPrice); PRICE column is net.
   let unitAmt =
     line.discountAmt != null && Number.isFinite(Number(line.discountAmt))
       ? Math.max(0, n(line.discountAmt))
-      : round4(price * (d1 / 100));
-  if (mode === 'amount') {
-    if (price > 0 && unitAmt > price) unitAmt = round4(price);
-    d1 = price > 0 ? round4((unitAmt / price) * 100) : 0;
+      : 0;
+  // Legacy: price was list + discount on top, onPrice unset.
+  if ((d1 > 0 || unitAmt > 0) && (onPrice == null || onPrice <= 0)) {
+    onPrice = price;
+    if (mode === 'amount') {
+      if (unitAmt > onPrice) unitAmt = round4(onPrice);
+      d1 = onPrice > 0 ? round4((unitAmt / onPrice) * 100) : 0;
+      price = round4(Math.max(0, onPrice - unitAmt));
+    } else {
+      unitAmt = round4(onPrice * (d1 / 100));
+      price = round4(onPrice * (1 - d1 / 100));
+    }
+  } else if (onPrice != null && onPrice > 0 && (d1 > 0 || unitAmt > 0)) {
+    if (mode === 'amount') {
+      if (unitAmt > onPrice) unitAmt = round4(onPrice);
+      d1 = onPrice > 0 ? round4((unitAmt / onPrice) * 100) : 0;
+      price = round4(Math.max(0, onPrice - unitAmt));
+    } else {
+      unitAmt = round4(onPrice * (d1 / 100));
+      price = round4(onPrice * (1 - d1 / 100));
+    }
   } else {
-    unitAmt = round4(price * (d1 / 100));
+    unitAmt = 0;
+    d1 = 0;
+    onPrice = null;
   }
-  const base =
-    mode === 'amount'
-      ? round4(Math.max(0, price - unitAmt) * totalQty)
-      : round4(price * (1 - d1 / 100) * totalQty);
-  const lineDiscountTotal = round4(Math.max(0, price * totalQty - base));
+  const base = round4(price * totalQty);
+  const lineDiscountTotal = round4(Math.max(0, unitAmt) * totalQty);
   const vatAmt = base * (vatPct / 100);
   const lineTotal = line.lineTotal != null ? n(line.lineTotal) : base + vatAmt;
   return {
@@ -139,6 +157,7 @@ function lineTotals(line: SalesOrderLineInput) {
     frac,
     pack,
     price,
+    onPrice,
     d1,
     d2: 0,
     vatPct,
@@ -523,7 +542,7 @@ async function replaceLines(orderId: string, lines: SalesOrderLineInput[]) {
         t.vatPct,
         t.lineTotal,
         line.warehouse || null,
-        line.onPrice != null ? n(line.onPrice) : null,
+        t.onPrice != null ? n(t.onPrice) : null,
         line.extraNote || null,
         line.sortOrder ?? i,
       ]

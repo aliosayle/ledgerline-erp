@@ -79,14 +79,18 @@ try {
   apiOk =
     Number(line?.discountAmt) === 5 &&
     String(line?.discountInputMode) === 'amount' &&
+    Math.abs(Number(line?.price) - 95) < 0.0001 &&
+    Math.abs(Number(line?.onPrice) - 100) < 0.0001 &&
     Math.abs(Number(line?.lineTotal) - 190) < 0.0001;
   apiDetail = {
     id,
     discountAmt: line?.discountAmt,
     discountPct: line?.discountPct,
     discountInputMode: line?.discountInputMode,
+    price: line?.price,
+    onPrice: line?.onPrice,
     lineTotal: line?.lineTotal,
-    expect: { discountAmt: 5, mode: 'amount', lineTotal: 190 },
+    expect: { discountAmt: 5, mode: 'amount', price: 95, onPrice: 100, lineTotal: 190 },
   };
   await json(`${API}/sales-orders/${id}`, { method: 'DELETE', headers: auth }).catch(() => {});
   console.log((apiOk ? 'PASS' : 'FAIL') + '  api_persist_amt5', apiDetail);

@@ -31,33 +31,51 @@ function lineTotals(line: any) {
   const qty = n(line.qty);
   const frac = n(line.frac);
   const pack = n(line.pack, 1) || 1;
-  const price = n(line.price);
+  let price = n(line.price); // net unit when discount applied
   let d1 = n(line.discountPct);
   const vatPct = n(line.vatPct);
   const totalQty = line.totalQty != null ? n(line.totalQty) : qty * pack + frac;
   const modeRaw = String(line.discountInputMode || '').toLowerCase();
   const mode: 'percent' | 'amount' = modeRaw === 'amount' ? 'amount' : 'percent';
+  let onPrice =
+    line.onPrice != null && Number.isFinite(Number(line.onPrice)) ? n(line.onPrice) : null;
   let unitAmt =
     line.discountAmt != null && Number.isFinite(Number(line.discountAmt))
       ? Math.max(0, n(line.discountAmt))
-      : round4(price * (d1 / 100));
-  if (mode === 'amount') {
-    if (price > 0 && unitAmt > price) unitAmt = round4(price);
-    d1 = price > 0 ? round4((unitAmt / price) * 100) : 0;
+      : 0;
+  if ((d1 > 0 || unitAmt > 0) && (onPrice == null || onPrice <= 0)) {
+    onPrice = price;
+    if (mode === 'amount') {
+      if (unitAmt > onPrice) unitAmt = round4(onPrice);
+      d1 = onPrice > 0 ? round4((unitAmt / onPrice) * 100) : 0;
+      price = round4(Math.max(0, onPrice - unitAmt));
+    } else {
+      unitAmt = round4(onPrice * (d1 / 100));
+      price = round4(onPrice * (1 - d1 / 100));
+    }
+  } else if (onPrice != null && onPrice > 0 && (d1 > 0 || unitAmt > 0)) {
+    if (mode === 'amount') {
+      if (unitAmt > onPrice) unitAmt = round4(onPrice);
+      d1 = onPrice > 0 ? round4((unitAmt / onPrice) * 100) : 0;
+      price = round4(Math.max(0, onPrice - unitAmt));
+    } else {
+      unitAmt = round4(onPrice * (d1 / 100));
+      price = round4(onPrice * (1 - d1 / 100));
+    }
   } else {
-    unitAmt = round4(price * (d1 / 100));
+    unitAmt = 0;
+    d1 = 0;
+    onPrice = null;
   }
-  const base =
-    mode === 'amount'
-      ? round4(Math.max(0, price - unitAmt) * totalQty)
-      : round4(price * (1 - d1 / 100) * totalQty);
-  const lineDiscountTotal = round4(Math.max(0, price * totalQty - base));
+  const base = round4(price * totalQty);
+  const lineDiscountTotal = round4(Math.max(0, unitAmt) * totalQty);
   const vatAmt = base * (vatPct / 100);
   return {
     qty,
     frac,
     pack,
     price,
+    onPrice,
     d1,
     vatPct,
     totalQty,
@@ -118,6 +136,7 @@ function mapLine(row: any) {
     vatPct: n(row.vat_pct),
     lineTotal: n(row.line_total),
     warehouse: row.warehouse || null,
+    onPrice: row.on_price != null ? n(row.on_price) : null,
     sortOrder: Number(row.sort_order ?? 0),
   };
 }
@@ -261,6 +280,11 @@ export async function ensurePurchaseOrdersSchema() {
       `ALTER TABLE purchase_order_lines ADD COLUMN discount_input_mode VARCHAR(16) NOT NULL DEFAULT 'percent' AFTER discount_amt`
     );
   }
+  if (!lineHave.has('on_price')) {
+    await executeQuery(
+      `ALTER TABLE purchase_order_lines ADD COLUMN on_price DECIMAL(18, 6) NULL AFTER line_total`
+    );
+  }
   ensured = true;
 }
 
@@ -321,8 +345,8 @@ async function replaceLines(orderId: string, lines: any[]) {
     await executeQuery(
       `INSERT INTO purchase_order_lines
         (id, purchase_order_id, line_no, item_code, description, qty, frac, pack, price,
-         discount_pct, discount_amt, discount_input_mode, total_qty, vat_pct, line_total, warehouse, sort_order)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         discount_pct, discount_amt, discount_input_mode, total_qty, vat_pct, line_total, on_price, warehouse, sort_order)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         line.id || uuidv4(),
         orderId,
@@ -339,6 +363,7 @@ async function replaceLines(orderId: string, lines: any[]) {
         t.totalQty,
         t.vatPct,
         t.lineTotal,
+        t.onPrice != null ? n(t.onPrice) : null,
         line.warehouse || null,
         line.sortOrder ?? i,
       ]

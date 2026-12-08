@@ -863,7 +863,21 @@ export function PurchasesPage({
             <Column dataField="qty" caption="QTY" dataType="number" width={64} />
             <Column dataField="frac" caption="FRAC" dataType="number" width={56} />
             <Column dataField="pack" caption="PACK" dataType="number" width={56} />
-            <Column dataField="price" caption="PRICE" dataType="number" width={78} format="#,##0.00##" />
+            <Column
+              dataField="price"
+              caption="PRICE"
+              dataType="number"
+              width={78}
+              format="#,##0.00##"
+              setCellValue={(rowData, value, currentRowData) => {
+                const merged = {
+                  ...currentRowData,
+                  ...rowData,
+                  price: Number(value) || 0,
+                };
+                Object.assign(rowData, syncLineDiscount(merged, 'price'));
+              }}
+            />
             <Column
               dataField="discountPct"
               caption="Disc%"

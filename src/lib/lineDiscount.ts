@@ -1,4 +1,12 @@
-/** Line Disc% ↔ unit Disc Amt sync — discount applies to item price, then × qty. */
+/**
+ * Line Disc% ↔ Disc Amt — discount applies to item (list) price before VAT.
+ *
+ * PRICE column stores the **net unit price** (after discount).
+ * `onPrice` stores the list/gross unit price used as the discount basis.
+ * Disc% / Disc Amt stay exact for the side the user typed (no 4.999 churn).
+ *
+ * VAT / TOTAL: netPrice × totalQty × (1 + vat%).
+ */
 
 export type DiscountInputMode = 'percent' | 'amount';
 
@@ -6,15 +14,17 @@ export type LineDiscountFields = {
   qty?: number;
   frac?: number;
   pack?: number;
+  /** Net unit price (after discount) — shown in PRICE column. */
   price?: number;
+  /**
+   * List/gross unit price before discount. When null and discount is 0,
+   * `price` is the list price. Set when a discount is applied.
+   */
+  onPrice?: number | null;
   discountPct?: number;
   /** Legacy second % — folded into Disc% then cleared. */
   discount2Pct?: number;
-  /**
-   * Unit discount amount (off item price), not line-total discount.
-   * lineBase = (price - discountAmt) * totalQty  when mode=amount
-   *         = price * (1 - pct/100) * totalQty   when mode=percent
-   */
+  /** Unit discount amount off list price; exact when discountInputMode=amount. */
   discountAmt?: number;
   /** Which field the user last edited — keeps that value exact across recalc. */
   discountInputMode?: DiscountInputMode | null;
@@ -36,20 +46,28 @@ export function lineGrossQtyPrice(line: LineDiscountFields) {
   return { totalQty, price, gross: totalQty * price };
 }
 
+function listUnitPrice(line: LineDiscountFields): number {
+  const on = line.onPrice;
+  if (on != null && Number.isFinite(Number(on)) && Number(on) > 0) {
+    return Number(on);
+  }
+  return Number(line.price) || 0;
+}
+
 /**
- * Keep Disc% and unit Disc Amt in sync without float churn on the user-entered side.
- * - edited `discountPct` → mode=percent; keep % exact; unitAmt = round4(price × % / 100)
- * - edited `discountAmt` → mode=amount; keep unit amt exact; % = display-only from price
- * - otherwise → honor `discountInputMode` (default percent); refresh the derived side
- * Legacy `discount2Pct` is folded into a single equivalent % once.
- *
- * Totals: unitNet = price after discount; lineBase = unitNet × totalQty (= price×(1-d)×qty).
+ * Sync Disc% / Disc Amt / PRICE (net) / onPrice (list).
+ * - edited `discountPct` → mode=percent; keep % exact; update Disc Amt + PRICE
+ * - edited `discountAmt` → mode=amount; keep unit amt exact; update Disc% + PRICE
+ * - edited `price` → net PRICE typed; if list (onPrice) exists, back-fill amount mode
+ * - otherwise → honor mode; refresh derived side; PRICE stays net
  */
 export function syncLineDiscount<T extends LineDiscountFields>(
   line: T,
-  edited: 'discountPct' | 'discountAmt' | null = null
+  edited: 'discountPct' | 'discountAmt' | 'price' | null = null
 ): T & {
   totalQty: number;
+  price: number;
+  onPrice: number | null;
   discountPct: number;
   discount2Pct: number;
   discountAmt: number;
@@ -58,7 +76,7 @@ export function syncLineDiscount<T extends LineDiscountFields>(
   lineDiscountTotal: number;
   lineTotal: number;
 } {
-  const { totalQty, price } = lineGrossQtyPrice(line);
+  const { totalQty } = lineGrossQtyPrice(line);
   let pct = Number(line.discountPct) || 0;
   const d2 = Number(line.discount2Pct) || 0;
 
@@ -75,43 +93,102 @@ export function syncLineDiscount<T extends LineDiscountFields>(
   let unitAmt = Number(line.discountAmt);
   if (!Number.isFinite(unitAmt)) unitAmt = 0;
 
-  if (edited === 'discountAmt') {
+  let list = listUnitPrice(line);
+  let net = Number(line.price) || 0;
+
+  // Legacy rows: price was list, discount applied on top, onPrice unset.
+  // Migrate once so PRICE becomes net without changing totals.
+  // Use folded `pct` (not line.discountPct) so legacy %2 fold is preserved.
+  if (
+    edited == null &&
+    (line.onPrice == null || !Number.isFinite(Number(line.onPrice))) &&
+    (pct > 0 || unitAmt > 0) &&
+    list > 0
+  ) {
+    // `price` currently = list; compute net from discount.
+    if (mode === 'amount') {
+      unitAmt = Math.max(0, unitAmt);
+      if (unitAmt > list) unitAmt = round4(list);
+      pct = list > 0 ? round4((unitAmt / list) * 100) : 0;
+      net = round4(Math.max(0, list - unitAmt));
+    } else {
+      unitAmt = round4(list * (pct / 100));
+      net = round4(list * (1 - pct / 100));
+    }
+  } else if (edited === 'discountAmt') {
     mode = 'amount';
+    // Basis for a new/changed discount is existing list, else current PRICE (still list).
+    list =
+      line.onPrice != null && Number.isFinite(Number(line.onPrice)) && Number(line.onPrice) > 0
+        ? Number(line.onPrice)
+        : Number(line.price) || 0;
     unitAmt = Math.max(0, Number(line.discountAmt) || 0);
-    pct = price > 0 ? round4((unitAmt / price) * 100) : 0;
+    if (list > 0 && unitAmt > list) unitAmt = round4(list);
+    pct = list > 0 ? round4((unitAmt / list) * 100) : 0;
+    net = round4(Math.max(0, list - unitAmt));
   } else if (edited === 'discountPct') {
     mode = 'percent';
+    list =
+      line.onPrice != null && Number.isFinite(Number(line.onPrice)) && Number(line.onPrice) > 0
+        ? Number(line.onPrice)
+        : Number(line.price) || 0;
     pct = Number(line.discountPct) || 0;
-    unitAmt = round4(price * (pct / 100));
+    if (pct < 0) pct = 0;
+    unitAmt = round4(list * (pct / 100));
+    net = round4(list * (1 - pct / 100));
+  } else if (edited === 'price') {
+    net = Math.max(0, Number(line.price) || 0);
+    if (line.onPrice != null && Number.isFinite(Number(line.onPrice)) && Number(line.onPrice) > 0) {
+      list = Number(line.onPrice);
+      if (net > list) {
+        // Net above list → treat as new list, clear discount.
+        list = net;
+        unitAmt = 0;
+        pct = 0;
+        mode = 'percent';
+      } else {
+        // Keep list; exact unit discount from PRICE edit.
+        mode = 'amount';
+        unitAmt = round4(Math.max(0, list - net));
+        pct = list > 0 ? round4((unitAmt / list) * 100) : 0;
+      }
+    } else {
+      list = net;
+      unitAmt = 0;
+      pct = 0;
+      mode = 'percent';
+    }
   } else if (mode === 'amount') {
+    list = listUnitPrice(line);
     unitAmt = Math.max(0, Number(line.discountAmt) || 0);
-    pct = price > 0 ? round4((unitAmt / price) * 100) : 0;
+    if (list > 0 && unitAmt > list) unitAmt = round4(list);
+    pct = list > 0 ? round4((unitAmt / list) * 100) : 0;
+    net = round4(Math.max(0, list - unitAmt));
   } else {
-    // percent mode, including after legacy %2 fold — keep `pct` as-is
-    unitAmt = round4(price * (pct / 100));
+    list = listUnitPrice(line);
+    // Keep folded `pct` when present.
+    unitAmt = round4(list * (pct / 100));
+    net = round4(list * (1 - pct / 100));
   }
 
   if (pct < 0) pct = 0;
   if (unitAmt < 0) unitAmt = 0;
-  if (price > 0 && unitAmt > price) {
-    unitAmt = round4(price);
-    pct = 100;
-  }
 
-  // Apply discount to unit price, then × qty (Ali: price*(1-d)*qty).
-  // Prefer exact arithmetic from the authoritative side for the line base.
-  const lineBase =
-    mode === 'amount'
-      ? round4(Math.max(0, price - unitAmt) * totalQty)
-      : round4(price * (1 - pct / 100) * totalQty);
-  const lineDiscountTotal = round4(Math.max(0, price * totalQty - lineBase));
+  const hasDisc = unitAmt > 0 || pct > 0;
+  const onPrice = hasDisc ? round4(list) : null;
+  const priceOut = round4(Math.max(0, hasDisc ? net : Number(line.price) || net));
 
+  // PRICE is net when discounted; totals from net unit × qty (discount before VAT).
+  const lineBase = round4(priceOut * totalQty);
+  const lineDiscountTotal = round4(Math.max(0, (onPrice ?? priceOut) - priceOut) * totalQty);
   const vatPct = Number(line.vatPct) || 0;
   const lineTotal = round4(lineBase + lineBase * (vatPct / 100));
 
   return {
     ...line,
     totalQty,
+    price: priceOut,
+    onPrice,
     discountPct: pct,
     discount2Pct: 0,
     discountAmt: unitAmt,
