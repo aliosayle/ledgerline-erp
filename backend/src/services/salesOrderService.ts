@@ -626,12 +626,8 @@ export async function createSalesOrder(data: SalesOrderWrite, createdBy?: string
 async function reversePostedSalesEffects(
   existing: NonNullable<Awaited<ReturnType<typeof getSalesOrderById>>>
 ) {
-  if ((existing as any).sourceId) {
-    throw Object.assign(
-      new Error('Imported Minerva sales documents are history-only and cannot be edited'),
-      { status: 400 }
-    );
-  }
+  // Imported Minerva docs keep source_id for trace but are locally editable
+  // via reverse + repost (same path as ATLAS-authored docs).
   const docType = (existing.docType || 'sales_order') as SalesDocType;
   const aggregates = await executeQuery<{
     item_code: string;

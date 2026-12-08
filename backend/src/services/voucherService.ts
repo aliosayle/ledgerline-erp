@@ -575,12 +575,8 @@ export async function createVoucher(data: any, createdBy?: string | null) {
 async function reversePostedVoucherEffects(
   existing: NonNullable<Awaited<ReturnType<typeof getVoucherById>>>
 ) {
-  if ((existing as any).sourceId) {
-    throw Object.assign(
-      new Error('Imported Minerva vouchers are history-only and cannot be edited'),
-      { status: 400 }
-    );
-  }
+  // Imported Minerva vouchers keep source_id for trace but are locally editable
+  // via reverse + repost (same path as ATLAS-authored vouchers).
   const journalId = Number(existing.postedJournalId);
   if (!Number.isFinite(journalId) || journalId <= 0) {
     throw Object.assign(new Error('Posted voucher has no linked statement id'), { status: 400 });

@@ -1,4 +1,4 @@
-"""Statement Edit: posted ATLAS SI reverse+repost unlocks; Minerva stays locked."""
+"""Statement Edit: posted SI (ATLAS + Minerva-imported) reverse+repost unlocks."""
 from __future__ import annotations
 
 import json
@@ -104,29 +104,77 @@ def main():
     # original -1, reverse +1, then post qty 2 → -2 => net -2 from qty0
     assert qty2 == qty0 - 2, (qty0, qty1, qty2)
 
-    # Minerva-imported SI (source_id) should stay locked if we can find one
-    st, list_si = req("GET", "/sales-orders?docType=sales_invoice&limit=50", token=token)
+    # Minerva-imported SI keeps source_id for trace but must be locally editable
+    st, list_si = req("GET", "/sales-orders?docType=sales_invoice&limit=80", token=token)
     minerva = next(
         (
             o
             for o in (list_si.get("data") or [])
-            if o.get("sourceId") or (o.get("docNo") or "").endswith("CC")
+            if o.get("sourceId") and (o.get("lines") or [])
         ),
         None,
     )
-    if minerva and minerva.get("sourceId"):
-        st, bad = req(
-            "PUT",
-            f"/sales-orders/{minerva['id']}",
-            {"note": "should-fail", "lines": minerva.get("lines") or []},
-            token=token,
+    if not minerva:
+        # Fallback: fetch by known filled source_id from DB-backed list
+        minerva = next(
+            (o for o in (list_si.get("data") or []) if o.get("sourceId")),
+            None,
         )
-        assert st == 400, bad
-        print("minerva locked ok", minerva.get("docNo"))
-    else:
-        print("minerva sample skipped (no sourceId in list)")
+    assert minerva and minerva.get("sourceId"), "need imported SI with source_id"
+    mid_id = minerva["id"]
+    st, full = req("GET", f"/sales-orders/{mid_id}", token=token)
+    assert st == 200, full
+    doc = full.get("data") or {}
+    lines = doc.get("lines") or []
+    assert lines, f"imported SI must have product lines: {doc.get('docNo')}"
+    print(
+        "imported sample",
+        doc.get("docNo"),
+        "source_id",
+        doc.get("sourceId"),
+        "lines",
+        len(lines),
+    )
 
-    print("FLOW_OK stmt-edit unlock SI reverse+repost")
+    # Edit note on imported posted doc → reverse to draft, keep source_id
+    note2 = f"local-edit-{(doc.get('note') or '')[-20:]}".strip()[:200]
+    put_body = {
+        "docType": doc.get("docType") or "sales_invoice",
+        "customerAccountId": doc.get("customerAccountId"),
+        "orderDate": doc.get("orderDate"),
+        "note": note2,
+        "lines": [
+            {
+                "itemCode": ln.get("itemCode"),
+                "description": ln.get("description"),
+                "qty": ln.get("qty"),
+                "frac": ln.get("frac"),
+                "pack": ln.get("pack") or 1,
+                "price": ln.get("price"),
+                "discountPct": ln.get("discountPct"),
+                "vatPct": ln.get("vatPct"),
+                "warehouse": ln.get("warehouse"),
+            }
+            for ln in lines
+            if ln.get("itemCode")
+        ],
+    }
+    st, edited = req("PUT", f"/sales-orders/{mid_id}", put_body, token=token)
+    assert st == 200, edited
+    e = edited.get("data") or {}
+    assert e.get("sourceId") == doc.get("sourceId"), "source_id must remain for trace"
+    assert not e.get("postedJournalId"), f"expected draft after reverse: {e}"
+    print("imported editable ok → draft", e.get("status"), "source_id kept", e.get("sourceId"))
+
+    # Repost so statement stays linked
+    st, again = req("POST", f"/sales-orders/{mid_id}/post", token=token)
+    assert st == 200, again
+    a = again.get("data") or {}
+    assert a.get("postedJournalId"), a
+    assert a.get("sourceId") == doc.get("sourceId"), a
+    print("imported reposted", a.get("postedJournalId"))
+
+    print("FLOW_OK stmt-edit unlock SI reverse+repost (ATLAS + Minerva-imported)")
 
 
 if __name__ == "__main__":

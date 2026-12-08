@@ -400,11 +400,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
             onCloseRef.current();
             return;
           }
-          if (doc.sourceId) {
-            toast.error('Imported Minerva documents are history-only and cannot be edited');
-            onCloseRef.current();
-            return;
-          }
+          // source_id kept for Minerva trace; imported stock docs are locally editable.
           if (!(doc.lines || []).length) {
             toast.error('Document has no lines to edit');
             onCloseRef.current();

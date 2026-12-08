@@ -1478,13 +1478,411 @@ def run_movements(dry_run: bool, since_id: int | None, state: dict[str, Any], li
         return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
 
 
+# ─── doc lines (ITEMS → sales/purchase lines) ───────────────────────────────
+
+# Minerva trade / commitment FTYPEs that carry product lines
+FTYPE_TRADE_LINES = (1, 2, 3, 4, 12, 13)
+
+
+def _item_num(v: Any, default: float = 0.0) -> float:
+    n = num(v, default)
+    return float(default if n is None else n)
+
+
+def _amounts_from_item_rows(lines: list[dict[str, Any]]) -> tuple[float, float, float, float]:
+    subtotal = Decimal("0")
+    vat_amt = Decimal("0")
+    discount = Decimal("0")
+    for ln in lines:
+        nov = ln.get("NOVTOTAL")
+        tot = ln.get("TOTAL")
+        if nov is not None and str(nov).strip() != "":
+            subtotal += Decimal(str(_item_num(nov)))
+        else:
+            subtotal += Decimal(str(_item_num(tot)))
+        vat_amt += Decimal(str(_item_num(ln.get("VATAMOUNT"))))
+        discount += Decimal(str(_item_num(ln.get("DISCOUNT"))))
+    net = subtotal + vat_amt
+    return float(subtotal), float(vat_amt), float(discount), float(net)
+
+
+def _insert_sales_item_lines(cur, atlas_id: str, lines: list[dict[str, Any]]) -> int:
+    cur.execute("DELETE FROM sales_order_lines WHERE sales_order_id=%s", (atlas_id,))
+    n = 0
+    for i, ln in enumerate(lines, start=1):
+        item = s(ln.get("ITEM"))
+        if not item or item.lower() in ("item", "code", "article"):
+            continue
+        qty = _item_num(ln.get("QTY"))
+        frac = _item_num(ln.get("FRAC"))
+        pack = _item_num(ln.get("PACK"), 1.0) or 1.0
+        price = _item_num(ln.get("PRICE"))
+        disc = _item_num(ln.get("DISCOUNT"))
+        vatpct = _item_num(ln.get("VAT"))
+        allqty = ln.get("ALLQTY")
+        total_qty = (
+            _item_num(allqty) if allqty is not None and str(allqty).strip() != "" else qty * pack + frac
+        )
+        tot = ln.get("TOTAL")
+        line_total = (
+            _item_num(tot) if tot is not None and str(tot).strip() != "" else total_qty * price
+        )
+        cur.execute(
+            """
+            INSERT INTO sales_order_lines (
+              id, sales_order_id, line_no, item_code, description, qty, frac, pack, price,
+              discount_pct, discount2_pct, total_qty, vat_pct, line_total, sort_order, source_id
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,%s,%s,%s,%s,%s)
+            """,
+            (
+                str(uuid.uuid4()),
+                atlas_id,
+                i,
+                item[:64],
+                nz(ln.get("EXTRANOTE"), 500),
+                qty,
+                frac,
+                pack,
+                price,
+                disc,
+                total_qty,
+                vatpct,
+                line_total,
+                i,
+                nz(ln.get("ID"), 64),
+            ),
+        )
+        n += 1
+    return n
+
+
+def _insert_purchase_item_lines(cur, atlas_id: str, lines: list[dict[str, Any]]) -> int:
+    cur.execute("DELETE FROM purchase_order_lines WHERE purchase_order_id=%s", (atlas_id,))
+    n = 0
+    for i, ln in enumerate(lines, start=1):
+        item = s(ln.get("ITEM"))
+        if not item or item.lower() in ("item", "code", "article"):
+            continue
+        qty = _item_num(ln.get("QTY"))
+        frac = _item_num(ln.get("FRAC"))
+        pack = _item_num(ln.get("PACK"), 1.0) or 1.0
+        price = _item_num(ln.get("PRICE"))
+        disc = _item_num(ln.get("DISCOUNT"))
+        vatpct = _item_num(ln.get("VAT"))
+        allqty = ln.get("ALLQTY")
+        total_qty = (
+            _item_num(allqty) if allqty is not None and str(allqty).strip() != "" else qty * pack + frac
+        )
+        tot = ln.get("TOTAL")
+        line_total = (
+            _item_num(tot) if tot is not None and str(tot).strip() != "" else total_qty * price
+        )
+        cur.execute(
+            """
+            INSERT INTO purchase_order_lines (
+              id, purchase_order_id, line_no, item_code, description, qty, frac, pack, price,
+              discount_pct, total_qty, vat_pct, line_total, sort_order, source_id
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            """,
+            (
+                str(uuid.uuid4()),
+                atlas_id,
+                i,
+                item[:64],
+                nz(ln.get("EXTRANOTE"), 500),
+                qty,
+                frac,
+                pack,
+                price,
+                disc,
+                total_qty,
+                vatpct,
+                line_total,
+                i,
+                nz(ln.get("ID"), 64),
+            ),
+        )
+        n += 1
+    return n
+
+
+def _apply_item_lines(
+    cur,
+    *,
+    family: str,
+    atlas_id: str,
+    lines: list[dict[str, Any]],
+) -> tuple[int, tuple[float, float, float, float]]:
+    if family == "sales":
+        n = _insert_sales_item_lines(cur, atlas_id, lines)
+        amounts = _amounts_from_item_rows(lines)
+        cur.execute(
+            """
+            UPDATE sales_orders
+            SET subtotal=%s, vat_amt=%s, discount_amt=%s, tax_amt=0, net_amt=%s
+            WHERE id=%s
+            """,
+            (*amounts, atlas_id),
+        )
+    else:
+        n = _insert_purchase_item_lines(cur, atlas_id, lines)
+        amounts = _amounts_from_item_rows(lines)
+        cur.execute(
+            """
+            UPDATE purchase_orders
+            SET subtotal=%s, vat_amt=%s, discount_amt=%s, tax_amt=0, net_amt=%s
+            WHERE id=%s
+            """,
+            (*amounts, atlas_id),
+        )
+    return n, amounts
+
+
+def _fetch_items_for_mids(
+    ibc, mids: list[str], ftypes: tuple[int, ...] = FTYPE_TRADE_LINES
+) -> dict[str, list[dict[str, Any]]]:
+    """Fetch ITEMS rows for a list of MIDs (INVOICE.ID / SACCOUNT.TRANSNO)."""
+    out: dict[str, list[dict[str, Any]]] = {m: [] for m in mids}
+    if not mids:
+        return out
+    # InterBase parameter limit — chunk MID lists
+    chunk = 80
+    ftype_list = ",".join(str(f) for f in ftypes)
+    for i in range(0, len(mids), chunk):
+        part = mids[i : i + chunk]
+        placeholders = ",".join("?" for _ in part)
+        ibc.execute(
+            f"""
+            SELECT MID, FTYPE, ITEM, QTY, FRAC, PACK, PRICE, DISCOUNT, VAT,
+                   ALLQTY, TOTAL, NOVTOTAL, VATAMOUNT, EXTRANOTE, ID
+            FROM ITEMS
+            WHERE FTYPE IN ({ftype_list}) AND MID IN ({placeholders})
+            """,
+            tuple(part),
+        )
+        cols = [d[0].upper() for d in ibc.description]
+        while True:
+            rows = ibc.fetchmany(BATCH)
+            if not rows:
+                break
+            for r in rows:
+                row = dict(zip(cols, r))
+                mid = s(row.get("MID"))
+                if mid in out:
+                    out[mid].append(row)
+    return out
+
+
+def run_doc_lines(dry_run: bool, limit: int | None) -> SliceResult:
+    """Backfill Minerva ITEMS into ATLAS sales/purchase lines for headers missing lines.
+
+    Keeps source_id for trace. Only fills docs that currently have zero lines
+    (never overwrites ATLAS-authored line sets). Also imports draft FO/OR
+    (FTYPE 12/13) commitments when present in Minerva and absent in ATLAS.
+    """
+    t0 = time.time()
+    name = "doc_lines"
+    try:
+        cn = atlas_connect()
+        cur = cn.cursor()
+
+        need: dict[str, tuple[str, str]] = {}  # source_id -> (atlas_id, family)
+        cur.execute(
+            """
+            SELECT so.id, so.source_id
+            FROM sales_orders so
+            WHERE so.source_id IS NOT NULL AND so.source_id <> ''
+              AND NOT EXISTS (
+                SELECT 1 FROM sales_order_lines l WHERE l.sales_order_id = so.id
+              )
+            """
+        )
+        for atlas_id, src in cur.fetchall():
+            need[str(src)] = (str(atlas_id), "sales")
+        cur.execute(
+            """
+            SELECT po.id, po.source_id
+            FROM purchase_orders po
+            WHERE po.source_id IS NOT NULL AND po.source_id <> ''
+              AND NOT EXISTS (
+                SELECT 1 FROM purchase_order_lines l WHERE l.purchase_order_id = po.id
+              )
+            """
+        )
+        for atlas_id, src in cur.fetchall():
+            need[str(src)] = (str(atlas_id), "purchase")
+
+        if limit:
+            # Deterministic sample for smoke: first N by source_id
+            keys = sorted(need.keys())[:limit]
+            need = {k: need[k] for k in keys}
+
+        log(f"[{name}] headers missing lines: {len(need)}")
+        stats = {
+            "headers_need": len(need),
+            "docs_filled": 0,
+            "lines_inserted": 0,
+            "skipped_no_items": 0,
+            "commitment_insert": 0,
+            "dry_run": dry_run,
+        }
+        if not need and not dry_run:
+            # Still try commitments below
+            pass
+
+        ib = connect_readonly(timeout=600)
+        ibc = ib.cursor()
+
+        # Fill existing headers in MID chunks
+        mids = list(need.keys())
+        filled = 0
+        for i in range(0, len(mids), 200):
+            chunk_mids = mids[i : i + 200]
+            items_map = _fetch_items_for_mids(ibc, chunk_mids)
+            for mid in chunk_mids:
+                lines = items_map.get(mid) or []
+                if not lines:
+                    stats["skipped_no_items"] += 1
+                    continue
+                atlas_id, family = need[mid]
+                if dry_run:
+                    stats["docs_filled"] += 1
+                    stats["lines_inserted"] += len(lines)
+                    continue
+                n, _ = _apply_item_lines(cur, family=family, atlas_id=atlas_id, lines=lines)
+                stats["docs_filled"] += 1
+                stats["lines_inserted"] += n
+                filled += 1
+                if filled % 200 == 0:
+                    cn.commit()
+                    log(f"[{name}] filled {filled}/{len(mids)} docs, lines={stats['lines_inserted']}")
+            if not dry_run:
+                cn.commit()
+            log(f"[{name}] chunk {min(i + 200, len(mids))}/{len(mids)}")
+
+        # Draft FO/OR commitments (FTYPE 12/13) not already present as source_id
+        cur.execute("SELECT source_id FROM sales_orders WHERE source_id IS NOT NULL")
+        existing_src = {str(r[0]) for r in cur.fetchall()}
+        cur.execute("SELECT source_id FROM purchase_orders WHERE source_id IS NOT NULL")
+        existing_src |= {str(r[0]) for r in cur.fetchall()}
+        cur.execute("SELECT id, code FROM accounts")
+        accounts = {str(code): str(i) for i, code in cur.fetchall()}
+
+        for ftype, doc_type, family in (
+            (12, "sales_order", "sales"),
+            (13, "purchase_order", "purchase"),
+        ):
+            ibc.execute(
+                f"""
+                SELECT MID, FTYPE, ITEM, QTY, FRAC, PACK, PRICE, DISCOUNT, VAT,
+                       ALLQTY, TOTAL, NOVTOTAL, VATAMOUNT, EXTRANOTE, ID, SID, FDATE
+                FROM ITEMS WHERE FTYPE = {int(ftype)}
+                """
+            )
+            cols = [d[0].upper() for d in ibc.description]
+            groups: dict[str, list[dict[str, Any]]] = {}
+            while True:
+                rows = ibc.fetchmany(BATCH)
+                if not rows:
+                    break
+                for r in rows:
+                    row = dict(zip(cols, r))
+                    mid = s(row.get("MID"))
+                    if not mid or mid in existing_src:
+                        continue
+                    groups.setdefault(mid, []).append(row)
+                    if limit and len(groups) >= limit:
+                        break
+                if limit and len(groups) >= limit:
+                    break
+
+            for mid, lines in groups.items():
+                party = s(lines[0].get("SID"))
+                if not party or party not in accounts:
+                    continue
+                if dry_run:
+                    stats["commitment_insert"] += 1
+                    continue
+                atlas_id = str(uuid.uuid4())
+                order_date = parse_date(lines[0].get("FDATE"))
+                subtotal, vat_amt, discount_amt, net_amt = _amounts_from_item_rows(lines)
+                if family == "sales":
+                    cur.execute(
+                        """
+                        INSERT INTO sales_orders (
+                          id, doc_type, status, doc_no, order_date, due_date,
+                          customer_account_id, customer_code, note,
+                          subtotal, vat_amt, discount_amt, tax_amt, net_amt,
+                          source_id, source_ftype, created_by
+                        ) VALUES (%s,%s,'draft',%s,%s,%s,%s,%s,NULL,%s,%s,%s,0,%s,%s,%s,'minerva-sync')
+                        """,
+                        (
+                            atlas_id,
+                            doc_type,
+                            mid[-16:],
+                            order_date,
+                            order_date,
+                            accounts[party],
+                            party,
+                            subtotal,
+                            vat_amt,
+                            discount_amt,
+                            net_amt,
+                            mid,
+                            ftype,
+                        ),
+                    )
+                    _insert_sales_item_lines(cur, atlas_id, lines)
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO purchase_orders (
+                          id, doc_type, status, doc_no, order_date, due_date,
+                          supplier_account_id, supplier_code, note,
+                          subtotal, vat_amt, discount_amt, tax_amt, net_amt,
+                          source_id, source_ftype, created_by
+                        ) VALUES (%s,%s,'draft',%s,%s,%s,%s,%s,NULL,%s,%s,%s,0,%s,%s,%s,'minerva-sync')
+                        """,
+                        (
+                            atlas_id,
+                            doc_type,
+                            mid[-16:],
+                            order_date,
+                            order_date,
+                            accounts[party],
+                            party,
+                            subtotal,
+                            vat_amt,
+                            discount_amt,
+                            net_amt,
+                            mid,
+                            ftype,
+                        ),
+                    )
+                    _insert_purchase_item_lines(cur, atlas_id, lines)
+                existing_src.add(mid)
+                stats["commitment_insert"] += 1
+                stats["lines_inserted"] += len(lines)
+            if not dry_run:
+                cn.commit()
+
+        ib.close()
+        if not dry_run:
+            cn.commit()
+        cur.close()
+        cn.close()
+        return SliceResult(name=name, ok=True, stats=stats, elapsed_s=time.time() - t0)
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+
+
 # ─── docs (incremental headers from SACCOUNT window) ───────────────────────
 
 
 def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: int | None) -> SliceResult:
-    """Upsert trade/voucher/journal *headers* for TRANSNOs seen after watermark.
+    """Upsert trade/voucher/journal headers for TRANSNOs seen after watermark.
 
-    Lines / ITEMS are not fully replayed (2M+ rows). Uses source_id=TRANSNO
+    Trade docs also pull Minerva ITEMS lines (MID=TRANSNO). Uses source_id=TRANSNO
     (journals also accept JID string). Skips rows that already exist; never
     touches ATLAS docs with NULL source_id.
     """
@@ -1494,7 +1892,7 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
         cn = atlas_connect()
         cur = cn.cursor()
         wm = resolve_movements_watermark(cur, since_id, state)
-        log(f"[{name}] watermark since_id={wm} (header-only, no full ITEMS scan)")
+        log(f"[{name}] watermark since_id={wm} (headers + ITEMS lines for new trade docs)")
 
         existing: dict[str, set[str]] = {}
         for table in ("sales_orders", "purchase_orders", "vouchers", "gl_journals"):
@@ -1568,9 +1966,11 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
             "purchase_insert": 0,
             "voucher_insert": 0,
             "journal_insert": 0,
+            "lines_inserted": 0,
             "skipped_existing": 0,
             "skipped_no_date": 0,
         }
+        pending_lines: list[tuple[str, str, str]] = []  # (atlas_id, family, source_id)
 
         for tn, g in groups.items():
             atype = g["atype"]
@@ -1649,6 +2049,7 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
                     )
                     stats["purchase_insert"] += 1
                 existing[table].add(tn)
+                pending_lines.append((atlas_id, family, tn))
 
             elif atype in ATYPE_VOUCHER:
                 if tn in existing["vouchers"]:
@@ -1716,6 +2117,23 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
                 stats["journal_insert"] += 1
                 existing["gl_journals"].add(src)
 
+        # Attach ITEMS lines for newly inserted trade docs
+        if pending_lines and not dry_run:
+            ib2 = connect_readonly(timeout=300)
+            ibc2 = ib2.cursor()
+            for i in range(0, len(pending_lines), 100):
+                chunk = pending_lines[i : i + 100]
+                items_map = _fetch_items_for_mids(ibc2, [src for _, _, src in chunk])
+                for atlas_id, family, src in chunk:
+                    lines = items_map.get(src) or []
+                    if not lines:
+                        continue
+                    n, _ = _apply_item_lines(cur, family=family, atlas_id=atlas_id, lines=lines)
+                    stats["lines_inserted"] += n
+                cn.commit()
+            ib2.close()
+            log(f"[{name}] attached {stats['lines_inserted']} ITEMS lines to new trade docs")
+
         if not dry_run:
             cn.commit()
         cur.close()
@@ -1730,14 +2148,14 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
 # ─── CLI ───────────────────────────────────────────────────────────────────
 
 
-SLICES = ("masters", "stock", "stock_moves", "movements", "docs")
+SLICES = ("masters", "stock", "stock_moves", "movements", "docs", "doc_lines")
 
 
 def parse_slices(raw: str) -> list[str]:
     raw = (raw or "all").strip().lower()
     if raw in ("all", "*"):
-        # stock_moves is opt-in (large); default all keeps prior behaviour
-        return ["masters", "stock", "movements", "docs"]
+        # stock_moves is opt-in (large); doc_lines backfills ITEMS for existing headers
+        return ["masters", "stock", "movements", "docs", "doc_lines"]
     parts = [p.strip() for p in raw.split(",") if p.strip()]
     bad = [p for p in parts if p not in SLICES]
     if bad:
@@ -1752,7 +2170,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--slice",
         default="all",
-        help="Comma list: masters,stock,stock_moves,movements,docs or all (default all)",
+        help="Comma list: masters,stock,stock_moves,movements,docs,doc_lines or all (default all)",
     )
     ap.add_argument(
         "--since-id",
@@ -1781,7 +2199,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Delete ALL ATLAS account_movements whose IDs are absent from live IB (voided Minerva lines)",
     )
-    ap.add_argument("--limit", type=int, default=None, help="Cap rows/groups (movements/docs/stock_moves) for smoke tests")
+    ap.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Cap rows/groups (movements/docs/doc_lines/stock_moves) for smoke tests",
+    )
     ap.add_argument("--status", action="store_true", help="Print watermarks/counts and exit")
     args = ap.parse_args(argv)
 
@@ -1838,6 +2261,9 @@ def main(argv: list[str] | None = None) -> int:
             if mv and "watermark" in mv.stats:
                 docs_since = int(mv.stats["watermark"])
         results.append(run_docs(args.dry_run, docs_since, state, args.limit))
+    if "doc_lines" in slices:
+        log("--- doc_lines ---")
+        results.append(run_doc_lines(args.dry_run, args.limit))
 
     # After movements: drop Type 25 ghosts so balances stay correct
     if args.prune_type25 or ("movements" in slices and not args.dry_run):

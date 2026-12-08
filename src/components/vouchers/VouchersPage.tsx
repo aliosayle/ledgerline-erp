@@ -1111,8 +1111,8 @@ export function VouchersPage({
   );
 
   const posted = Boolean(form.postedJournalId);
-  const editorsLocked =
-    Boolean(form.sourceId) || !(editingId ? canEdit : canCreate);
+  /** source_id kept for Minerva trace; imported vouchers are locally editable. */
+  const editorsLocked = !(editingId ? canEdit : canCreate);
 
   const linesArrowOpts = useMemo(
     () => ({
@@ -1126,11 +1126,7 @@ export function VouchersPage({
   /** Save + post to statement (posted ATLAS vouchers reverse then re-post). */
   const save = async () => {
     if (editorsLocked) {
-      toast.message(
-        form.sourceId
-          ? 'Imported Minerva voucher — view only'
-          : 'No permission to edit this voucher'
-      );
+      toast.message('No permission to edit this voucher');
       return null;
     }
     if (multiPayment) {
@@ -2185,9 +2181,7 @@ export function VouchersPage({
                       className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
                       title={
                         editorsLocked
-                          ? form.sourceId
-                            ? 'Imported Minerva voucher — view only'
-                            : 'View only'
+                          ? 'View only'
                           : posted
                             ? 'Save changes and re-post to statement'
                             : 'Save and post to account statement'

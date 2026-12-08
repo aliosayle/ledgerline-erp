@@ -312,7 +312,7 @@ export async function createStockDocument(data: StockDocumentWrite, createdBy?: 
 
 /**
  * Undo ledger / site / GL effects of a posted ATLAS stock document and return it to draft.
- * Minerva-imported headers (source_id) are history-only and cannot be reversed safely.
+ * Minerva-imported headers keep source_id for trace but are locally editable via reverse+repost.
  */
 async function reversePostedStockEffects(
   doc: NonNullable<Awaited<ReturnType<typeof getStockDocumentById>>>
@@ -321,12 +321,6 @@ async function reversePostedStockEffects(
   const meta = META[docType];
   if (!meta) {
     throw Object.assign(new Error('Invalid doc type'), { status: 400 });
-  }
-  if (doc.sourceId) {
-    throw Object.assign(
-      new Error('Imported Minerva stock documents are history-only and cannot be edited'),
-      { status: 400 }
-    );
   }
 
   const aggregates = await executeQuery<{

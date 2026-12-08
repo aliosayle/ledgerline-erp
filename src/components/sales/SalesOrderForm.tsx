@@ -182,9 +182,8 @@ export function SalesOrderForm({
   const needsSourceLink = docType === 'sales_invoice';
   const canCreate = hasAnyPermission(salesVerbPerms(docType, 'create') as any);
   const canEdit = hasAnyPermission(salesVerbPerms(docType, 'edit') as any);
-  /** Posted ATLAS docs stay editable (reverse+repost); Minerva/no-edit → locked. */
-  const editorsLocked =
-    Boolean(sourceId) || !(currentId || orderId ? canEdit : canCreate);
+  /** Posted docs stay editable (reverse+repost). source_id is kept for Minerva trace only. */
+  const editorsLocked = !(currentId || orderId ? canEdit : canCreate);
 
   const totals = useMemo(() => sumLines(lines), [lines]);
   const jobStore = useMemo(() => masterLookupStore('jobs'), []);
@@ -483,11 +482,7 @@ export function SalesOrderForm({
   /** Save + post to statement (posted ATLAS docs reverse then re-post). */
   const save = async () => {
     if (editorsLocked) {
-      toast.message(
-        sourceId
-          ? 'Imported Minerva document — view only'
-          : 'No permission to edit this document'
-      );
+      toast.message('No permission to edit this document');
       return null;
     }
     if (!header.customerAccountId) {
@@ -1085,9 +1080,7 @@ export function SalesOrderForm({
                 className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
                 title={
                   editorsLocked
-                    ? sourceId
-                      ? 'Imported Minerva document — view only'
-                      : 'View only'
+                    ? 'View only'
                     : isPosted
                       ? 'Save changes and re-post to statement'
                       : 'Save and post to account statement'
