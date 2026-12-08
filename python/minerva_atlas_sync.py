@@ -411,6 +411,90 @@ def prune_type25_ghosts(dry_run: bool = False) -> SliceResult:
         return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
 
 
+def prune_ghost_movements(dry_run: bool = False) -> SliceResult:
+    """Delete ATLAS account_movements whose id is absent from live IB SACCOUNT.
+
+    Covers Minerva voids/deletes after import (not just ATYPE 25).
+
+    Note: Minerva sync copies USER_ into posted_by, so posted_by is NOT a reliable
+    ATLAS-authored marker. For exact Minerva match we delete every missing id.
+    Never touches users/auth/logs.
+    """
+    t0 = time.time()
+    name = "prune_ghosts"
+    try:
+        log(f"[{name}] loading live IB SACCOUNT IDs…")
+        ib = connect_readonly(timeout=600)
+        ibc = ib.cursor()
+        ibc.execute("SELECT ID FROM SACCOUNT")
+        live: set[int] = set()
+        while True:
+            rows = ibc.fetchmany(5000)
+            if not rows:
+                break
+            for (iid,) in rows:
+                if iid is not None:
+                    live.add(int(iid))
+        ib.close()
+        log(f"[{name}] live IB ids={len(live)}")
+
+        cn = atlas_connect()
+        cur = cn.cursor()
+        # Keyset scan (avoid huge unbuffered fetch)
+        ghosts: list[int] = []
+        atlas_n = 0
+        last_id = 0
+        while True:
+            cur.execute(
+                "SELECT id FROM account_movements WHERE id > %s ORDER BY id LIMIT 5000",
+                (last_id,),
+            )
+            rows = cur.fetchall()
+            if not rows:
+                break
+            for (aid,) in rows:
+                atlas_n += 1
+                iid = int(aid)
+                last_id = iid
+                if iid not in live:
+                    ghosts.append(iid)
+        log(f"[{name}] ATLAS={atlas_n} ghosts={len(ghosts)}")
+        deleted = 0
+        if ghosts and not dry_run:
+            for i in range(0, len(ghosts), BATCH):
+                chunk = ghosts[i : i + BATCH]
+                ph = ",".join(["%s"] * len(chunk))
+                cur.execute(f"DELETE FROM account_movements WHERE id IN ({ph})", chunk)
+                deleted += cur.rowcount
+                cn.commit()
+                if deleted % 500 == 0 or deleted == len(ghosts):
+                    log(f"[{name}] deleted {deleted}/{len(ghosts)}")
+        elif ghosts and dry_run:
+            deleted = len(ghosts)
+            log(f"[{name}] dry-run would delete {deleted}")
+
+        cur.execute("SELECT COUNT(*), MAX(id) FROM account_movements")
+        cnt, mx = cur.fetchone()
+        cur.close()
+        cn.close()
+        return SliceResult(
+            name=name,
+            ok=True,
+            stats={
+                "live_ib": len(live),
+                "atlas_before": atlas_n,
+                "ghosts": len(ghosts),
+                "deleted": deleted,
+                "atlas_after": cnt,
+                "max_id": mx,
+                "dry_run": dry_run,
+            },
+            elapsed_s=time.time() - t0,
+        )
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+
+
 # ─── masters ───────────────────────────────────────────────────────────────
 
 
@@ -1280,10 +1364,10 @@ def run_movements(dry_run: bool, since_id: int | None, state: dict[str, Any], li
                             parse_date(row.get("AIDATE")),
                             atype,
                             DOC_TYPE_LABELS.get(atype or -1, f"Type {atype}" if atype is not None else None),
-                            (s(row.get("TRANSNO")) or None),
-                            (s(row.get("REF")) or None)[:64] if row.get("REF") else None,
-                            (s(row.get("NOTE")) or None)[:500] if row.get("NOTE") else None,
-                            (s(row.get("NOTE2")) or None)[:500] if row.get("NOTE2") else None,
+                            nz(row.get("TRANSNO")),
+                            nz(row.get("REF"), 64),
+                            nz(row.get("NOTE"), 500),
+                            nz(row.get("NOTE2"), 500),
                             curr[0] if curr else None,
                             curr[1] if curr else None,
                             other_curr[1] if other_curr else None,
@@ -1295,17 +1379,17 @@ def run_movements(dry_run: bool, since_id: int | None, state: dict[str, Any], li
                             dec(d2) if d2 not in (None, "") else None,
                             dec(c2) if c2 not in (None, "") else None,
                             dec(row.get("QTY")) if row.get("QTY") not in (None, "") else None,
-                            (s(row.get("USER_")) or None)[:100] if row.get("USER_") else None,
-                            (s(row.get("JOBID")) or None)[:32] if row.get("JOBID") else None,
-                            (s(row.get("CONTACTID")) or None)[:32] if row.get("CONTACTID") else None,
-                            (s(row.get("SALESMANID")) or None)[:32] if row.get("SALESMANID") else None,
-                            (s(row.get("MGROUPID")) or None)[:32] if row.get("MGROUPID") else None,
+                            nz(row.get("USER_"), 100),
+                            nz(row.get("JOBID"), 32),
+                            nz(row.get("CONTACTID"), 32),
+                            nz(row.get("SALESMANID"), 32),
+                            nz(row.get("MGROUPID"), 32),
                             to_site,
                             yesno,
                             1 if closing else 0,
-                            (s(row.get("EDITED")) or None)[:20] if row.get("EDITED") else None,
+                            nz(row.get("EDITED"), 20),
                             parse_dt(row.get("SERVERDATE"), row.get("SERVERTIME")),
-                            (s(row.get("AUTONO")) or None)[:32] if row.get("AUTONO") else None,
+                            nz(row.get("AUTONO"), 32),
                         )
                     )
                 except Exception as e:
@@ -1692,6 +1776,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Delete ATLAS Type 25 rows whose IDs are absent from live IB (ATYPE 25 ghosts)",
     )
+    ap.add_argument(
+        "--prune-ghosts",
+        action="store_true",
+        help="Delete ALL ATLAS account_movements whose IDs are absent from live IB (voided Minerva lines)",
+    )
     ap.add_argument("--limit", type=int, default=None, help="Cap rows/groups (movements/docs/stock_moves) for smoke tests")
     ap.add_argument("--status", action="store_true", help="Print watermarks/counts and exit")
     args = ap.parse_args(argv)
@@ -1699,21 +1788,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.status:
         return show_status()
 
-    # Allow prune-only runs without requiring a slice
-    if args.prune_type25 and (not args.slice or args.slice == "all"):
-        # If user only asked for prune, skip default "all" slices unless they
-        # also want sync — detect via argv containing only prune flags is hard;
-        # instead: when --prune-type25 and no explicit other work requested via
-        # a non-default combo, still run slices from --slice. Prefer: prune
-        # always runs when flagged; slices still run as requested.
-        pass
-
     slices = parse_slices(args.slice)
-    # Special: `python minerva_atlas_sync.py --prune-type25` alone should not
-    # pull full masters/stock/docs. If argv has prune and slice was left default
-    # "all", run prune only unless other slice flags imply sync.
+    # Prune-only: --prune-type25 / --prune-ghosts without --slice skips default "all"
     prune_only = False
-    if args.prune_type25:
+    if args.prune_type25 or args.prune_ghosts:
         raw_argv = argv if argv is not None else sys.argv[1:]
         has_slice = any(a == "--slice" or a.startswith("--slice=") for a in raw_argv)
         if not has_slice:
@@ -1725,7 +1803,10 @@ def main(argv: list[str] | None = None) -> int:
     log(f"  IB user: {RO_USER} (SELECT-only)")
     log(f"  slices:  {', '.join(slices) if slices else '(none)'}")
     log(f"  dry_run: {args.dry_run}")
-    log(f"  prune_type25: {args.prune_type25} prune_only={prune_only}")
+    log(
+        f"  prune_type25: {args.prune_type25} prune_ghosts: {args.prune_ghosts} "
+        f"prune_only={prune_only}"
+    )
     if args.since_id is not None:
         log(f"  since_id override: {args.since_id}")
 
@@ -1758,10 +1839,15 @@ def main(argv: list[str] | None = None) -> int:
                 docs_since = int(mv.stats["watermark"])
         results.append(run_docs(args.dry_run, docs_since, state, args.limit))
 
-    # After movements (or prune-only): drop Type 25 ghosts so balances stay correct
+    # After movements: drop Type 25 ghosts so balances stay correct
     if args.prune_type25 or ("movements" in slices and not args.dry_run):
         log("--- prune_type25 ---")
         results.append(prune_type25_ghosts(args.dry_run))
+
+    # Explicit full ghost prune (voided Minerva lines of any ATYPE)
+    if args.prune_ghosts:
+        log("--- prune_ghosts ---")
+        results.append(prune_ghost_movements(args.dry_run))
 
     log("=== summary ===")
     ok_all = True
