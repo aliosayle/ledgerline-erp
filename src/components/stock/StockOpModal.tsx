@@ -360,6 +360,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
   const linesArrowOpts = useMemo(
     () => ({
       leftmostDataField: 'itemCode',
+      lookupDataFields: ['itemCode'],
       onAppend: appendLine,
     }),
     [appendLine]

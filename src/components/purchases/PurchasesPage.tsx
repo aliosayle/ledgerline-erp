@@ -568,6 +568,7 @@ export function PurchasesPage({
   const linesArrowOpts = {
     isPosted: posted,
     leftmostDataField: 'itemCode',
+    lookupDataFields: ['itemCode'],
     onAppend: appendLine,
   };
 

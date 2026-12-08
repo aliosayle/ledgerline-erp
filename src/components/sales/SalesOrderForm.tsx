@@ -606,6 +606,7 @@ export function SalesOrderForm({
   const linesArrowOpts = {
     isPosted,
     leftmostDataField: 'itemCode',
+    lookupDataFields: ['itemCode'],
     onAppend: appendLine,
   };
 

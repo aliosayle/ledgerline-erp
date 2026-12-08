@@ -1,4 +1,4 @@
-/** Verify: ArrowDown on last SO line appends; Tab/edit selects cell contents. */
+/** Verify: ITEM ↓ opens list; mid-grid ↓ moves below (no spin); last ↓ appends; Tab select. */
 import { chromium } from 'playwright';
 import fs from 'fs';
 import path from 'path';
@@ -13,14 +13,6 @@ function check(n, p, d = '') {
   if (!p) report.ok = false;
   console.log((p ? 'PASS' : 'FAIL') + '  ' + n + (d ? ' — ' + d : ''));
 }
-
-const navSrc = fs.readFileSync(
-  path.resolve('C:/Users/User/projects/ledgerline-erp/src/lib/atlasLinesNav.ts'),
-  'utf8'
-);
-check('has_arrowdown_append', navSrc.includes("key !== 'ArrowDown'") && navSrc.includes('onAppend'), '');
-check('no_horizontal_nav', navSrc.includes('horizontal custom nav not restored'), '');
-check('has_select_on_focus', navSrc.includes('selectInputContents') && navSrc.includes('onFocusIn'), '');
 
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1600, height: 960 } });
@@ -38,63 +30,116 @@ await page.waitForSelector('.atlas-so-form', { timeout: 25000 });
 await page.waitForTimeout(800);
 
 const dataRows = () => page.locator('.atlas-so-body .dx-datagrid-rowsview .dx-data-row');
-const beforeCount = await dataRows().count();
-check('has_initial_row', beforeCount >= 1, String(beforeCount));
 
-// Edit PRICE on last row, then ArrowDown → should append
-const last = dataRows().nth(beforeCount - 1);
-await last.locator('td').nth(4).dblclick();
-await page.waitForTimeout(250);
+// Seed two rows: set PRICE on row0, ArrowDown from last should append later.
+await dataRows().first().locator('td').nth(4).dblclick();
+await page.waitForTimeout(200);
+await page.keyboard.type('10', { delay: 30 });
+await page.keyboard.press('Enter');
+await page.waitForTimeout(300);
+
+// From last row PRICE, ArrowDown → append (1→2)
+let count = await dataRows().count();
+await dataRows().nth(count - 1).locator('td').nth(4).dblclick();
+await page.waitForTimeout(200);
 await page.keyboard.press('ArrowDown');
 await page.waitForTimeout(700);
-const afterDown = await dataRows().count();
-check('arrowdown_appends_line', afterDown === beforeCount + 1, `${beforeCount}→${afterDown}`);
+const afterAppend = await dataRows().count();
+check('last_row_arrowdown_appends', afterAppend === count + 1, `${count}→${afterAppend}`);
 
 await page.screenshot({ path: path.join(MEDIA, 'simple-grid-nav-arrowdown.png'), fullPage: false });
 
-// Select-on-focus: open PRICE editor and check selection covers value
-const row0 = dataRows().first();
-await row0.locator('td').nth(4).dblclick();
-await page.waitForTimeout(300);
-const sel = await page.evaluate(() => {
+// Mid-grid: on row0 PRICE=10, ArrowDown should move to row1 same col — value stays 10
+await dataRows().first().locator('td').nth(4).dblclick();
+await page.waitForTimeout(250);
+const priceBefore = await page.evaluate(() => {
   const input = document.querySelector(
     '.atlas-so-body .dx-datagrid-rowsview td.dx-editor-cell input.dx-texteditor-input'
   );
-  if (!input) return { ok: false, reason: 'no input' };
-  const el = input;
-  const start = el.selectionStart;
-  const end = el.selectionEnd;
-  const val = el.value || '';
+  return input ? String(input.value) : '';
+});
+await page.keyboard.press('ArrowDown');
+await page.waitForTimeout(500);
+
+const mid = await page.evaluate(() => {
+  const rows = [...document.querySelectorAll('.atlas-so-body .dx-datagrid-rowsview .dx-data-row')];
+  const row0Price = (rows[0]?.querySelectorAll('td')?.[4]?.textContent || '').replace(/\s+/g, ' ').trim();
+  const focusedTd = document.querySelector('.atlas-so-body .dx-datagrid-rowsview td.dx-focused, .atlas-so-body .dx-datagrid-rowsview td.dx-editor-cell');
+  const tr = focusedTd?.closest('tr');
+  const rowIdx = tr && rows.indexOf(tr);
+  const colIdx = focusedTd && tr ? [...tr.querySelectorAll('td')].indexOf(focusedTd) : -1;
+  const active = document.activeElement;
+  const editingVal =
+    active && active.matches?.('input.dx-texteditor-input') ? String(active.value) : null;
+  return { row0Price, rowIdx, colIdx, editingVal, priceBefore: null };
+});
+mid.priceBefore = priceBefore;
+check(
+  'mid_arrowdown_does_not_spin_price',
+  !/^9(\.0+)?$/.test(String(mid.row0Price)) && /10/.test(String(mid.row0Price)),
+  JSON.stringify(mid)
+);
+check(
+  'mid_arrowdown_moves_to_row_below',
+  mid.rowIdx === 1 && (mid.colIdx === 4 || mid.colIdx === -1 || mid.editingVal != null),
+  JSON.stringify(mid)
+);
+
+await page.screenshot({ path: path.join(MEDIA, 'simple-grid-nav-mid-down.png'), fullPage: false });
+
+// ITEM column: ArrowDown opens dropdown (do not append)
+const beforeItem = await dataRows().count();
+await dataRows().first().locator('td').nth(0).dblclick();
+await page.waitForTimeout(350);
+await page.keyboard.press('ArrowDown');
+await page.waitForTimeout(500);
+const itemOpen = await page.evaluate(() => {
+  const popup = document.querySelector(
+    '.dx-selectbox-popup-wrapper:not(.dx-state-invisible), .dx-overlay-wrapper.dx-selectbox-popup-wrapper:not(.dx-state-invisible), .dx-dropdowneditor-overlay:not(.dx-state-invisible)'
+  );
+  return { open: !!popup };
+});
+const afterItem = await dataRows().count();
+check('item_arrowdown_opens_list', itemOpen.open, JSON.stringify(itemOpen));
+check('item_arrowdown_no_append', afterItem === beforeItem, `${beforeItem}→${afterItem}`);
+
+await page.screenshot({ path: path.join(MEDIA, 'simple-grid-nav-item-open.png'), fullPage: false });
+await page.keyboard.press('Escape');
+await page.waitForTimeout(200);
+
+// Tab select-all
+await dataRows().first().locator('td').nth(4).dblclick();
+await page.waitForTimeout(250);
+const sel = await page.evaluate(() => {
+  const input = document.activeElement;
+  if (!input || input.tagName !== 'INPUT') return { ok: false };
   return {
-    ok: start === 0 && end === val.length && val.length > 0,
-    start,
-    end,
-    val,
+    ok: input.selectionStart === 0 && input.selectionEnd === (input.value || '').length,
+    start: input.selectionStart,
+    end: input.selectionEnd,
+    val: input.value,
   };
 });
 check('edit_selects_contents', !!sel.ok, JSON.stringify(sel));
-
-// Tab from PRICE → next editor should also be selected
 await page.keyboard.press('Tab');
-await page.waitForTimeout(350);
+await page.waitForTimeout(300);
 const afterTab = await page.evaluate(() => {
   const input = document.activeElement;
-  if (!input || input.tagName !== 'INPUT') {
-    return { ok: false, reason: 'active not input', tag: input?.tagName };
-  }
-  const start = input.selectionStart;
-  const end = input.selectionEnd;
+  if (!input || input.tagName !== 'INPUT') return { ok: false, tag: input?.tagName };
   const val = input.value || '';
-  // Empty fields still count as selected (0..0)
-  const selected = start === 0 && end === val.length;
-  return { ok: selected, start, end, val, className: input.className };
+  return {
+    ok: input.selectionStart === 0 && input.selectionEnd === val.length,
+    start: input.selectionStart,
+    end: input.selectionEnd,
+    val,
+  };
 });
 check('tab_selects_contents', !!afterTab.ok, JSON.stringify(afterTab));
 
 await page.screenshot({ path: path.join(MEDIA, 'simple-grid-nav-tab-select.png'), fullPage: false });
 fs.writeFileSync(
   path.join(MEDIA, 'simple-grid-nav-verify.json'),
-  JSON.stringify({ ...report, beforeCount, afterDown, sel, afterTab }, null, 2)
+  JSON.stringify({ ...report, mid, itemOpen, sel, afterTab }, null, 2)
 );
 console.log(JSON.stringify(report, null, 2));
 await browser.close();

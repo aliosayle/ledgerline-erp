@@ -1,9 +1,10 @@
 /**
  * Minimal ATLAS line-grid keyboard helpers (Ali 2026-12-08).
  *
- * Stock DevExtreme navigation only, plus:
- * 1. ArrowDown on the last data row → append a line and edit leftmostDataField
- * 2. Tab / focus into a cell editor → select contents so typing replaces
+ * Stock DevExtreme navigation, plus:
+ * 1. ArrowDown on a lookup/ITEM cell → open the dropdown (not append / not leave)
+ * 2. ArrowDown on other cells → same column on the row below; last row → append
+ * 3. Tab / focus into a cell editor → select contents so typing replaces
  *
  * No Excel-style ←→ hops, Acc→Cur sticky focus, or document capture layer.
  */
@@ -20,19 +21,50 @@ export type LinesArrowOpts = {
   onAppend: () => number;
 };
 
-function rowsViewRoot(grid: dxDataGrid): HTMLElement | null {
-  try {
-    const el =
-      typeof (grid as any).element === 'function' ? (grid as any).element() : (grid as any).element;
-    return (el?.querySelector?.('.dx-datagrid-rowsview') as HTMLElement) || null;
-  } catch {
-    return null;
+const discoveredLookups = new WeakMap<object, Set<string>>();
+
+function noteLookupField(grid: dxDataGrid, field: string) {
+  if (!field) return;
+  const key = grid as unknown as object;
+  let set = discoveredLookups.get(key);
+  if (!set) {
+    set = new Set();
+    discoveredLookups.set(key, set);
   }
+  set.add(field);
+}
+
+function configuredLookupFields(opts: LinesArrowOpts): string[] {
+  if (opts.lookupDataFields?.length) return opts.lookupDataFields;
+  if (opts.dropdownDataFields?.length) return opts.dropdownDataFields;
+  return [opts.leftmostDataField];
+}
+
+function isLookupField(
+  grid: dxDataGrid,
+  field: string | null | undefined,
+  opts: LinesArrowOpts
+): boolean {
+  const f = String(field || '');
+  if (!f) return false;
+  if (configuredLookupFields(opts).includes(f)) return true;
+  if (discoveredLookups.get(grid as unknown as object)?.has(f)) return true;
+  try {
+    const cols = (grid.getVisibleColumns?.() || []) as any[];
+    const col = cols.find((c) => c?.dataField === f);
+    if (col?.lookup) {
+      noteLookupField(grid, f);
+      return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
 }
 
 function isLookupDropdownOpen(): boolean {
   return !!document.querySelector(
-    '.dx-selectbox-popup-wrapper:not(.dx-state-invisible), .dx-overlay-wrapper.dx-selectbox-popup-wrapper:not(.dx-state-invisible), .dx-lookup-popup-wrapper:not(.dx-state-invisible)'
+    '.dx-selectbox-popup-wrapper:not(.dx-state-invisible), .dx-overlay-wrapper.dx-selectbox-popup-wrapper:not(.dx-state-invisible), .dx-lookup-popup-wrapper:not(.dx-state-invisible), .dx-dropdowneditor-overlay:not(.dx-state-invisible)'
   );
 }
 
@@ -54,38 +86,48 @@ function focusedDataRowIndex(grid: dxDataGrid): number {
     /* ignore */
   }
   try {
-    const info = (grid as any).option?.('focusedRowIndex');
-    if (typeof info === 'number' && info >= 0) return info;
-  } catch {
-    /* ignore */
-  }
-  try {
-    const cell = (grid as any).option?.('focusedColumnIndex');
     const row = (grid as any).option?.('focusedRowIndex');
     if (typeof row === 'number' && row >= 0) return row;
-    void cell;
   } catch {
     /* ignore */
   }
-  // Fallback: editing cell
   try {
-    const edit = (grid as any).getController?.('editing')?.getEditRowKey?.();
-    if (edit != null) {
-      const idx = grid.getRowIndexByKey?.(edit);
+    const edit = (grid as any).getController?.('editing');
+    const key = edit?.getEditRowKey?.();
+    if (key != null) {
+      const idx = grid.getRowIndexByKey?.(key);
       if (typeof idx === 'number' && idx >= 0) return idx;
     }
   } catch {
     /* ignore */
   }
-  const root = rowsViewRoot(grid);
-  const tr = root?.querySelector?.('tr.dx-data-row.dx-row-focused, tr.dx-data-row td.dx-focused')?.closest?.(
-    'tr'
-  ) as HTMLElement | null;
-  if (tr?.parentElement) {
-    const dataRows = [...tr.parentElement.querySelectorAll('tr.dx-data-row')];
-    return dataRows.indexOf(tr);
-  }
   return -1;
+}
+
+function focusedDataField(grid: dxDataGrid): string {
+  try {
+    const colIdx = (grid as any).option?.('focusedColumnIndex');
+    if (typeof colIdx === 'number' && colIdx >= 0) {
+      const cols = (grid.getVisibleColumns?.() || []) as any[];
+      const f = cols[colIdx]?.dataField;
+      if (f) return String(f);
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    const edit = (grid as any).getController?.('editing');
+    const col = edit?._editColumnIndex ?? edit?.option?.('editColumnName');
+    if (typeof col === 'string' && col) return col;
+    if (typeof col === 'number' && col >= 0) {
+      const cols = (grid.getVisibleColumns?.() || []) as any[];
+      const f = cols[col]?.dataField;
+      if (f) return String(f);
+    }
+  } catch {
+    /* ignore */
+  }
+  return '';
 }
 
 function selectInputContents(input: HTMLInputElement | null | undefined) {
@@ -112,16 +154,49 @@ function selectEditorContents(component: any, element?: HTMLElement | null) {
   }
 }
 
+function openEditorDropdown(editor: any): boolean {
+  if (!editor) return false;
+  try {
+    if (typeof editor.open === 'function') {
+      editor.open();
+      return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    editor.option?.('opened', true);
+    return !!editor.option?.('opened');
+  } catch {
+    return false;
+  }
+}
+
+function landEditCell(grid: dxDataGrid, rowIndex: number, field: string) {
+  const land = () => {
+    try {
+      grid.editCell(rowIndex, field as any);
+    } catch {
+      /* ignore */
+    }
+  };
+  land();
+  requestAnimationFrame(land);
+  window.setTimeout(land, 40);
+}
+
 /**
- * ArrowDown on last data row → append + focus leftmost field.
- * Returns true if handled.
+ * ArrowDown:
+ * - lookup/ITEM (list closed) → open dropdown
+ * - row below exists → edit same column on next row (stops NumberBox spin)
+ * - last row → append + leftmost field
  */
 export function navigateLinesArrow(
   grid: dxDataGrid,
   key: string,
   opts: LinesArrowOpts,
-  _activeDataField?: string | null,
-  _editor?: any | null,
+  activeDataField?: string | null,
+  editor?: any | null,
   rowIndexHint?: number | null
 ): boolean {
   if (opts.isPosted) return false;
@@ -135,9 +210,47 @@ export function navigateLinesArrow(
       ? rowIndexHint
       : focusedDataRowIndex(grid);
   if (rowIndex < 0) return false;
-  // Only append when already on the last data row (DX handles mid-grid ↓).
-  if (rowIndex < rows - 1) return false;
 
+  const field =
+    String(activeDataField || '') || focusedDataField(grid) || opts.leftmostDataField;
+
+  // ITEM / Acc / other lookups: ↓ opens the list (never append / never leave).
+  if (isLookupField(grid, field, opts)) {
+    if (editor && openEditorDropdown(editor)) return true;
+    try {
+      grid.editCell(rowIndex, field as any);
+    } catch {
+      /* ignore */
+    }
+    window.setTimeout(() => {
+      try {
+        const cell = grid.getCellElement?.(rowIndex, field as any) as HTMLElement | undefined;
+        const root = cell?.querySelector?.('.dx-selectbox, .dx-lookup, .dx-dropdowneditor') as any;
+        // Prefer live widget instance if DX attached it
+        const instance =
+          (root && (window as any).DevExpress?.ui?.dxSelectBox?.getInstance?.(root)) ||
+          (root && (window as any).DevExpress?.ui?.dxLookup?.getInstance?.(root));
+        if (instance) openEditorDropdown(instance);
+        else {
+          const input = cell?.querySelector?.('input.dx-texteditor-input') as HTMLElement | null;
+          input?.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+          );
+        }
+      } catch {
+        /* ignore */
+      }
+    }, 0);
+    return true;
+  }
+
+  // Mid-grid: leave editor and go to same column on the row below.
+  if (rowIndex < rows - 1) {
+    landEditCell(grid, rowIndex + 1, field);
+    return true;
+  }
+
+  // Last row: append.
   let newIndex = -1;
   try {
     newIndex = opts.onAppend();
@@ -145,18 +258,7 @@ export function navigateLinesArrow(
     return false;
   }
   if (typeof newIndex !== 'number' || newIndex < 0) newIndex = rows;
-
-  const field = opts.leftmostDataField;
-  const land = () => {
-    try {
-      grid.editCell(newIndex, field as any);
-    } catch {
-      /* ignore */
-    }
-  };
-  land();
-  requestAnimationFrame(land);
-  window.setTimeout(land, 40);
+  landEditCell(grid, newIndex, opts.leftmostDataField);
   return true;
 }
 
@@ -173,7 +275,7 @@ export function navigateLinesHorizontal(
   return false;
 }
 
-/** Grid-level: ArrowDown on last row appends a line. */
+/** Grid-level ArrowDown (when cell focused / not always in editor). */
 export function handleLinesArrowKey(
   e: DataGridTypes.KeyDownEvent,
   opts: LinesArrowOpts
@@ -203,9 +305,10 @@ export function scheduleRelandActiveLinesFocus(): void {
 
 /**
  * Editor preparing:
- * - SelectBox arrow-click stabilize
- * - Select-all on focus (Tab / click into cell → typing replaces)
- * - ArrowDown on last row from inside the editor → append
+ * - SelectBox arrow-click stabilize + note lookup fields
+ * - Select-all on focus
+ * - ArrowDown: open list (lookups) / move below / append on last row
+ *   (capture stops NumberBox from spinning the value)
  */
 export function attachLinesArrowOnEditorPreparing(
   e: DataGridTypes.EditorPreparingEvent,
@@ -215,11 +318,13 @@ export function attachLinesArrowOnEditorPreparing(
   if (e.parentType !== 'dataRow') return;
   if (!e.editorOptions) return;
 
+  const dataField = String(e.dataField || '');
   const isSelect =
     e.editorName === 'dxSelectBox' ||
     e.editorName === 'dxLookup' ||
     e.editorName === 'dxDropDownBox' ||
     !!(e as any).lookup;
+  if (isSelect && dataField) noteLookupField(e.component as dxDataGrid, dataField);
 
   const prevInit = e.editorOptions.onInitialized;
   const prevFocusIn = e.editorOptions.onFocusIn;
@@ -242,15 +347,27 @@ export function attachLinesArrowOnEditorPreparing(
     requestAnimationFrame(() => applySelect(args?.component, args?.element));
   };
 
+  const handleArrowDown = (args: any): boolean => {
+    if (isLookupDropdownOpen()) return false;
+    const grid = e.component as dxDataGrid;
+    const row =
+      typeof editorRowIndex === 'number' && editorRowIndex >= 0
+        ? editorRowIndex
+        : focusedDataRowIndex(grid);
+    return navigateLinesArrow(
+      grid,
+      'ArrowDown',
+      opts,
+      dataField || null,
+      args?.component,
+      row
+    );
+  };
+
   e.editorOptions.onKeyDown = (args: any) => {
     const key = String(args?.event?.key || args?.key || '');
-    if (key === 'ArrowDown' && !isLookupDropdownOpen()) {
-      const grid = e.component as dxDataGrid;
-      const row =
-        typeof editorRowIndex === 'number' && editorRowIndex >= 0
-          ? editorRowIndex
-          : focusedDataRowIndex(grid);
-      if (navigateLinesArrow(grid, 'ArrowDown', opts, null, args?.component, row)) {
+    if (key === 'ArrowDown') {
+      if (handleArrowDown(args)) {
         args?.event?.preventDefault?.();
         args?.event?.stopPropagation?.();
         args?.event?.stopImmediatePropagation?.();
@@ -263,6 +380,11 @@ export function attachLinesArrowOnEditorPreparing(
       /* ignore */
     }
   };
+
+  // NumberBox: prevent spin buttons / value change on ArrowDown before DX handles it.
+  if (e.editorName === 'dxNumberBox') {
+    e.editorOptions.step = 0;
+  }
 
   e.editorOptions.onInitialized = (args: any) => {
     if (isSelect) {
@@ -299,12 +421,18 @@ export function attachLinesArrowOnEditorPreparing(
           (ev: KeyboardEvent) => {
             if (ev.key !== 'ArrowDown') return;
             if (isLookupDropdownOpen()) return;
-            const grid = e.component as dxDataGrid;
-            const row =
-              typeof editorRowIndex === 'number' && editorRowIndex >= 0
-                ? editorRowIndex
-                : focusedDataRowIndex(grid);
-            if (navigateLinesArrow(grid, 'ArrowDown', opts, null, args.component, row)) {
+            if (
+              navigateLinesArrow(
+                e.component as dxDataGrid,
+                'ArrowDown',
+                opts,
+                dataField || null,
+                args.component,
+                typeof editorRowIndex === 'number' && editorRowIndex >= 0
+                  ? editorRowIndex
+                  : focusedDataRowIndex(e.component as dxDataGrid)
+              )
+            ) {
               ev.preventDefault();
               ev.stopPropagation();
               ev.stopImmediatePropagation();
