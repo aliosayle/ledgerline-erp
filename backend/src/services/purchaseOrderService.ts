@@ -35,18 +35,23 @@ function lineTotals(line: any) {
   let d1 = n(line.discountPct);
   const vatPct = n(line.vatPct);
   const totalQty = line.totalQty != null ? n(line.totalQty) : qty * pack + frac;
-  const gross = totalQty * price;
-  let discountAmt =
+  const modeRaw = String(line.discountInputMode || '').toLowerCase();
+  const mode: 'percent' | 'amount' = modeRaw === 'amount' ? 'amount' : 'percent';
+  let unitAmt =
     line.discountAmt != null && Number.isFinite(Number(line.discountAmt))
       ? Math.max(0, n(line.discountAmt))
-      : round4(gross * (d1 / 100));
-  if (gross > 0 && line.discountAmt != null && Number.isFinite(Number(line.discountAmt))) {
-    d1 = round4((discountAmt / gross) * 100);
+      : round4(price * (d1 / 100));
+  if (mode === 'amount') {
+    if (price > 0 && unitAmt > price) unitAmt = round4(price);
+    d1 = price > 0 ? round4((unitAmt / price) * 100) : 0;
   } else {
-    discountAmt = round4(gross * (d1 / 100));
+    unitAmt = round4(price * (d1 / 100));
   }
-  if (discountAmt > gross) discountAmt = round4(gross);
-  const base = Math.max(0, gross - discountAmt);
+  const base =
+    mode === 'amount'
+      ? round4(Math.max(0, price - unitAmt) * totalQty)
+      : round4(price * (1 - d1 / 100) * totalQty);
+  const lineDiscountTotal = round4(Math.max(0, price * totalQty - base));
   const vatAmt = base * (vatPct / 100);
   return {
     qty,
@@ -58,7 +63,10 @@ function lineTotals(line: any) {
     totalQty,
     base,
     vatAmt,
-    discountAmt,
+    unitAmt,
+    discountAmt: unitAmt,
+    lineDiscountTotal,
+    mode,
     lineTotal: base + vatAmt,
   };
 }
@@ -69,7 +77,7 @@ function headerTotals(lines: any[]) {
   let discount_amt = 0;
   for (const line of lines) {
     const t = lineTotals(line);
-    discount_amt += t.totalQty * t.price - t.base;
+    discount_amt += t.lineDiscountTotal;
     subtotal += t.base;
     vat_amt += t.vatAmt;
   }
@@ -83,6 +91,17 @@ function headerTotals(lines: any[]) {
 }
 
 function mapLine(row: any) {
+  const price = n(row.price);
+  const pct = n(row.discount_pct);
+  const modeRaw = String(row.discount_input_mode || '').toLowerCase();
+  const discountInputMode: 'percent' | 'amount' =
+    modeRaw === 'amount' ? 'amount' : 'percent';
+  const storedAmt =
+    row.discount_amt != null && Number.isFinite(Number(row.discount_amt))
+      ? n(row.discount_amt)
+      : null;
+  const discountAmt =
+    storedAmt != null ? storedAmt : round4(price * (pct / 100));
   return {
     id: row.id,
     lineNo: Number(row.line_no ?? 1),
@@ -91,9 +110,10 @@ function mapLine(row: any) {
     qty: n(row.qty),
     frac: n(row.frac),
     pack: n(row.pack, 1),
-    price: n(row.price),
-    discountPct: n(row.discount_pct),
-    discountAmt: round4(n(row.total_qty) * n(row.price) * (n(row.discount_pct) / 100)),
+    price,
+    discountPct: pct,
+    discountAmt,
+    discountInputMode,
     totalQty: n(row.total_qty),
     vatPct: n(row.vat_pct),
     lineTotal: n(row.line_total),
@@ -226,6 +246,21 @@ export async function ensurePurchaseOrdersSchema() {
       `ALTER TABLE purchase_orders ADD COLUMN stock_committed TINYINT(1) NOT NULL DEFAULT 0`
     );
   }
+  const lineCols = await executeQuery(
+    `SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'purchase_order_lines'`
+  );
+  const lineHave = new Set((lineCols as any[]).map((r) => String(r.c)));
+  if (!lineHave.has('discount_amt')) {
+    await executeQuery(
+      `ALTER TABLE purchase_order_lines ADD COLUMN discount_amt DECIMAL(18, 6) NOT NULL DEFAULT 0 AFTER discount_pct`
+    );
+  }
+  if (!lineHave.has('discount_input_mode')) {
+    await executeQuery(
+      `ALTER TABLE purchase_order_lines ADD COLUMN discount_input_mode VARCHAR(16) NOT NULL DEFAULT 'percent' AFTER discount_amt`
+    );
+  }
   ensured = true;
 }
 
@@ -286,8 +321,8 @@ async function replaceLines(orderId: string, lines: any[]) {
     await executeQuery(
       `INSERT INTO purchase_order_lines
         (id, purchase_order_id, line_no, item_code, description, qty, frac, pack, price,
-         discount_pct, total_qty, vat_pct, line_total, warehouse, sort_order)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         discount_pct, discount_amt, discount_input_mode, total_qty, vat_pct, line_total, warehouse, sort_order)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         line.id || uuidv4(),
         orderId,
@@ -299,6 +334,8 @@ async function replaceLines(orderId: string, lines: any[]) {
         t.pack,
         t.price,
         t.d1,
+        t.unitAmt,
+        t.mode,
         t.totalQty,
         t.vatPct,
         t.lineTotal,

@@ -1,4 +1,6 @@
-/** Line Disc% ↔ Discount amount sync for sales/purchase item grids. */
+/** Line Disc% ↔ unit Disc Amt sync — discount applies to item price, then × qty. */
+
+export type DiscountInputMode = 'percent' | 'amount';
 
 export type LineDiscountFields = {
   qty?: number;
@@ -8,7 +10,14 @@ export type LineDiscountFields = {
   discountPct?: number;
   /** Legacy second % — folded into Disc% then cleared. */
   discount2Pct?: number;
+  /**
+   * Unit discount amount (off item price), not line-total discount.
+   * lineBase = (price - discountAmt) * totalQty  when mode=amount
+   *         = price * (1 - pct/100) * totalQty   when mode=percent
+   */
   discountAmt?: number;
+  /** Which field the user last edited — keeps that value exact across recalc. */
+  discountInputMode?: DiscountInputMode | null;
   vatPct?: number;
   totalQty?: number;
   lineTotal?: number;
@@ -28,50 +37,87 @@ export function lineGrossQtyPrice(line: LineDiscountFields) {
 }
 
 /**
- * Keep Disc% and Discount amount in sync.
- * - edited `discountPct` → amount = gross × % / 100
- * - edited `discountAmt` → % = amount / gross × 100
- * - otherwise (qty/price change) → keep % as source of truth, refresh amount
+ * Keep Disc% and unit Disc Amt in sync without float churn on the user-entered side.
+ * - edited `discountPct` → mode=percent; keep % exact; unitAmt = round4(price × % / 100)
+ * - edited `discountAmt` → mode=amount; keep unit amt exact; % = display-only from price
+ * - otherwise → honor `discountInputMode` (default percent); refresh the derived side
  * Legacy `discount2Pct` is folded into a single equivalent % once.
+ *
+ * Totals: unitNet = price after discount; lineBase = unitNet × totalQty (= price×(1-d)×qty).
  */
 export function syncLineDiscount<T extends LineDiscountFields>(
   line: T,
   edited: 'discountPct' | 'discountAmt' | null = null
-): T & { totalQty: number; discountPct: number; discount2Pct: number; discountAmt: number; lineTotal: number } {
-  const { totalQty, gross } = lineGrossQtyPrice(line);
+): T & {
+  totalQty: number;
+  discountPct: number;
+  discount2Pct: number;
+  discountAmt: number;
+  discountInputMode: DiscountInputMode;
+  lineBase: number;
+  lineDiscountTotal: number;
+  lineTotal: number;
+} {
+  const { totalQty, price } = lineGrossQtyPrice(line);
   let pct = Number(line.discountPct) || 0;
   const d2 = Number(line.discount2Pct) || 0;
 
-  if (d2 && edited == null) {
+  let mode: DiscountInputMode =
+    line.discountInputMode === 'amount' || line.discountInputMode === 'percent'
+      ? line.discountInputMode
+      : 'percent';
+
+  // Fold legacy compound %2 into Disc% once (before mode branch).
+  if (d2 && edited == null && mode === 'percent') {
     pct = round4(100 * (1 - (1 - pct / 100) * (1 - d2 / 100)));
   }
 
-  let discountAmt = Number(line.discountAmt);
+  let unitAmt = Number(line.discountAmt);
+  if (!Number.isFinite(unitAmt)) unitAmt = 0;
+
   if (edited === 'discountAmt') {
-    discountAmt = Math.max(0, Number(line.discountAmt) || 0);
-    pct = gross > 0 ? round4((discountAmt / gross) * 100) : 0;
+    mode = 'amount';
+    unitAmt = Math.max(0, Number(line.discountAmt) || 0);
+    pct = price > 0 ? round4((unitAmt / price) * 100) : 0;
+  } else if (edited === 'discountPct') {
+    mode = 'percent';
+    pct = Number(line.discountPct) || 0;
+    unitAmt = round4(price * (pct / 100));
+  } else if (mode === 'amount') {
+    unitAmt = Math.max(0, Number(line.discountAmt) || 0);
+    pct = price > 0 ? round4((unitAmt / price) * 100) : 0;
   } else {
-    if (edited === 'discountPct') pct = Number(line.discountPct) || 0;
-    discountAmt = round4(gross * (pct / 100));
+    // percent mode, including after legacy %2 fold — keep `pct` as-is
+    unitAmt = round4(price * (pct / 100));
   }
 
   if (pct < 0) pct = 0;
-  if (discountAmt < 0) discountAmt = 0;
-  if (gross > 0 && discountAmt > gross) {
-    discountAmt = round4(gross);
+  if (unitAmt < 0) unitAmt = 0;
+  if (price > 0 && unitAmt > price) {
+    unitAmt = round4(price);
     pct = 100;
   }
 
-  const base = Math.max(0, gross - discountAmt);
+  // Apply discount to unit price, then × qty (Ali: price*(1-d)*qty).
+  // Prefer exact arithmetic from the authoritative side for the line base.
+  const lineBase =
+    mode === 'amount'
+      ? round4(Math.max(0, price - unitAmt) * totalQty)
+      : round4(price * (1 - pct / 100) * totalQty);
+  const lineDiscountTotal = round4(Math.max(0, price * totalQty - lineBase));
+
   const vatPct = Number(line.vatPct) || 0;
-  const lineTotal = round4(base + base * (vatPct / 100));
+  const lineTotal = round4(lineBase + lineBase * (vatPct / 100));
 
   return {
     ...line,
     totalQty,
     discountPct: pct,
     discount2Pct: 0,
-    discountAmt,
+    discountAmt: unitAmt,
+    discountInputMode: mode,
+    lineBase,
+    lineDiscountTotal,
     lineTotal,
   };
 }

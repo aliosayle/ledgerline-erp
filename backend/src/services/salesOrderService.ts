@@ -49,8 +49,9 @@ export type SalesOrderLineInput = {
   price?: number;
   discountPct?: number;
   discount2Pct?: number;
-  /** Absolute discount; when set, drives Disc% on save. */
+  /** Unit discount off item price; kept exact when discountInputMode=amount. */
   discountAmt?: number;
+  discountInputMode?: 'percent' | 'amount' | null;
   totalQty?: number;
   vatPct?: number;
   lineTotal?: number;
@@ -113,21 +114,43 @@ function lineTotals(line: SalesOrderLineInput) {
   }
   const vatPct = n(line.vatPct);
   const totalQty = line.totalQty != null ? n(line.totalQty) : qty * pack + frac;
-  const gross = totalQty * price;
-  let discountAmt =
+  const modeRaw = String((line as any).discountInputMode || '').toLowerCase();
+  const mode: 'percent' | 'amount' = modeRaw === 'amount' ? 'amount' : 'percent';
+  // discountAmt is UNIT discount off item price (not line-total).
+  let unitAmt =
     line.discountAmt != null && Number.isFinite(Number(line.discountAmt))
       ? Math.max(0, n(line.discountAmt))
-      : round4(gross * (d1 / 100));
-  if (gross > 0 && line.discountAmt != null && Number.isFinite(Number(line.discountAmt))) {
-    d1 = round4((discountAmt / gross) * 100);
+      : round4(price * (d1 / 100));
+  if (mode === 'amount') {
+    if (price > 0 && unitAmt > price) unitAmt = round4(price);
+    d1 = price > 0 ? round4((unitAmt / price) * 100) : 0;
   } else {
-    discountAmt = round4(gross * (d1 / 100));
+    unitAmt = round4(price * (d1 / 100));
   }
-  if (discountAmt > gross) discountAmt = round4(gross);
-  const base = Math.max(0, gross - discountAmt);
+  const base =
+    mode === 'amount'
+      ? round4(Math.max(0, price - unitAmt) * totalQty)
+      : round4(price * (1 - d1 / 100) * totalQty);
+  const lineDiscountTotal = round4(Math.max(0, price * totalQty - base));
   const vatAmt = base * (vatPct / 100);
   const lineTotal = line.lineTotal != null ? n(line.lineTotal) : base + vatAmt;
-  return { qty, frac, pack, price, d1, d2: 0, vatPct, totalQty, lineTotal, vatAmt, base, discountAmt };
+  return {
+    qty,
+    frac,
+    pack,
+    price,
+    d1,
+    d2: 0,
+    vatPct,
+    totalQty,
+    lineTotal,
+    vatAmt,
+    base,
+    unitAmt,
+    discountAmt: unitAmt,
+    lineDiscountTotal,
+    mode,
+  };
 }
 
 function headerTotals(lines: SalesOrderLineInput[]) {
@@ -136,8 +159,7 @@ function headerTotals(lines: SalesOrderLineInput[]) {
   let discount_amt = 0;
   for (const line of lines) {
     const t = lineTotals(line);
-    const gross = t.totalQty * t.price;
-    discount_amt += gross - t.base;
+    discount_amt += t.lineDiscountTotal;
     subtotal += t.base;
     vat_amt += t.vatAmt;
   }
@@ -157,6 +179,18 @@ function round4(x: number) {
 }
 
 function mapLine(row: any) {
+  const price = n(row.price);
+  const pct = n(row.discount_pct);
+  const modeRaw = String(row.discount_input_mode || '').toLowerCase();
+  const discountInputMode: 'percent' | 'amount' =
+    modeRaw === 'amount' ? 'amount' : 'percent';
+  const storedAmt =
+    row.discount_amt != null && Number.isFinite(Number(row.discount_amt))
+      ? n(row.discount_amt)
+      : null;
+  // Prefer persisted unit amt; else derive from % × price (legacy rows).
+  const discountAmt =
+    storedAmt != null ? storedAmt : round4(price * (pct / 100));
   return {
     id: row.id,
     salesOrderId: row.sales_order_id,
@@ -166,12 +200,11 @@ function mapLine(row: any) {
     qty: n(row.qty),
     frac: n(row.frac),
     pack: n(row.pack, 1),
-    price: n(row.price),
-    discountPct: n(row.discount_pct),
+    price,
+    discountPct: pct,
     discount2Pct: n(row.discount2_pct),
-    discountAmt: round4(
-      n(row.total_qty) * n(row.price) * (n(row.discount_pct) / 100)
-    ),
+    discountAmt,
+    discountInputMode,
     totalQty: n(row.total_qty),
     vatPct: n(row.vat_pct),
     lineTotal: n(row.line_total),
@@ -360,6 +393,17 @@ export async function ensureSalesOrdersSchema() {
     'stock_committed',
     'stock_committed TINYINT(1) NOT NULL DEFAULT 0'
   );
+  // Unit discount amt + which side the user entered (percent|amount).
+  await ensureColumn(
+    'sales_order_lines',
+    'discount_amt',
+    'discount_amt DECIMAL(18, 6) NOT NULL DEFAULT 0 AFTER discount2_pct'
+  );
+  await ensureColumn(
+    'sales_order_lines',
+    'discount_input_mode',
+    "discount_input_mode VARCHAR(16) NOT NULL DEFAULT 'percent' AFTER discount_amt"
+  );
 
   // Permissions (idempotent)
   const perms = [
@@ -458,8 +502,9 @@ async function replaceLines(orderId: string, lines: SalesOrderLineInput[]) {
     await executeQuery(
       `INSERT INTO sales_order_lines
         (id, sales_order_id, line_no, item_code, description, qty, frac, pack, price,
-         discount_pct, discount2_pct, total_qty, vat_pct, line_total, warehouse, on_price, extra_note, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         discount_pct, discount2_pct, discount_amt, discount_input_mode,
+         total_qty, vat_pct, line_total, warehouse, on_price, extra_note, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         line.id || uuidv4(),
         orderId,
@@ -472,6 +517,8 @@ async function replaceLines(orderId: string, lines: SalesOrderLineInput[]) {
         t.price,
         t.d1,
         t.d2,
+        t.unitAmt,
+        t.mode,
         t.totalQty,
         t.vatPct,
         t.lineTotal,

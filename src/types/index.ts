@@ -299,8 +299,10 @@ export interface SalesOrderLine {
   discountPct: number;
   /** @deprecated removed from UI; folded into discountPct / discountAmt */
   discount2Pct?: number;
-  /** Absolute discount (synced with discountPct). */
+  /** Unit discount amount off item price (not line-total). Synced with Disc%. */
   discountAmt?: number;
+  /** Which discount field the user last entered — keeps that value exact. */
+  discountInputMode?: 'percent' | 'amount' | null;
   totalQty: number;
   vatPct: number;
   lineTotal: number;

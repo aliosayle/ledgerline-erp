@@ -61,6 +61,7 @@ function blankLine(n: number): SalesOrderLine {
     discountPct: 0,
     discount2Pct: 0,
     discountAmt: 0,
+    discountInputMode: 'percent',
     totalQty: 0,
     vatPct: 0,
     lineTotal: 0,
@@ -82,11 +83,19 @@ function sumLines(lines: SalesOrderLine[]) {
   let discountAmt = 0;
   for (const raw of lines) {
     if (!raw.itemCode?.trim()) continue;
-    const line = recalcLine(raw);
-    const gross = (Number(line.totalQty) || 0) * (Number(line.price) || 0);
-    const disc = Number(line.discountAmt) || 0;
-    const base = Math.max(0, gross - disc);
-    discountAmt += disc;
+    const line = syncLineDiscount(raw);
+    const lineDisc = Number((line as any).lineDiscountTotal);
+    const base =
+      (line as any).lineBase != null
+        ? Number((line as any).lineBase)
+        : Math.max(
+            0,
+            (Number(line.totalQty) || 0) * (Number(line.price) || 0) -
+              (Number.isFinite(lineDisc) ? lineDisc : (Number(line.discountAmt) || 0) * (Number(line.totalQty) || 0))
+          );
+    discountAmt += Number.isFinite(lineDisc)
+      ? lineDisc
+      : (Number(line.discountAmt) || 0) * (Number(line.totalQty) || 0);
     subtotal += base;
     vatAmt += base * ((Number(line.vatPct) || 0) / 100);
   }
@@ -1038,6 +1047,7 @@ export function SalesOrderForm({
                 ...(currentRowData as SalesOrderLine),
                 ...(rowData as SalesOrderLine),
                 discountPct: Number(value) || 0,
+                discountInputMode: 'percent' as const,
               };
               Object.assign(rowData, syncLineDiscount(merged, 'discountPct'));
             }}
@@ -1053,6 +1063,7 @@ export function SalesOrderForm({
                 ...(currentRowData as SalesOrderLine),
                 ...(rowData as SalesOrderLine),
                 discountAmt: Number(value) || 0,
+                discountInputMode: 'amount' as const,
               };
               Object.assign(rowData, syncLineDiscount(merged, 'discountAmt'));
             }}

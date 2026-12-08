@@ -76,6 +76,7 @@ function blankLine(n: number) {
     price: 0,
     discountPct: 0,
     discountAmt: 0,
+    discountInputMode: 'percent' as const,
     totalQty: 0,
     vatPct: 0,
     lineTotal: 0,
@@ -93,11 +94,21 @@ function sumLines(lines: any[]) {
   let discountAmt = 0;
   for (const raw of lines) {
     if (!raw.itemCode?.trim()) continue;
-    const line = recalc(raw);
-    const gross = (Number(line.totalQty) || 0) * (Number(line.price) || 0);
-    const disc = Number(line.discountAmt) || 0;
-    const base = Math.max(0, gross - disc);
-    discountAmt += disc;
+    const line = syncLineDiscount(raw);
+    const lineDisc = Number(line.lineDiscountTotal);
+    const base =
+      line.lineBase != null
+        ? Number(line.lineBase)
+        : Math.max(
+            0,
+            (Number(line.totalQty) || 0) * (Number(line.price) || 0) -
+              (Number.isFinite(lineDisc)
+                ? lineDisc
+                : (Number(line.discountAmt) || 0) * (Number(line.totalQty) || 0))
+          );
+    discountAmt += Number.isFinite(lineDisc)
+      ? lineDisc
+      : (Number(line.discountAmt) || 0) * (Number(line.totalQty) || 0);
     subtotal += base;
     vatAmt += base * ((Number(line.vatPct) || 0) / 100);
   }
@@ -858,7 +869,12 @@ export function PurchasesPage({
               dataType="number"
               width={56}
               setCellValue={(rowData, value, currentRowData) => {
-                const merged = { ...currentRowData, ...rowData, discountPct: Number(value) || 0 };
+                const merged = {
+                  ...currentRowData,
+                  ...rowData,
+                  discountPct: Number(value) || 0,
+                  discountInputMode: 'percent' as const,
+                };
                 Object.assign(rowData, syncLineDiscount(merged, 'discountPct'));
               }}
             />
@@ -869,7 +885,12 @@ export function PurchasesPage({
               width={78}
               format="#,##0.00##"
               setCellValue={(rowData, value, currentRowData) => {
-                const merged = { ...currentRowData, ...rowData, discountAmt: Number(value) || 0 };
+                const merged = {
+                  ...currentRowData,
+                  ...rowData,
+                  discountAmt: Number(value) || 0,
+                  discountInputMode: 'amount' as const,
+                };
                 Object.assign(rowData, syncLineDiscount(merged, 'discountAmt'));
               }}
             />
