@@ -6,6 +6,7 @@ import { DateBox } from 'devextreme-react/date-box';
 import { NumberBox } from 'devextreme-react/number-box';
 import { SelectBox } from 'devextreme-react/select-box';
 import { TextBox } from 'devextreme-react/text-box';
+import CustomStore from 'devextreme/data/custom_store';
 import { toast } from 'sonner';
 import { X } from 'lucide-react';
 import apiService from '../../services/apiService';
