@@ -1197,7 +1197,7 @@ def run_movements(dry_run: bool, since_id: int | None, state: dict[str, Any], li
             if source:
                 by_source[str(source).upper()] = (i, str(code).upper())
 
-        ib = connect_readonly(timeout=180)
+        ib = connect_readonly(timeout=600)
         ibc = ib.cursor()
         # Map CURRID → ISO via live CURR
         ibc.execute("SELECT CURRID, CURRNAME FROM CURR")
@@ -1229,80 +1229,89 @@ def run_movements(dry_run: bool, since_id: int | None, state: dict[str, Any], li
         missing: set[str] = set()
         max_seen = wm
         while True:
-            rows = ibc.fetchmany(BATCH)
+            try:
+                rows = ibc.fetchmany(BATCH)
+            except Exception as e:
+                log(f"[{name}] IB fetch stopped at max_id={max_seen}: {e}")
+                break
             if not rows:
                 break
             for r in rows:
-                row = dict(zip(cols, r))
-                sid = s(row.get("SID"))
-                if not sid:
-                    skipped += 1
-                    continue
                 try:
-                    line_id = int(row["ID"])
-                    journal_id = int(row["JID"])
-                except Exception:
-                    skipped += 1
-                    continue
-                max_seen = max(max_seen, line_id)
-                entry = parse_date(row.get("ADATE"))
-                if not entry:
-                    skipped += 1
-                    continue
-                try:
-                    atype = int(row.get("ATYPE")) if row.get("ATYPE") is not None else None
-                except Exception:
-                    atype = None
-                curr = curr_by_id.get(s(row.get("CURRID")))
-                aid = accounts.get(sid)
-                if aid is None:
-                    missing.add(sid)
-                closing = s(row.get("CLOSING")).lower() in ("1", "true", "yes", "y")
-                ssid = s(row.get("SSID"))[:32] or None
-                other_curr = curr_by_id.get(s(row.get("MYSCURRID")))
-                myg = s(row.get("MYMGROUPID"))
-                to_site = myg[:32] if myg and myg not in ("0",) else None
-                yesno = s(row.get("YESNO"))[:64] or None
-                d2, c2 = row.get("DEBIT2"), row.get("CREDIT2")
-                batch.append(
-                    (
-                        line_id,
-                        journal_id,
-                        aid,
-                        sid,
-                        ssid,
-                        entry,
-                        parse_date(row.get("AIDATE")),
-                        atype,
-                        DOC_TYPE_LABELS.get(atype or -1, f"Type {atype}" if atype is not None else None),
-                        (s(row.get("TRANSNO")) or None),
-                        (s(row.get("REF")) or None)[:64] if row.get("REF") else None,
-                        (s(row.get("NOTE")) or None)[:500] if row.get("NOTE") else None,
-                        (s(row.get("NOTE2")) or None)[:500] if row.get("NOTE2") else None,
-                        curr[0] if curr else None,
-                        curr[1] if curr else None,
-                        other_curr[1] if other_curr else None,
-                        dec(row.get("CURRVAL"), "1"),
-                        dec(row.get("SDEBIT")),
-                        dec(row.get("SCREDIT")),
-                        dec(row.get("SDEBITLC")),
-                        dec(row.get("SCREDITLC")),
-                        dec(d2) if d2 not in (None, "") else None,
-                        dec(c2) if c2 not in (None, "") else None,
-                        dec(row.get("QTY")) if row.get("QTY") not in (None, "") else None,
-                        (s(row.get("USER_")) or None)[:100] if row.get("USER_") else None,
-                        (s(row.get("JOBID")) or None)[:32] if row.get("JOBID") else None,
-                        (s(row.get("CONTACTID")) or None)[:32] if row.get("CONTACTID") else None,
-                        (s(row.get("SALESMANID")) or None)[:32] if row.get("SALESMANID") else None,
-                        (s(row.get("MGROUPID")) or None)[:32] if row.get("MGROUPID") else None,
-                        to_site,
-                        yesno,
-                        1 if closing else 0,
-                        (s(row.get("EDITED")) or None)[:20] if row.get("EDITED") else None,
-                        parse_dt(row.get("SERVERDATE"), row.get("SERVERTIME")),
-                        (s(row.get("AUTONO")) or None)[:32] if row.get("AUTONO") else None,
+                    row = dict(zip(cols, r))
+                    sid = s(row.get("SID"))
+                    if not sid:
+                        skipped += 1
+                        continue
+                    try:
+                        line_id = int(row["ID"])
+                        journal_id = int(row["JID"]) if row.get("JID") is not None else 0
+                    except Exception:
+                        skipped += 1
+                        continue
+                    max_seen = max(max_seen, line_id)
+                    entry = parse_date(row.get("ADATE"))
+                    if not entry:
+                        skipped += 1
+                        continue
+                    try:
+                        atype = int(row.get("ATYPE")) if row.get("ATYPE") is not None else None
+                    except Exception:
+                        atype = None
+                    curr = curr_by_id.get(s(row.get("CURRID")))
+                    aid = accounts.get(sid)
+                    if aid is None:
+                        missing.add(sid)
+                    closing = s(row.get("CLOSING")).lower() in ("1", "true", "yes", "y")
+                    ssid = s(row.get("SSID"))[:32] or None
+                    other_curr = curr_by_id.get(s(row.get("MYSCURRID")))
+                    myg = s(row.get("MYMGROUPID"))
+                    to_site = myg[:32] if myg and myg not in ("0",) else None
+                    yesno = s(row.get("YESNO"))[:64] or None
+                    d2, c2 = row.get("DEBIT2"), row.get("CREDIT2")
+                    batch.append(
+                        (
+                            line_id,
+                            journal_id,
+                            aid,
+                            sid,
+                            ssid,
+                            entry,
+                            parse_date(row.get("AIDATE")),
+                            atype,
+                            DOC_TYPE_LABELS.get(atype or -1, f"Type {atype}" if atype is not None else None),
+                            (s(row.get("TRANSNO")) or None),
+                            (s(row.get("REF")) or None)[:64] if row.get("REF") else None,
+                            (s(row.get("NOTE")) or None)[:500] if row.get("NOTE") else None,
+                            (s(row.get("NOTE2")) or None)[:500] if row.get("NOTE2") else None,
+                            curr[0] if curr else None,
+                            curr[1] if curr else None,
+                            other_curr[1] if other_curr else None,
+                            dec(row.get("CURRVAL"), "1"),
+                            dec(row.get("SDEBIT")),
+                            dec(row.get("SCREDIT")),
+                            dec(row.get("SDEBITLC")),
+                            dec(row.get("SCREDITLC")),
+                            dec(d2) if d2 not in (None, "") else None,
+                            dec(c2) if c2 not in (None, "") else None,
+                            dec(row.get("QTY")) if row.get("QTY") not in (None, "") else None,
+                            (s(row.get("USER_")) or None)[:100] if row.get("USER_") else None,
+                            (s(row.get("JOBID")) or None)[:32] if row.get("JOBID") else None,
+                            (s(row.get("CONTACTID")) or None)[:32] if row.get("CONTACTID") else None,
+                            (s(row.get("SALESMANID")) or None)[:32] if row.get("SALESMANID") else None,
+                            (s(row.get("MGROUPID")) or None)[:32] if row.get("MGROUPID") else None,
+                            to_site,
+                            yesno,
+                            1 if closing else 0,
+                            (s(row.get("EDITED")) or None)[:20] if row.get("EDITED") else None,
+                            parse_dt(row.get("SERVERDATE"), row.get("SERVERTIME")),
+                            (s(row.get("AUTONO")) or None)[:32] if row.get("AUTONO") else None,
+                        )
                     )
-                )
+                except Exception as e:
+                    skipped += 1
+                    log(f"[{name}] skip row err: {e}")
+                    continue
                 if limit and upserted + len(batch) >= limit:
                     break
             if dry_run:
@@ -1314,6 +1323,9 @@ def run_movements(dry_run: bool, since_id: int | None, state: dict[str, Any], li
                 cn.commit()
                 upserted += len(batch)
                 log(f"[{name}] upserted {upserted} (max_id={max_seen})")
+                # Persist watermark mid-run so clean-slate / long ODBC can resume
+                state["saccount_id"] = int(max_seen)
+                save_state(state)
                 batch.clear()
             if limit and upserted >= limit:
                 break
@@ -1492,6 +1504,10 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
                 if tn in existing[table]:
                     stats["skipped_existing"] += 1
                     continue
+                # purchase/sales require a party account FK — skip orphan TRANSNO groups
+                if not acct_id:
+                    stats["skipped_no_party"] = stats.get("skipped_no_party", 0) + 1
+                    continue
                 if dry_run:
                     stats[f"{family}_insert" if family == "sales" else "purchase_insert"] += 1
                     continue
@@ -1553,6 +1569,9 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
             elif atype in ATYPE_VOUCHER:
                 if tn in existing["vouchers"]:
                     stats["skipped_existing"] += 1
+                    continue
+                if not acct_id:
+                    stats["skipped_no_party"] = stats.get("skipped_no_party", 0) + 1
                     continue
                 if dry_run:
                     stats["voucher_insert"] += 1
