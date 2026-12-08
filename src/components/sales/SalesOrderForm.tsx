@@ -33,6 +33,12 @@ import { DeliveryOrdersPage } from '../delivery/DeliveryOrdersPage';
 import { VouchersPage } from '../vouchers/VouchersPage';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
+import {
+  masterLookupDisplay,
+  masterLookupStore,
+  siteLookupDisplay,
+  siteLookupStore,
+} from '../../lib/masterLookups';
 
 function todayIso() {
   const d = new Date();
@@ -172,6 +178,10 @@ export function SalesOrderForm({
   const canReceipt = hasAnyPermission(['vouchers:create'] as any);
 
   const totals = useMemo(() => sumLines(lines), [lines]);
+  const jobStore = useMemo(() => masterLookupStore('jobs'), []);
+  const contactStore = useMemo(() => masterLookupStore('contacts'), []);
+  const departStore = useMemo(() => masterLookupStore('departments'), []);
+  const warehouseStore = useMemo(() => siteLookupStore(), []);
 
   const stockDisplay = useCallback(
     (s: StockItem | string | null | undefined) => stockLookupDisplayExpr(s, stockCacheRef.current),
@@ -759,7 +769,17 @@ export function SalesOrderForm({
           <div className="atlas-so-section-label">Party / ship</div>
           {field(
             'Contact',
-            <TextBox value={header.contact} height={24} stylingMode="outlined" onValueChanged={(e) => setField('contact', e.value || '')} />
+            <SelectBox
+              dataSource={contactStore}
+              value={header.contact || null}
+              valueExpr="id"
+              displayExpr={masterLookupDisplay}
+              searchEnabled
+              showClearButton
+              height={24}
+              stylingMode="outlined"
+              onValueChanged={(e) => setField('contact', e.value || '')}
+            />
           )}
           {field(
             'Tel',
@@ -771,8 +791,13 @@ export function SalesOrderForm({
           )}
           {field(
             'Ware House',
-            <TextBox
-              value={header.warehouse}
+            <SelectBox
+              dataSource={warehouseStore}
+              value={header.warehouse || null}
+              valueExpr="code"
+              displayExpr={siteLookupDisplay}
+              searchEnabled
+              showClearButton
               height={24}
               stylingMode="outlined"
               onValueChanged={(e) => setField('warehouse', e.value || '')}
@@ -780,7 +805,17 @@ export function SalesOrderForm({
           )}
           {field(
             'Job',
-            <TextBox value={header.job} height={24} stylingMode="outlined" onValueChanged={(e) => setField('job', e.value || '')} />
+            <SelectBox
+              dataSource={jobStore}
+              value={header.job || null}
+              valueExpr="id"
+              displayExpr={masterLookupDisplay}
+              searchEnabled
+              showClearButton
+              height={24}
+              stylingMode="outlined"
+              onValueChanged={(e) => setField('job', e.value || '')}
+            />
           )}
           {field(
             'Name',
@@ -840,8 +875,13 @@ export function SalesOrderForm({
           )}
           {field(
             'Depart.',
-            <TextBox
-              value={header.department}
+            <SelectBox
+              dataSource={departStore}
+              value={header.department || null}
+              valueExpr="id"
+              displayExpr={masterLookupDisplay}
+              searchEnabled
+              showClearButton
               height={24}
               stylingMode="outlined"
               onValueChanged={(e) => setField('department', e.value || '')}
@@ -1015,7 +1055,15 @@ export function SalesOrderForm({
           <Column dataField="totalQty" caption="TotalQty" dataType="number" width={72} allowEditing={false} />
           <Column dataField="vatPct" caption="VAT" dataType="number" width={52} />
           <Column dataField="lineTotal" caption="TOTAL" dataType="number" width={86} format="#,##0.00" allowEditing={false} />
-          <Column dataField="warehouse" caption="WH" width={90} />
+          <Column dataField="warehouse" caption="WH" width={90}>
+            <Lookup
+              dataSource={warehouseStore}
+              valueExpr="code"
+              displayExpr={siteLookupDisplay}
+              searchEnabled
+              allowClearing
+            />
+          </Column>
         </DataGrid>
       </div>
 

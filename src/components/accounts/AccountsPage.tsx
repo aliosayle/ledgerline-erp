@@ -34,6 +34,7 @@ import { cn } from '../../lib/utils';
 import { useActiveAccount } from '../../contexts/ActiveAccountContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
+import { masterLookupDisplay, masterLookupStore } from '../../lib/masterLookups';
 
 type AccountsView = 'accounts' | 'movements';
 
@@ -157,6 +158,7 @@ export function AccountsPage() {
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [accountCategories, setAccountCategories] = useState<{ id: string; name: string }[]>([]);
   const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
+  const [contactOptions, setContactOptions] = useState<{ id: string; name: string }[]>([]);
   const [view, setView] = useState<AccountsView>('accounts');
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   /** Ordered account ids from the filtered CoA when Statement was opened (Prev/Next). */
@@ -347,18 +349,45 @@ export function AccountsPage() {
     }
   }, []);
 
+  const loadContactMasters = useCallback(async () => {
+    try {
+      const res = await apiService.getMasters('contacts');
+      const opts = (res.data || [])
+        .filter((r: any) => r?.isActive !== false)
+        .map((r: any) => {
+          const id = String(r.sourceId || r.code || r.name || '').trim();
+          const name = String(r.name || id).trim();
+          return id ? { id, name: name && name !== id ? `${id} — ${name}` : name || id } : null;
+        })
+        .filter(Boolean) as { id: string; name: string }[];
+      setContactOptions(opts);
+    } catch {
+      /* keep prior */
+    }
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      const [a, c, acctCats, priceCats] = await Promise.all([
+      const [a, c, acctCats, priceCats, contacts] = await Promise.all([
         apiService.getAccounts(),
         apiService.getCurrencies(),
         apiService.getCategories({ kind: 'account', activeOnly: true }),
         apiService.getCategories({ kind: 'price', activeOnly: true }),
+        apiService.getMasters('contacts'),
       ]);
       setRows(a.data);
       setCurrencies(c.data);
       setAccountCategories(acctCats.data || []);
       setPriceCategories(priceCats.data || []);
+      const opts = (contacts.data || [])
+        .filter((r: any) => r?.isActive !== false)
+        .map((r: any) => {
+          const id = String(r.sourceId || r.code || r.name || '').trim();
+          const name = String(r.name || id).trim();
+          return id ? { id, name: name && name !== id ? `${id} — ${name}` : name || id } : null;
+        })
+        .filter(Boolean) as { id: string; name: string }[];
+      setContactOptions(opts);
     } catch (e: any) {
       toast.error(e.message || 'Failed to load accounts');
     }
@@ -542,6 +571,52 @@ export function AccountsPage() {
       },
     }),
     [accountCategories, loadCategoryMasters]
+  );
+
+  const jobStore = useMemo(() => masterLookupStore('jobs'), []);
+  const departStore = useMemo(() => masterLookupStore('departments'), []);
+
+  const jobEditorOptions = useMemo(
+    () => ({
+      dataSource: jobStore,
+      valueExpr: 'id',
+      displayExpr: masterLookupDisplay,
+      searchEnabled: true,
+      showClearButton: true,
+      placeholder: '',
+    }),
+    [jobStore]
+  );
+
+  const departEditorOptions = useMemo(
+    () => ({
+      dataSource: departStore,
+      valueExpr: 'id',
+      displayExpr: masterLookupDisplay,
+      searchEnabled: true,
+      showClearButton: true,
+      placeholder: '',
+    }),
+    [departStore]
+  );
+
+  const contactEditorOptions = useMemo(
+    () => ({
+      dataSource: contactOptions,
+      valueExpr: 'id',
+      displayExpr: 'name',
+      searchEnabled: true,
+      searchExpr: ['id', 'name'],
+      showClearButton: true,
+      placeholder: '',
+      onFocusIn: () => {
+        void loadContactMasters();
+      },
+      onOpened: () => {
+        void loadContactMasters();
+      },
+    }),
+    [contactOptions, loadContactMasters]
   );
 
   const priceCategoryEditorOptions = useMemo(
@@ -853,13 +928,25 @@ export function AccountsPage() {
 
                 {/* Right column — defaults / contact / bank */}
                 <GroupItem colCount={1} cssClass="atlas-acct-col atlas-acct-col-right">
-                  <FormItem dataField="defaultJob" editorOptions={{ maxLength: 100 }}>
+                  <FormItem
+                    dataField="defaultJob"
+                    editorType="dxSelectBox"
+                    editorOptions={jobEditorOptions}
+                  >
                     <Label text="Default Job" />
                   </FormItem>
-                  <FormItem dataField="defaultDepartment" editorOptions={{ maxLength: 100 }}>
+                  <FormItem
+                    dataField="defaultDepartment"
+                    editorType="dxSelectBox"
+                    editorOptions={departEditorOptions}
+                  >
                     <Label text="Default Depart." />
                   </FormItem>
-                  <FormItem dataField="contact" editorOptions={{ maxLength: 255 }}>
+                  <FormItem
+                    dataField="contact"
+                    editorType="dxSelectBox"
+                    editorOptions={contactEditorOptions}
+                  >
                     <Label text="Contact" />
                   </FormItem>
                   <FormItem
@@ -910,13 +997,21 @@ export function AccountsPage() {
                     <FormItem dataField="autoBillingActive" editorType="dxCheckBox">
                       <Label text="Active" />
                     </FormItem>
-                    <FormItem dataField="autoBillingJob" editorOptions={{ maxLength: 100 }}>
+                    <FormItem
+                      dataField="autoBillingJob"
+                      editorType="dxSelectBox"
+                      editorOptions={jobEditorOptions}
+                    >
                       <Label text="Job" />
                     </FormItem>
                     <FormItem dataField="autoBillingLines" editorOptions={{ maxLength: 100 }}>
                       <Label text="Lines" />
                     </FormItem>
-                    <FormItem dataField="autoBillingContact" editorOptions={{ maxLength: 255 }}>
+                    <FormItem
+                      dataField="autoBillingContact"
+                      editorType="dxSelectBox"
+                      editorOptions={contactEditorOptions}
+                    >
                       <Label text="Contact" />
                     </FormItem>
                     <FormItem dataField="autoBillingBox" editorOptions={{ maxLength: 100 }}>

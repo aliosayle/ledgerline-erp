@@ -109,7 +109,28 @@ router.get(
 
 router.get(
   '/sites/search',
-  requirePermission(...STOCK_VIEW, 'stock_ops:view_list', 'stock_ops:transfer'),
+  requirePermission(
+    ...STOCK_VIEW,
+    'stock_ops:view_list',
+    'stock_ops:transfer',
+    'sales_orders:view_list',
+    'sales_orders:create',
+    'sales_orders:edit',
+    'sales_invoices:view_list',
+    'sales_invoices:create',
+    'sales_invoices:edit',
+    'purchase_orders:view_list',
+    'purchase_orders:create',
+    'purchase_orders:edit',
+    'purchase_invoices:view_list',
+    'purchase_invoices:create',
+    'purchase_invoices:edit',
+    'delivery_orders:view_list',
+    'delivery_orders:create',
+    'delivery_orders:edit',
+    'masters_warehouses:view_list',
+    'masters:read'
+  ),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const q = typeof req.query.q === 'string' ? req.query.q : null;
     const limit = req.query.limit ? Number(req.query.limit) : 80;

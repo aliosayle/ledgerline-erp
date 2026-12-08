@@ -389,3 +389,139 @@ export async function upsertSiteRow(opts: {
   );
   return id;
 }
+
+function mapWarehouseRow(row: any) {
+  return {
+    id: row.id,
+    code: row.site_code,
+    name: row.site_name,
+    warehouseCode: row.warehouse_code || null,
+    source: row.source || null,
+    isActive: row.is_active == null ? true : Boolean(row.is_active),
+    sortOrder: row.sort_order != null ? Number(row.sort_order) : 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** Full warehouse/site master list for manage page. */
+export async function listWarehouseMasters(opts?: { activeOnly?: boolean }) {
+  await ensureStockSitesSchema();
+  const activeOnly = opts?.activeOnly === true;
+  const rows = await executeQuery(
+    `SELECT id, site_code, site_name, warehouse_code, source, is_active, sort_order, created_at, updated_at
+     FROM stock_sites
+     ${activeOnly ? 'WHERE is_active = 1 OR is_active IS NULL' : ''}
+     ORDER BY sort_order ASC, site_name ASC`
+  );
+  return rows.map(mapWarehouseRow);
+}
+
+export async function getWarehouseMasterById(id: string) {
+  await ensureStockSitesSchema();
+  const row = await executeQuerySingle(
+    `SELECT id, site_code, site_name, warehouse_code, source, is_active, sort_order, created_at, updated_at
+     FROM stock_sites WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  return row ? mapWarehouseRow(row) : null;
+}
+
+export async function createWarehouseMaster(data: {
+  code?: string | null;
+  name?: string | null;
+  warehouseCode?: string | null;
+  source?: string | null;
+  isActive?: boolean | number;
+  sortOrder?: number | null;
+}) {
+  await ensureStockSitesSchema();
+  const code = String(data.code || '').trim();
+  const name = String(data.name || '').trim();
+  if (!code) throw Object.assign(new Error('Code is required'), { status: 400 });
+  if (!name) throw Object.assign(new Error('Name is required'), { status: 400 });
+  const dupCode = await executeQuerySingle<{ id: string }>(
+    `SELECT id FROM stock_sites WHERE site_code = ? LIMIT 1`,
+    [code]
+  );
+  if (dupCode) throw Object.assign(new Error('Code already exists'), { status: 400 });
+  const dupName = await executeQuerySingle<{ id: string }>(
+    `SELECT id FROM stock_sites WHERE UPPER(TRIM(site_name)) = UPPER(?) LIMIT 1`,
+    [name]
+  );
+  if (dupName) throw Object.assign(new Error('Name already exists'), { status: 400 });
+  const id = uuidv4();
+  const isActive = data.isActive !== false && data.isActive !== 0;
+  const sortOrder = data.sortOrder != null ? Number(data.sortOrder) || 0 : 0;
+  const source = data.source != null ? String(data.source).trim() || null : 'atlas';
+  const warehouseCode =
+    data.warehouseCode != null && String(data.warehouseCode).trim()
+      ? String(data.warehouseCode).trim()
+      : null;
+  await executeQuery(
+    `INSERT INTO stock_sites
+      (id, site_code, site_name, warehouse_code, source, is_active, sort_order)
+     VALUES (?,?,?,?,?,?,?)`,
+    [id, code, name, warehouseCode, source, isActive ? 1 : 0, sortOrder]
+  );
+  return getWarehouseMasterById(id);
+}
+
+export async function updateWarehouseMaster(
+  id: string,
+  data: {
+    code?: string | null;
+    name?: string | null;
+    warehouseCode?: string | null;
+    source?: string | null;
+    isActive?: boolean | number;
+    sortOrder?: number | null;
+  }
+) {
+  await ensureStockSitesSchema();
+  const existing = await getWarehouseMasterById(id);
+  if (!existing) throw Object.assign(new Error('Not found'), { status: 404 });
+  const code =
+    data.code !== undefined ? String(data.code || '').trim() : String(existing.code || '').trim();
+  const name =
+    data.name !== undefined ? String(data.name || '').trim() : String(existing.name || '').trim();
+  if (!code) throw Object.assign(new Error('Code is required'), { status: 400 });
+  if (!name) throw Object.assign(new Error('Name is required'), { status: 400 });
+  const dupCode = await executeQuerySingle<{ id: string }>(
+    `SELECT id FROM stock_sites WHERE site_code = ? AND id <> ? LIMIT 1`,
+    [code, id]
+  );
+  if (dupCode) throw Object.assign(new Error('Code already exists'), { status: 400 });
+  const dupName = await executeQuerySingle<{ id: string }>(
+    `SELECT id FROM stock_sites WHERE UPPER(TRIM(site_name)) = UPPER(?) AND id <> ? LIMIT 1`,
+    [name, id]
+  );
+  if (dupName) throw Object.assign(new Error('Name already exists'), { status: 400 });
+  const isActive =
+    data.isActive !== undefined
+      ? data.isActive !== false && data.isActive !== 0
+      : existing.isActive;
+  const sortOrder =
+    data.sortOrder !== undefined ? Number(data.sortOrder) || 0 : existing.sortOrder;
+  const warehouseCode =
+    data.warehouseCode !== undefined
+      ? String(data.warehouseCode || '').trim() || null
+      : existing.warehouseCode;
+  const source =
+    data.source !== undefined ? String(data.source || '').trim() || null : existing.source;
+  await executeQuery(
+    `UPDATE stock_sites SET
+       site_code = ?, site_name = ?, warehouse_code = ?, source = ?, is_active = ?, sort_order = ?
+     WHERE id = ?`,
+    [code, name, warehouseCode, source, isActive ? 1 : 0, sortOrder, id]
+  );
+  return getWarehouseMasterById(id);
+}
+
+export async function deleteWarehouseMaster(id: string) {
+  await ensureStockSitesSchema();
+  const existing = await getWarehouseMasterById(id);
+  if (!existing) throw Object.assign(new Error('Not found'), { status: 404 });
+  await executeQuery(`DELETE FROM stock_sites WHERE id = ?`, [id]);
+  return true;
+}

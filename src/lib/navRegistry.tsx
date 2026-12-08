@@ -24,6 +24,7 @@ import {
   CircleDot,
   UserCog,
   Settings,
+  Warehouse,
 } from 'lucide-react';
 import { Dashboard } from '../components/dashboard/Dashboard';
 import { UsersPage } from '../components/users/UsersPage';
@@ -41,6 +42,7 @@ import {
   ContactsPage,
   TransactionScopesPage,
 } from '../components/masters/VoucherMasterPage';
+import { WarehousesPage } from '../components/masters/WarehousesPage';
 import { CategoriesPage } from '../components/masters/CategoriesPage';
 import { SettingsPage } from '../components/settings/SettingsPage';
 import { ACCOUNT_OP_GROUPS, type AccountOpId } from './accountOperations';
@@ -198,6 +200,13 @@ export const mainNavItems: NavItem[] = [
     label: 'Contacts',
     requiredPermissions: ['masters_contacts:view_list', 'masters:read'],
     component: <ContactsPage />,
+  },
+  {
+    path: '/warehouses',
+    icon: Warehouse,
+    label: 'Warehouses',
+    requiredPermissions: ['masters_warehouses:view_list', 'masters:read', 'stock:view_list', 'stock:read'],
+    component: <WarehousesPage />,
   },
   {
     path: '/transaction-scopes',

@@ -291,11 +291,13 @@ export async function listMasterLookup(
   if (allowedNames !== undefined && allowedNames !== null && !allowedNames.size) {
     return [];
   }
+  // Keep room for full Minerva masters (e.g. MGROUP ~300) plus local adds.
+  const limit = 1000;
   if (kind === 'transaction_scopes') {
     const rows = await executeQuery<{ code: string; name: string }>(
       `SELECT code, name FROM ${table}
        WHERE is_active = 1 ${filter}
-       ORDER BY code ASC LIMIT 200`,
+       ORDER BY code ASC LIMIT ${limit}`,
       params
     );
     let out = rows.map((r) => ({ id: r.code, name: r.name || r.code }));
@@ -307,7 +309,7 @@ export async function listMasterLookup(
   const rows = await executeQuery<{ name: string }>(
     `SELECT name FROM ${table}
      WHERE is_active = 1 AND name IS NOT NULL AND TRIM(name) <> '' ${filter}
-     ORDER BY name ASC LIMIT 200`,
+     ORDER BY name ASC LIMIT ${limit}`,
     params
   );
   let out = rows.map((r) => ({ id: r.name, name: r.name }));

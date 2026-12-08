@@ -207,6 +207,12 @@ export const PERMISSION_SEED: SeedPerm[] = [
     ['edit', 'Edit categories / subcategories'],
     ['delete', 'Delete categories / subcategories'],
   ]),
+  ...verbs('masters_warehouses', [
+    ['view_list', 'List warehouses / sites'],
+    ['create', 'Create warehouses / sites'],
+    ['edit', 'Edit warehouses / sites'],
+    ['delete', 'Delete warehouses / sites'],
+  ]),
 
   ...verbs('currencies', [
     ['read', 'View currencies (legacy)'],
@@ -377,6 +383,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       'masters_contacts:view_list',
       'masters_scopes:view_list',
       'masters_categories:view_list',
+      'masters_warehouses:view_list',
       'stock:view_list',
       'stock:view_detail',
     ],
@@ -426,6 +433,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       'stock_ops:post',
       'stock_movements:view_list',
       'stock_movements:view_history',
+      'masters_warehouses:view_list',
       'delivery_orders:view_list',
       'delivery_orders:view_detail',
       'delivery_orders:confirm',
@@ -469,6 +477,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       'masters_contacts:view_list',
       'masters_scopes:view_list',
       'masters_categories:view_list',
+      'masters_warehouses:view_list',
       'audit:view_list',
       'reports:view_list',
     ],

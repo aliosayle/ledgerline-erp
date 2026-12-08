@@ -725,6 +725,36 @@ class ApiService {
     );
   }
 
+  getWarehouseMasters(opts?: { activeOnly?: boolean }) {
+    const params = new URLSearchParams();
+    if (opts?.activeOnly) params.set('activeOnly', '1');
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/masters/warehouses${qs ? `?${qs}` : ''}`
+    );
+  }
+
+  createWarehouseMaster(body: any) {
+    return this.request<{ success: boolean; data: any }>(`/masters/warehouses`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  updateWarehouseMaster(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/masters/warehouses/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+
+  deleteWarehouseMaster(id: string) {
+    return this.request<{ success: boolean }>(
+      `/masters/warehouses/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  }
+
   getCategories(opts?: { kind?: 'item' | 'account' | 'price'; activeOnly?: boolean }) {
     const params = new URLSearchParams();
     if (opts?.kind) params.set('kind', opts.kind);

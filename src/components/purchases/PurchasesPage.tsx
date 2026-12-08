@@ -32,6 +32,7 @@ import {
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
+import { siteLookupDisplay, siteLookupStore } from '../../lib/masterLookups';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -402,6 +403,7 @@ export function PurchasesPage({
 
   const accountDisplay = (a: Account | null | undefined) => (a ? `${a.code} — ${a.name}` : '');
   const totals = useMemo(() => sumLines(lines), [lines]);
+  const warehouseStore = useMemo(() => siteLookupStore(), []);
   const posted = Boolean(header.postedJournalId);
 
   const openNew = () => {
@@ -700,8 +702,13 @@ export function PurchasesPage({
             )}
             {field(
               'Ware House',
-              <TextBox
-                value={header.warehouse}
+              <SelectBox
+                dataSource={warehouseStore}
+                value={header.warehouse || null}
+                valueExpr="code"
+                displayExpr={siteLookupDisplay}
+                searchEnabled
+                showClearButton
                 height={24}
                 stylingMode="outlined"
                 onValueChanged={(e) => setField('warehouse', e.value || '')}
@@ -875,7 +882,15 @@ export function PurchasesPage({
               format="#,##0.00"
               allowEditing={false}
             />
-            <Column dataField="warehouse" caption="WH" width={90} />
+            <Column dataField="warehouse" caption="WH" width={90}>
+              <Lookup
+                dataSource={warehouseStore}
+                valueExpr="code"
+                displayExpr={siteLookupDisplay}
+                searchEnabled
+                allowClearing
+              />
+            </Column>
           </DataGrid>
         </div>
 

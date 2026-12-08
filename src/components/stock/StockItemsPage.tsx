@@ -40,6 +40,7 @@ import {
 } from '../../lib/erpDataGrid';
 import { subscribeStockOp, subscribeStockOpClose } from '../../lib/stockOpBus';
 import { canUpdateEntryDate, getUserTimeWindow } from '../../lib/timeWindows';
+import { siteLookupDisplay, siteLookupStore } from '../../lib/masterLookups';
 import { StockOpModal } from './StockOpModal';
 import type { StockDocType } from './StockDocumentsPage';
 
@@ -376,6 +377,18 @@ export function StockItemsPage() {
       displayExpr: 'name',
       searchEnabled: true,
       searchExpr: ['name', 'code', 'categoryName'],
+      showClearButton: true,
+      placeholder: '',
+    }),
+    []
+  );
+
+  const warehouseEditorOptions = useMemo(
+    () => ({
+      dataSource: siteLookupStore(),
+      valueExpr: 'code',
+      displayExpr: siteLookupDisplay,
+      searchEnabled: true,
       showClearButton: true,
       placeholder: '',
     }),
@@ -900,7 +913,12 @@ export function StockItemsPage() {
                   <FormItem dataField="masdar" colSpan={1} editorOptions={{ maxLength: 64 }}>
                     <Label text="MASDAR" />
                   </FormItem>
-                  <FormItem dataField="warehouse" colSpan={2} editorOptions={{ maxLength: 64 }}>
+                  <FormItem
+                    dataField="warehouse"
+                    colSpan={2}
+                    editorType="dxSelectBox"
+                    editorOptions={warehouseEditorOptions}
+                  >
                     <Label text="WHEREIS" />
                   </FormItem>
                   <FormItem dataField="vatRaison" colSpan={2} editorOptions={{ maxLength: 64 }}>
