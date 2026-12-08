@@ -463,12 +463,191 @@ export async function listVouchers(opts: {
   return rows.map((r: any) => map(r));
 }
 
+/**
+ * Minerva docs sync historically inserted voucher headers with amount=0 and no
+ * voucher_lines. Rebuild amount / cash / debit lines from account_movements so
+ * Payment/Receipt forms show Debit and Total correctly while keeping source_id.
+ */
+async function hydrateFromMovements(row: any, lines: ReturnType<typeof mapLine>[]) {
+  const sourceId = row.source_id != null ? String(row.source_id).trim() : '';
+  if (!sourceId) return { row, lines };
+
+  const amount = n(row.amount);
+  const hasLineAmt = lines.some((l) => n(l.paidAmount) > 0 || n(l.netAmount) > 0);
+  const needsAmount = !(amount > 0);
+  const needsLines = lines.length === 0 || !hasLineAmt;
+  const needsCash = !row.cash_account_id;
+  if (!needsAmount && !needsLines && !needsCash) return { row, lines };
+
+  const journalId = row.posted_journal_id != null ? Number(row.posted_journal_id) : 0;
+  const mvs = await executeQuery<{
+    account_code: string;
+    debit: number;
+    credit: number;
+    debit_lc: number;
+    credit_lc: number;
+    currency_code: string | null;
+    exchange_rate: number | null;
+  }>(
+    journalId > 0
+      ? `SELECT account_code, debit, credit, debit_lc, credit_lc, currency_code, exchange_rate
+         FROM account_movements WHERE journal_id = ? ORDER BY id`
+      : `SELECT account_code, debit, credit, debit_lc, credit_lc, currency_code, exchange_rate
+         FROM account_movements WHERE trans_no = ? ORDER BY id`,
+    journalId > 0 ? [journalId] : [sourceId]
+  );
+  if (!mvs.length) return { row, lines };
+
+  const docType = String(row.doc_type || '');
+  const paymentFamily = isPaymentFamily(docType);
+  const receiptFamily =
+    docType === 'receipt' || docType === 'receipt_cheque' || docType === 'credit_note';
+
+  const isCashCode = (code: string) =>
+    code.startsWith('53') || code.startsWith('51') || code.startsWith('57') || code.startsWith('5');
+
+  type Side = { code: string; amt: number; amtLc: number };
+  const debitSides: Side[] = [];
+  const creditSides: Side[] = [];
+  for (const m of mvs) {
+    const code = String(m.account_code || '').trim();
+    if (!code) continue;
+    const d = n(m.debit);
+    const c = n(m.credit);
+    if (d > 0) debitSides.push({ code, amt: d, amtLc: n(m.debit_lc) });
+    if (c > 0) creditSides.push({ code, amt: c, amtLc: n(m.credit_lc) });
+  }
+
+  // Payment: debit lines = expense/AP; cash = credit bank. Receipt: opposite.
+  const partySides = paymentFamily ? debitSides : receiptFamily ? creditSides : debitSides;
+  const cashSides = paymentFamily
+    ? creditSides.filter((s) => isCashCode(s.code))
+    : debitSides.filter((s) => isCashCode(s.code));
+  const cashSide =
+    cashSides[0] ||
+    (paymentFamily ? creditSides.find((s) => s.code !== row.party_code) : debitSides.find((s) => s.code !== row.party_code));
+
+  const totalAmt = round4(partySides.reduce((s, x) => s + x.amt, 0));
+  const totalLc = round4(partySides.reduce((s, x) => s + x.amtLc, 0));
+  if (!(totalAmt > 0) && !(amount > 0)) return { row, lines };
+
+  const rate = n(mvs[0]?.exchange_rate, 0) || null;
+  const currCode = (mvs[0]?.currency_code || '').toUpperCase() || null;
+  let currencyId = row.currency_id || null;
+  if (!currencyId && currCode) {
+    const cur = await executeQuerySingle<{ id: string }>(
+      `SELECT id FROM currencies WHERE UPPER(code)=? OR UPPER(source_code)=? LIMIT 1`,
+      [currCode, currCode]
+    );
+    currencyId = cur?.id || null;
+  }
+
+  let cashAccountId = row.cash_account_id || null;
+  if (!cashAccountId && cashSide?.code) {
+    const cash = await executeQuerySingle<{ id: string }>(
+      `SELECT id FROM accounts WHERE code = ? LIMIT 1`,
+      [cashSide.code]
+    );
+    cashAccountId = cash?.id || null;
+  }
+
+  const finalAmount = amount > 0 ? amount : totalAmt;
+  const finalLc = row.amount_lc != null ? n(row.amount_lc) : totalLc || null;
+
+  // Persist repair so list/edit stay consistent (idempotent).
+  await executeQuery(
+    `UPDATE vouchers SET
+       amount = CASE WHEN amount = 0 THEN ? ELSE amount END,
+       amount_lc = COALESCE(amount_lc, ?),
+       amount_fin = COALESCE(amount_fin, ?),
+       curr_value = COALESCE(curr_value, ?),
+       curr_rate = COALESCE(curr_rate, ?),
+       currency_id = COALESCE(currency_id, ?),
+       cash_account_id = COALESCE(cash_account_id, ?)
+     WHERE id = ?`,
+    [
+      finalAmount,
+      finalLc,
+      finalAmount,
+      finalAmount,
+      rate,
+      currencyId,
+      cashAccountId,
+      row.id,
+    ]
+  );
+
+  let nextLines = lines;
+  if (needsLines && paymentFamily && partySides.length) {
+    const acctCodes = [...new Set(partySides.map((s) => s.code))];
+    const accts = await executeQuery<{ id: string; code: string; name: string }>(
+      `SELECT id, code, name FROM accounts WHERE code IN (${acctCodes.map(() => '?').join(',')})`,
+      acctCodes
+    );
+    const byCode = new Map(accts.map((a) => [a.code, a]));
+    await executeQuery(`DELETE FROM voucher_lines WHERE voucher_id = ?`, [row.id]);
+    nextLines = [];
+    let i = 0;
+    for (const side of partySides) {
+      i += 1;
+      const acct = byCode.get(side.code);
+      const lineId = uuidv4();
+      await executeQuery(
+        `INSERT INTO voucher_lines (
+          id, voucher_id, line_no, account_id, account_code, line_type, line_date, note,
+          currency_id, curr_rate, net_amount, paid_amount, amount_lc
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [
+          lineId,
+          row.id,
+          i,
+          acct?.id || null,
+          side.code,
+          null,
+          row.voucher_date || null,
+          row.note || null,
+          currencyId,
+          rate,
+          side.amt,
+          side.amt,
+          side.amtLc || null,
+        ]
+      );
+      nextLines.push(
+        mapLine({
+          id: lineId,
+          voucher_id: row.id,
+          line_no: i,
+          account_id: acct?.id || null,
+          account_code: side.code,
+          account_name: acct?.name || null,
+          line_type: null,
+          line_date: row.voucher_date || null,
+          note: row.note || null,
+          doc_no: null,
+          ref_no: null,
+          currency_id: currencyId,
+          currency_code: currCode,
+          curr_rate: rate,
+          net_amount: side.amt,
+          paid_amount: side.amt,
+          amount_lc: side.amtLc || null,
+        })
+      );
+    }
+  }
+
+  const refreshed = await executeQuery(`${SELECT} WHERE v.id = ? LIMIT 1`, [row.id]);
+  return { row: refreshed[0] || row, lines: nextLines.length ? nextLines : await loadLines(row.id) };
+}
+
 export async function getVoucherById(id: string) {
   await ensureVouchersSchema();
   const rows = await executeQuery(`${SELECT} WHERE v.id = ? LIMIT 1`, [id]);
   if (!rows[0]) return null;
   const lines = await loadLines(id);
-  return map(rows[0], lines);
+  const hydrated = await hydrateFromMovements(rows[0], lines);
+  return map(hydrated.row, hydrated.lines);
 }
 
 async function nextDocNo(_prefix: string) {

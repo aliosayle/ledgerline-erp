@@ -808,33 +808,39 @@ export function VouchersPage({
         }
         const rawLines = v?.lines || [];
         if (multiPayment) {
+          const headerAmt = Number(v?.amount ?? row.amount) || 0;
+          const headerLc = Number(v?.amountLc ?? row.amountLc) || 0;
           const hasDebitAccts = rawLines.some((l: any) => l.accountId || l.accountCode);
-          if (hasDebitAccts) {
-            const dls: DebitLine[] = rawLines.map((l: any, i: number) => ({
-              lineNo: l.lineNo || i + 1,
-              accountId: l.accountId || '',
-              accountCode: l.accountCode || '',
-              accountName: l.accountName || '',
-              currencyId: l.currencyId || v?.currencyId || '',
-              currencyCode: l.currencyCode || '',
-              currRate: l.currRate ?? v?.currRate ?? null,
-              note: l.note || '',
-              refNo: l.refNo || '',
-              debit: Number(l.paidAmount) || Number(l.netAmount) || 0,
-              amountLc:
-                l.amountLc != null
-                  ? Number(l.amountLc)
-                  : recomputeDebitLc(
-                      Number(l.paidAmount) || Number(l.netAmount) || 0,
-                      l.currRate ?? v?.currRate ?? null
-                    ),
-            }));
+          const lineAmt = (l: any) =>
+            Number(l.paidAmount) || Number(l.netAmount) || Number(l.debit) || 0;
+          const linesHaveAmt = rawLines.some((l: any) => lineAmt(l) > 0);
+          if (hasDebitAccts && (linesHaveAmt || headerAmt <= 0)) {
+            const dls: DebitLine[] = rawLines.map((l: any, i: number) => {
+              const debit = lineAmt(l) || (rawLines.length === 1 ? headerAmt : 0);
+              return {
+                lineNo: l.lineNo || i + 1,
+                accountId: l.accountId || '',
+                accountCode: l.accountCode || '',
+                accountName: l.accountName || '',
+                currencyId: l.currencyId || v?.currencyId || '',
+                currencyCode: l.currencyCode || '',
+                currRate: l.currRate ?? v?.currRate ?? null,
+                note: l.note || '',
+                refNo: l.refNo || '',
+                debit,
+                amountLc:
+                  l.amountLc != null
+                    ? Number(l.amountLc)
+                    : recomputeDebitLc(debit, l.currRate ?? v?.currRate ?? null),
+              };
+            });
             const next = dls.length ? dls : [blankDebitLine(1)];
             setDebitLines(next);
             debitLinesRef.current = next;
+            syncDebitTotals(next);
             syncAccInfoFromFirstDebit(next);
           } else {
-            // Legacy payment: party was the single debit — seed one debit line.
+            // Legacy / Minerva header-only: party was the single debit — seed from header amount.
             const seed: DebitLine[] = [
               blankDebitLine(1, {
                 accountId: v?.partyAccountId || row.partyAccountId || '',
@@ -843,12 +849,15 @@ export function VouchersPage({
                 currencyId: v?.currencyId || row.currencyId || '',
                 currencyCode: v?.currencyCode || '',
                 currRate: v?.currRate ?? row.currRate ?? null,
-                debit: Number(v?.amount ?? row.amount) || 0,
-                amountLc: Number(v?.amountLc ?? row.amountLc) || 0,
+                debit: headerAmt,
+                amountLc:
+                  headerLc ||
+                  recomputeDebitLc(headerAmt, v?.currRate ?? row.currRate ?? null),
               }),
             ];
             setDebitLines(seed);
             debitLinesRef.current = seed;
+            syncDebitTotals(seed);
             syncAccInfoFromFirstDebit(seed);
           }
           setLines([blankLine(1)]);

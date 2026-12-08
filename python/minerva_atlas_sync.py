@@ -1910,7 +1910,7 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
         ibc.execute(
             """
             SELECT ID, JID, SID, ATYPE, ADATE, TRANSNO, NOTE, CURRID, CURRVAL,
-                   SDEBIT, SCREDIT, USER_
+                   SDEBIT, SCREDIT, SDEBITLC, SCREDITLC, USER_
             FROM SACCOUNT
             WHERE ID > ?
             ORDER BY ID
@@ -1949,17 +1949,52 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
                         "date": parse_date(row.get("ADATE")),
                         "note": nz(row.get("NOTE"), 2000),
                         "user": nz(row.get("USER_"), 100),
-                        "sids": [],
+                        "sids": [],  # list[str] for trade; vouchers also use sid_amts
+                        "sid_amts": [],  # (sid, debit, credit, debit_lc, credit_lc)
+                        "amount": 0.0,
+                        "amount_lc": 0.0,
+                        "curr": nz(row.get("CURRID"), 16),
+                        "rate": num(row.get("CURRVAL"), None),
                     }
                     g = groups[tn]
                 sid = s(row.get("SID"))
+                debit = num(row.get("SDEBIT"), 0.0) or 0.0
+                credit = num(row.get("SCREDIT"), 0.0) or 0.0
+                debit_lc = num(row.get("SDEBITLC"), 0.0) or 0.0
+                credit_lc = num(row.get("SCREDITLC"), 0.0) or 0.0
                 if sid:
                     g["sids"].append(sid)
+                    g["sid_amts"].append((sid, debit, credit, debit_lc, credit_lc))
+                amt = debit if debit > 0 else credit
+                if amt > float(g.get("amount") or 0):
+                    g["amount"] = float(amt)
+                amt_lc = debit_lc if debit_lc > 0 else credit_lc
+                if amt_lc > float(g.get("amount_lc") or 0):
+                    g["amount_lc"] = float(amt_lc)
+                if g.get("rate") is None:
+                    g["rate"] = num(row.get("CURRVAL"), None)
+                if not g.get("curr"):
+                    g["curr"] = nz(row.get("CURRID"), 16)
             if limit and len(groups) >= limit:
                 break
 
         ib.close()
         log(f"[{name}] distinct TRANSNOs in window: {len(groups)}")
+
+        # currency lookup by ISO / Minerva source / numeric CURRID
+        cur.execute("SELECT id, code, source_code FROM currencies")
+        currencies: dict[str, str] = {}
+        for cid, code, source in cur.fetchall():
+            if code:
+                currencies[str(code).upper()] = str(cid)
+            if source:
+                currencies[str(source).upper()] = str(cid)
+        if "USD" in currencies:
+            currencies["US"] = currencies["USD"]
+            currencies["1"] = currencies["USD"]
+        if "CDF" in currencies:
+            currencies["FC"] = currencies["CDF"]
+            currencies["2"] = currencies["CDF"]
 
         stats = {
             "sales_insert": 0,
@@ -2055,34 +2090,97 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
                 if tn in existing["vouchers"]:
                     stats["skipped_existing"] += 1
                     continue
+                # Prefer AR/AP-like party (4xxx); cash/bank (5xxx) as paying/receiving account
+                party_sid = cash_sid = None
+                for sid, debit, credit, _dl, _cl in g.get("sid_amts") or []:
+                    if sid.startswith("4") and party_sid is None:
+                        party_sid = sid
+                    if (
+                        sid.startswith("53") or sid.startswith("51") or sid.startswith("5")
+                    ) and cash_sid is None:
+                        cash_sid = sid
+                if not party_sid:
+                    party_sid = party
+                if not cash_sid:
+                    for sid, _d, _c, _dl, _cl in g.get("sid_amts") or []:
+                        if sid != party_sid:
+                            cash_sid = sid
+                            break
+                party = party_sid
+                acct_id = accounts.get(party) if party else None
                 if not acct_id:
                     stats["skipped_no_party"] = stats.get("skipped_no_party", 0) + 1
                     continue
+                cash_id = accounts.get(cash_sid) if cash_sid else None
+                amount = float(g.get("amount") or 0)
+                amount_lc = float(g.get("amount_lc") or 0) or None
+                curr_key = s(g.get("curr")).upper()
+                currency_id = currencies.get(curr_key) or currencies.get("USD")
+                rate = g.get("rate")
                 if dry_run:
                     stats["voucher_insert"] += 1
                     continue
+                atlas_id = str(uuid.uuid4())
                 cur.execute(
                     """
                     INSERT INTO vouchers (
                       id, doc_type, status, doc_no, voucher_date,
-                      party_account_id, party_code, note,
-                      amount, source_id, source_atype, posted_journal_id, posted_by, created_by
-                    ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,0,%s,%s,%s,%s,'minerva-sync')
+                      party_account_id, party_code, cash_account_id,
+                      currency_id, curr_rate, curr_value, note,
+                      amount, amount_fin, amount_lc,
+                      source_id, source_atype, posted_journal_id, posted_by, created_by
+                    ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'minerva-sync')
                     """,
                     (
-                        str(uuid.uuid4()),
+                        atlas_id,
                         ATYPE_VOUCHER[atype],
                         tn[-16:],
                         order_date,
                         acct_id,
                         party,
+                        cash_id,
+                        currency_id,
+                        rate,
+                        amount,
                         g["note"],
+                        amount,
+                        amount,
+                        amount_lc,
                         tn,
                         atype,
                         jid or None,
                         g["user"],
                     ),
                 )
+                # Payment/Pay Check: debit lines from SACCOUNT debit sides
+                doc_type = ATYPE_VOUCHER[atype]
+                if doc_type in ("payment", "payment_cheque") and amount > 0:
+                    line_no = 0
+                    for sid, debit, _credit, debit_lc, _credit_lc in g.get("sid_amts") or []:
+                        if not (debit and debit > 0):
+                            continue
+                        line_no += 1
+                        cur.execute(
+                            """
+                            INSERT INTO voucher_lines (
+                              id, voucher_id, line_no, account_id, account_code,
+                              currency_id, curr_rate, net_amount, paid_amount, amount_lc
+                            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                            """,
+                            (
+                                str(uuid.uuid4()),
+                                atlas_id,
+                                line_no,
+                                accounts.get(sid),
+                                sid,
+                                currency_id,
+                                rate,
+                                float(debit),
+                                float(debit),
+                                float(debit_lc) if debit_lc else None,
+                            ),
+                        )
+                        stats["lines_inserted"] += 1
                 stats["voucher_insert"] += 1
                 existing["vouchers"].add(tn)
 
@@ -2145,16 +2243,253 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
         return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
 
 
+def run_voucher_amounts(dry_run: bool, limit: int | None) -> SliceResult:
+    """Backfill amount / cash / debit lines for imported vouchers from account_movements.
+
+    Docs sync historically inserted vouchers with amount=0 and no voucher_lines.
+    Rebuild from posted_journal_id movements (ATLAS copy of Minerva ledger).
+    """
+    t0 = time.time()
+    name = "voucher_amounts"
+    try:
+        cn = atlas_connect()
+        cur = cn.cursor()
+        cur.execute(
+            """
+            SELECT v.id, v.doc_type, v.source_id, v.posted_journal_id, v.party_code,
+                   v.voucher_date, v.note, v.amount, v.cash_account_id
+            FROM vouchers v
+            WHERE v.source_id IS NOT NULL AND v.source_id <> ''
+              AND (v.amount = 0 OR v.amount IS NULL
+                   OR NOT EXISTS (
+                     SELECT 1 FROM voucher_lines vl WHERE vl.voucher_id = v.id
+                   ))
+            ORDER BY v.voucher_date DESC, v.id
+            """
+        )
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        if limit:
+            rows = rows[:limit]
+        log(f"[{name}] vouchers needing amount/lines: {len(rows)}")
+
+        cur.execute("SELECT id, code FROM accounts")
+        accounts = {str(code): str(i) for i, code in cur.fetchall()}
+        cur.execute("SELECT id, code, source_code FROM currencies")
+        currencies: dict[str, str] = {}
+        for cid, code, source in cur.fetchall():
+            if code:
+                currencies[str(code).upper()] = str(cid)
+            if source:
+                currencies[str(source).upper()] = str(cid)
+
+        stats = {
+            "need": len(rows),
+            "updated": 0,
+            "lines_inserted": 0,
+            "skipped_no_mv": 0,
+            "dry_run": dry_run,
+        }
+
+        def is_cash(code: str) -> bool:
+            return code.startswith(("53", "51", "57", "5"))
+
+        # Process in journal_id chunks — one movements query per chunk
+        chunk_size = 400
+        for start in range(0, len(rows), chunk_size):
+            chunk = rows[start : start + chunk_size]
+            jids = [int(v["posted_journal_id"]) for v in chunk if v.get("posted_journal_id")]
+            srcs = [str(v["source_id"]) for v in chunk if not v.get("posted_journal_id")]
+            mv_by_jid: dict[int, list[dict[str, Any]]] = {}
+            mv_by_src: dict[str, list[dict[str, Any]]] = {}
+            if jids:
+                # chunk IN lists further if needed
+                for j0 in range(0, len(jids), 200):
+                    part = jids[j0 : j0 + 200]
+                    ph = ",".join(["%s"] * len(part))
+                    cur.execute(
+                        f"""
+                        SELECT journal_id, account_code, debit, credit, debit_lc, credit_lc,
+                               currency_code, exchange_rate
+                        FROM account_movements
+                        WHERE journal_id IN ({ph})
+                        ORDER BY journal_id, id
+                        """,
+                        tuple(part),
+                    )
+                    mv_cols = [d[0] for d in cur.description]
+                    for r in cur.fetchall():
+                        m = dict(zip(mv_cols, r))
+                        mv_by_jid.setdefault(int(m["journal_id"]), []).append(m)
+            if srcs:
+                for s0 in range(0, len(srcs), 200):
+                    part = srcs[s0 : s0 + 200]
+                    ph = ",".join(["%s"] * len(part))
+                    cur.execute(
+                        f"""
+                        SELECT trans_no, account_code, debit, credit, debit_lc, credit_lc,
+                               currency_code, exchange_rate
+                        FROM account_movements
+                        WHERE trans_no IN ({ph})
+                        ORDER BY trans_no, id
+                        """,
+                        tuple(part),
+                    )
+                    mv_cols = [d[0] for d in cur.description]
+                    for r in cur.fetchall():
+                        m = dict(zip(mv_cols, r))
+                        mv_by_src.setdefault(str(m["trans_no"]), []).append(m)
+
+            for v in chunk:
+                jid = v.get("posted_journal_id")
+                src = str(v.get("source_id") or "")
+                mvs = mv_by_jid.get(int(jid), []) if jid else mv_by_src.get(src, [])
+                if not mvs:
+                    stats["skipped_no_mv"] += 1
+                    continue
+
+                doc_type = v.get("doc_type") or ""
+                payment = doc_type in ("payment", "payment_cheque")
+                debit_sides = []
+                credit_sides = []
+                for m in mvs:
+                    code = s(m.get("account_code"))
+                    if not code:
+                        continue
+                    d = float(m.get("debit") or 0)
+                    c = float(m.get("credit") or 0)
+                    if d > 0:
+                        debit_sides.append((code, d, float(m.get("debit_lc") or 0)))
+                    if c > 0:
+                        credit_sides.append((code, c, float(m.get("credit_lc") or 0)))
+
+                party_sides = debit_sides if payment else credit_sides
+                cash_sides = [
+                    x for x in (credit_sides if payment else debit_sides) if is_cash(x[0])
+                ]
+                cash_code = cash_sides[0][0] if cash_sides else None
+                if not cash_code:
+                    other = credit_sides if payment else debit_sides
+                    for code, _a, _l in other:
+                        if code != v.get("party_code"):
+                            cash_code = code
+                            break
+
+                total = sum(a for _c, a, _l in party_sides) if party_sides else 0.0
+                total_lc = sum(l for _c, _a, l in party_sides) if party_sides else 0.0
+                if total <= 0:
+                    total = max(
+                        (
+                            float(m.get("debit") or 0) or float(m.get("credit") or 0)
+                            for m in mvs
+                        ),
+                        default=0.0,
+                    )
+                    total_lc = max(
+                        (
+                            float(m.get("debit_lc") or 0) or float(m.get("credit_lc") or 0)
+                            for m in mvs
+                        ),
+                        default=0.0,
+                    )
+                if total <= 0:
+                    stats["skipped_no_mv"] += 1
+                    continue
+
+                rate = num(mvs[0].get("exchange_rate"), None)
+                curr_code = s(mvs[0].get("currency_code")).upper()
+                currency_id = currencies.get(curr_code) if curr_code else None
+                cash_id = accounts.get(cash_code) if cash_code else None
+
+                if dry_run:
+                    stats["updated"] += 1
+                    if payment:
+                        stats["lines_inserted"] += max(1, len(party_sides) or 1)
+                    continue
+
+                cur.execute(
+                    """
+                    UPDATE vouchers SET
+                      amount=%s,
+                      amount_fin=COALESCE(amount_fin, %s),
+                      amount_lc=COALESCE(amount_lc, %s),
+                      curr_value=COALESCE(curr_value, %s),
+                      curr_rate=COALESCE(curr_rate, %s),
+                      currency_id=COALESCE(currency_id, %s),
+                      cash_account_id=COALESCE(cash_account_id, %s)
+                    WHERE id=%s
+                    """,
+                    (
+                        total,
+                        total,
+                        total_lc or None,
+                        total,
+                        rate,
+                        currency_id,
+                        cash_id,
+                        v["id"],
+                    ),
+                )
+
+                if payment and party_sides:
+                    cur.execute("DELETE FROM voucher_lines WHERE voucher_id=%s", (v["id"],))
+                    for li, (code, amt, amt_lc) in enumerate(party_sides, start=1):
+                        cur.execute(
+                            """
+                            INSERT INTO voucher_lines (
+                              id, voucher_id, line_no, account_id, account_code,
+                              currency_id, curr_rate, net_amount, paid_amount, amount_lc, note
+                            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                            """,
+                            (
+                                str(uuid.uuid4()),
+                                v["id"],
+                                li,
+                                accounts.get(code),
+                                code,
+                                currency_id,
+                                rate,
+                                amt,
+                                amt,
+                                amt_lc or None,
+                                nz(v.get("note"), 500),
+                            ),
+                        )
+                        stats["lines_inserted"] += 1
+
+                stats["updated"] += 1
+
+            if not dry_run:
+                cn.commit()
+            log(f"[{name}] {min(start + chunk_size, len(rows))}/{len(rows)} updated={stats['updated']}")
+
+        if not dry_run:
+            cn.commit()
+        cur.close()
+        cn.close()
+        return SliceResult(name=name, ok=True, stats=stats, elapsed_s=time.time() - t0)
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+
+
 # ─── CLI ───────────────────────────────────────────────────────────────────
 
 
-SLICES = ("masters", "stock", "stock_moves", "movements", "docs", "doc_lines")
+SLICES = (
+    "masters",
+    "stock",
+    "stock_moves",
+    "movements",
+    "docs",
+    "doc_lines",
+    "voucher_amounts",
+)
 
 
 def parse_slices(raw: str) -> list[str]:
     raw = (raw or "all").strip().lower()
     if raw in ("all", "*"):
-        # stock_moves is opt-in (large); doc_lines backfills ITEMS for existing headers
+        # stock_moves / voucher_amounts opt-in when large; default keeps prior slices + doc_lines
         return ["masters", "stock", "movements", "docs", "doc_lines"]
     parts = [p.strip() for p in raw.split(",") if p.strip()]
     bad = [p for p in parts if p not in SLICES]
@@ -2170,7 +2505,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--slice",
         default="all",
-        help="Comma list: masters,stock,stock_moves,movements,docs,doc_lines or all (default all)",
+        help="Comma list: masters,stock,stock_moves,movements,docs,doc_lines,voucher_amounts or all",
     )
     ap.add_argument(
         "--since-id",
@@ -2264,6 +2599,9 @@ def main(argv: list[str] | None = None) -> int:
     if "doc_lines" in slices:
         log("--- doc_lines ---")
         results.append(run_doc_lines(args.dry_run, args.limit))
+    if "voucher_amounts" in slices:
+        log("--- voucher_amounts ---")
+        results.append(run_voucher_amounts(args.dry_run, args.limit))
 
     # After movements: drop Type 25 ghosts so balances stay correct
     if args.prune_type25 or ("movements" in slices and not args.dry_run):
