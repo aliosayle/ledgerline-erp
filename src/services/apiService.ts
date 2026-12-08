@@ -1,15 +1,11 @@
-/** Prefer same-origin `/api/v1` (Vite proxies to Express) so LAN hosts work. */
+/**
+ * Prefer same-origin `/api/v1` so Vite's proxy reaches Express on this PC.
+ * LAN clients then only need the Vite port (5174); no cross-origin :3010.
+ * Override with VITE_API_BASE_URL when not using the Vite proxy.
+ */
 function resolveApiBase(): string {
   const env = import.meta.env.VITE_API_BASE_URL as string | undefined;
   if (env && env.trim()) return env.replace(/\/$/, '');
-  if (typeof window !== 'undefined' && window.location?.hostname) {
-    const { protocol, hostname } = window.location;
-    // Dev: talk to API on same host, port 3010 (works for localhost and LAN IPs)
-    if (hostname === 'localhost' || hostname === '127.0.0.1') {
-      return `${protocol}//${hostname}:3010/api/v1`;
-    }
-    return `${protocol}//${hostname}:3010/api/v1`;
-  }
   return '/api/v1';
 }
 
