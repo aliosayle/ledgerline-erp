@@ -168,6 +168,45 @@ export async function recomputeFreeQty(itemCode?: string) {
   await executeQuery(`UPDATE stock_items SET free_qty = GREATEST(0, qty - reserve_qty)`);
 }
 
+/** Minerva POS often posts SI/PI to clearing GL (SALES $/PURCHASES $); client text is on the doc note. */
+function isClearingPartyAccount(code: string | null | undefined, name: string | null | undefined) {
+  const c = String(code || '').trim().toUpperCase();
+  const n = String(name || '').trim().toUpperCase();
+  if (!c && !n) return false;
+  if (/^7010/.test(c) || /^6011/.test(c)) return true;
+  if (n === 'SALES $' || n === 'SALES LC' || n.startsWith('SALES ') || n.startsWith('PURCHASE')) {
+    return true;
+  }
+  return false;
+}
+
+function resolveMovementParty(row: any): {
+  partyCode: string | null;
+  partyName: string | null;
+  partyAccountName: string | null;
+} {
+  const partyCode = row.party_code != null && String(row.party_code).trim() !== ''
+    ? String(row.party_code).trim()
+    : null;
+  const ship = row.party_ship_name != null ? String(row.party_ship_name).trim() : '';
+  const contact = row.party_contact != null ? String(row.party_contact).trim() : '';
+  const acct = row.party_account_name != null ? String(row.party_account_name).trim() : '';
+  const docNote = row.party_doc_note != null ? String(row.party_doc_note).trim() : '';
+
+  let partyName: string | null = null;
+  if (ship) partyName = ship;
+  else if (contact) partyName = contact;
+  else if (isClearingPartyAccount(partyCode, acct) && docNote) partyName = docNote;
+  else if (acct) partyName = acct;
+  else if (docNote) partyName = docNote;
+
+  return {
+    partyCode,
+    partyName,
+    partyAccountName: acct || null,
+  };
+}
+
 function mapStockMovementRow(row: any, extras?: { balance?: number | null }) {
   const fromCode = row.site_from ?? null;
   const toCode = row.site_to ?? null;
@@ -178,6 +217,7 @@ function mapStockMovementRow(row: any, extras?: { balance?: number | null }) {
   const toLabel = row.site_to_name != null && String(row.site_to_name).trim() !== ''
     ? String(row.site_to_name)
     : toCode;
+  const party = resolveMovementParty(row);
   return {
     id: row.id,
     itemCode: row.item_code,
@@ -197,6 +237,9 @@ function mapStockMovementRow(row: any, extras?: { balance?: number | null }) {
     siteToCode: toCode,
     siteFrom: fromLabel,
     siteTo: toLabel,
+    partyCode: party.partyCode,
+    partyName: party.partyName,
+    partyAccountName: party.partyAccountName,
     note: row.note,
     postedBy: row.posted_by,
     sourceItemId: row.source_item_id,
@@ -286,16 +329,56 @@ export async function listStockMovements(opts: {
   }
 
   const lim = Math.min(2000, Math.max(1, Number(opts.limit) || 200));
+  // Party/client: join SO/DO/PO by doc_id when present, else by doc_no (Minerva STMOVE has doc_id NULL).
   const sql = `
     SELECT
       m.*,
       COALESCE(NULLIF(sf.site_name, ''), NULLIF(ipsf.site_name, ''), m.site_from) AS site_from_name,
-      COALESCE(NULLIF(st.site_name, ''), NULLIF(ipst.site_name, ''), m.site_to) AS site_to_name
+      COALESCE(NULLIF(st.site_name, ''), NULLIF(ipst.site_name, ''), m.site_to) AS site_to_name,
+      COALESCE(
+        so.customer_code, so2.customer_code,
+        d.customer_code, d2.customer_code,
+        po.supplier_code, po2.supplier_code
+      ) AS party_code,
+      COALESCE(
+        NULLIF(so.ship_name, ''), NULLIF(so2.ship_name, '')
+      ) AS party_ship_name,
+      COALESCE(
+        NULLIF(so.contact, ''), NULLIF(so2.contact, '')
+      ) AS party_contact,
+      COALESCE(sa.name, sa2.name, da.name, da2.name, pa.name, pa2.name) AS party_account_name,
+      COALESCE(
+        NULLIF(so.note, ''), NULLIF(so2.note, ''),
+        NULLIF(po.note, ''), NULLIF(po2.note, ''),
+        NULLIF(d.note, ''), NULLIF(d2.note, '')
+      ) AS party_doc_note
     FROM stock_movements m
     LEFT JOIN stock_sites sf ON sf.site_code = m.site_from
     LEFT JOIN stock_sites st ON st.site_code = m.site_to
     LEFT JOIN stock_intprice_sites ipsf ON ipsf.site_code = m.site_from
     LEFT JOIN stock_intprice_sites ipst ON ipst.site_code = m.site_to
+    LEFT JOIN sales_orders so
+      ON m.doc_family = 'sales' AND m.doc_id IS NOT NULL AND so.id = m.doc_id
+    LEFT JOIN sales_orders so2
+      ON m.doc_family = 'sales' AND m.doc_id IS NULL AND m.doc_no IS NOT NULL AND so2.doc_no = m.doc_no
+    LEFT JOIN accounts sa ON sa.id = so.customer_account_id
+    LEFT JOIN accounts sa2 ON sa2.id = so2.customer_account_id
+    LEFT JOIN delivery_orders d
+      ON m.doc_family = 'sales'
+      AND m.doc_type IN ('delivery_order', 'depot_order')
+      AND m.doc_id IS NOT NULL AND d.id = m.doc_id
+    LEFT JOIN delivery_orders d2
+      ON m.doc_family = 'sales'
+      AND m.doc_type IN ('delivery_order', 'depot_order')
+      AND m.doc_id IS NULL AND m.doc_no IS NOT NULL AND d2.doc_no = m.doc_no
+    LEFT JOIN accounts da ON da.id = d.customer_account_id
+    LEFT JOIN accounts da2 ON da2.id = d2.customer_account_id
+    LEFT JOIN purchase_orders po
+      ON m.doc_family = 'purchase' AND m.doc_id IS NOT NULL AND po.id = m.doc_id
+    LEFT JOIN purchase_orders po2
+      ON m.doc_family = 'purchase' AND m.doc_id IS NULL AND m.doc_no IS NOT NULL AND po2.doc_no = m.doc_no
+    LEFT JOIN accounts pa ON pa.id = po.supplier_account_id
+    LEFT JOIN accounts pa2 ON pa2.id = po2.supplier_account_id
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY m.moved_at DESC, m.created_at DESC
     LIMIT ?

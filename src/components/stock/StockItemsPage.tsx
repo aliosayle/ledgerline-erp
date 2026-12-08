@@ -76,7 +76,7 @@ function remountGridDims(ref: RefObject<DataGridRef | null>) {
 }
 
 const LIST_STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
-const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v2';
+const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v3';
 const SITES_STORAGE_KEY = 'ledgerline-stock-items-sites-grid-v1';
 const SITE_PRICES_STORAGE_KEY = 'ledgerline-stock-items-site-prices-grid-v1';
 const PENDING_STORAGE_KEY = 'ledgerline-stock-items-pending-grid-v1';
@@ -1170,6 +1170,9 @@ export function StockItemsPage() {
             <Column dataField="docType" caption="Type" width={140} allowSearch />
             <Column dataField="docNo" caption="Doc" width={100} allowSearch />
             <Column dataField="docId" caption="Doc Id" visible={false} showInColumnChooser={false} />
+            <Column dataField="partyCode" caption="Party" width={90} allowSearch />
+            <Column dataField="partyName" caption="Client" minWidth={160} allowSearch />
+            <Column dataField="partyAccountName" caption="Party Acc" width={120} allowSearch visible={false} />
             <Column dataField="qtyIn" caption="In" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="qtyOut" caption="Out" dataType="number" format="#,##0.###" width={90} />
             <Column dataField="qtyDelta" caption="Δ Qty" dataType="number" format="#,##0.###" width={90} />
