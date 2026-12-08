@@ -307,15 +307,108 @@ def show_status() -> int:
         ("purchase source_id", "SELECT COUNT(*) FROM purchase_orders WHERE source_id IS NOT NULL"),
         ("vouchers source_id", "SELECT COUNT(*) FROM vouchers WHERE source_id IS NOT NULL"),
         ("journals source_id", "SELECT COUNT(*) FROM gl_journals WHERE source_id IS NOT NULL"),
+        (
+            "type25 movements",
+            "SELECT COUNT(*) FROM account_movements WHERE doc_type=25 "
+            "OR LOWER(COALESCE(doc_type_label,'')) LIKE '%type 25%'",
+        ),
     ]:
         try:
             cur.execute(sql)
             log(f"  {label:22} {cur.fetchone()[0]}")
         except Exception as e:
             log(f"  {label:22} ERR {e}")
+    # Type 25 ghost hint (IDs in ATLAS but not live IB) — year-open lines get re-issued
+    try:
+        ib = connect_readonly(timeout=60)
+        ibc = ib.cursor()
+        ibc.execute("SELECT COUNT(*) FROM SACCOUNT WHERE ATYPE=25")
+        ib_t25 = int(ibc.fetchone()[0])
+        ib.close()
+        cur.execute(
+            "SELECT COUNT(*) FROM account_movements WHERE doc_type=25 "
+            "OR LOWER(COALESCE(doc_type_label,'')) LIKE '%type 25%'"
+        )
+        atlas_t25 = int(cur.fetchone()[0])
+        log(f"  {'IB ATYPE25':22} {ib_t25}")
+        if atlas_t25 != ib_t25:
+            log(
+                f"  type25 drift         ATLAS={atlas_t25} IB={ib_t25} "
+                f"(run --prune-type25 if ATLAS higher)"
+            )
+    except Exception as e:
+        log(f"  type25 IB compare    ERR {e}")
     cur.close()
     cn.close()
     return 0 if not ib_err else 1
+
+
+def prune_type25_ghosts(dry_run: bool = False) -> SliceResult:
+    """Remove ATLAS Type 25 rows whose SACCOUNT.ID is absent from live IB.
+
+    Minerva year-open (ATYPE 25) lines have been re-issued under new IDs; an older
+    ETL/import wave left ghost IDs that double balances. Upsert-by-id cannot
+    remove them — prune explicitly. Never touches users/auth/logs.
+    """
+    t0 = time.time()
+    name = "prune_type25"
+    try:
+        ib = connect_readonly(timeout=180)
+        ibc = ib.cursor()
+        ibc.execute("SELECT ID FROM SACCOUNT WHERE ATYPE=25")
+        live = {int(r[0]) for r in ibc.fetchall()}
+        ib.close()
+
+        cn = atlas_connect()
+        cur = cn.cursor()
+        cur.execute(
+            "SELECT id FROM account_movements WHERE doc_type=25 "
+            "OR LOWER(COALESCE(doc_type_label,'')) LIKE '%type 25%'"
+        )
+        atlas_ids = [int(r[0]) for r in cur.fetchall()]
+        ghosts = [i for i in atlas_ids if i not in live]
+        log(
+            f"[{name}] ATLAS type25={len(atlas_ids)} IB live={len(live)} ghosts={len(ghosts)}"
+        )
+        deleted = 0
+        if ghosts and not dry_run:
+            for i in range(0, len(ghosts), BATCH):
+                chunk = ghosts[i : i + BATCH]
+                ph = ",".join(["%s"] * len(chunk))
+                cur.execute(
+                    f"DELETE FROM account_movements WHERE id IN ({ph}) AND "
+                    "(doc_type=25 OR LOWER(COALESCE(doc_type_label,'')) LIKE '%type 25%')",
+                    chunk,
+                )
+                deleted += cur.rowcount
+                cn.commit()
+                log(f"[{name}] deleted {deleted}/{len(ghosts)}")
+        elif ghosts and dry_run:
+            log(f"[{name}] dry-run would delete {len(ghosts)}")
+            deleted = len(ghosts)
+
+        cur.execute(
+            "SELECT COUNT(*) FROM account_movements WHERE doc_type=25 "
+            "OR LOWER(COALESCE(doc_type_label,'')) LIKE '%type 25%'"
+        )
+        remaining = int(cur.fetchone()[0])
+        cur.close()
+        cn.close()
+        return SliceResult(
+            name=name,
+            ok=True,
+            stats={
+                "live_ib": len(live),
+                "atlas_before": len(atlas_ids),
+                "ghosts": len(ghosts),
+                "deleted": deleted,
+                "atlas_after": remaining,
+                "dry_run": dry_run,
+            },
+            elapsed_s=time.time() - t0,
+        )
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
 
 
 # ─── masters ───────────────────────────────────────────────────────────────
@@ -1575,6 +1668,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="With stock_moves: only STMOVE.ID2 > ATLAS max source_item_id",
     )
+    ap.add_argument(
+        "--prune-type25",
+        action="store_true",
+        help="Delete ATLAS Type 25 rows whose IDs are absent from live IB (ATYPE 25 ghosts)",
+    )
     ap.add_argument("--limit", type=int, default=None, help="Cap rows/groups (movements/docs/stock_moves) for smoke tests")
     ap.add_argument("--status", action="store_true", help="Print watermarks/counts and exit")
     args = ap.parse_args(argv)
@@ -1582,12 +1680,33 @@ def main(argv: list[str] | None = None) -> int:
     if args.status:
         return show_status()
 
+    # Allow prune-only runs without requiring a slice
+    if args.prune_type25 and (not args.slice or args.slice == "all"):
+        # If user only asked for prune, skip default "all" slices unless they
+        # also want sync — detect via argv containing only prune flags is hard;
+        # instead: when --prune-type25 and no explicit other work requested via
+        # a non-default combo, still run slices from --slice. Prefer: prune
+        # always runs when flagged; slices still run as requested.
+        pass
+
     slices = parse_slices(args.slice)
+    # Special: `python minerva_atlas_sync.py --prune-type25` alone should not
+    # pull full masters/stock/docs. If argv has prune and slice was left default
+    # "all", run prune only unless other slice flags imply sync.
+    prune_only = False
+    if args.prune_type25:
+        raw_argv = argv if argv is not None else sys.argv[1:]
+        has_slice = any(a == "--slice" or a.startswith("--slice=") for a in raw_argv)
+        if not has_slice:
+            prune_only = True
+            slices = []
+
     state = load_state()
     log("=== Minerva → ATLAS on-demand sync ===")
     log(f"  IB user: {RO_USER} (SELECT-only)")
-    log(f"  slices:  {', '.join(slices)}")
+    log(f"  slices:  {', '.join(slices) if slices else '(none)'}")
     log(f"  dry_run: {args.dry_run}")
+    log(f"  prune_type25: {args.prune_type25} prune_only={prune_only}")
     if args.since_id is not None:
         log(f"  since_id override: {args.since_id}")
 
@@ -1619,6 +1738,11 @@ def main(argv: list[str] | None = None) -> int:
             if mv and "watermark" in mv.stats:
                 docs_since = int(mv.stats["watermark"])
         results.append(run_docs(args.dry_run, docs_since, state, args.limit))
+
+    # After movements (or prune-only): drop Type 25 ghosts so balances stay correct
+    if args.prune_type25 or ("movements" in slices and not args.dry_run):
+        log("--- prune_type25 ---")
+        results.append(prune_type25_ghosts(args.dry_run))
 
     log("=== summary ===")
     ok_all = True
