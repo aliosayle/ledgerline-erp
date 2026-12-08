@@ -125,9 +125,6 @@ router.get(
     'purchase_invoices:view_list',
     'purchase_invoices:create',
     'purchase_invoices:edit',
-    'delivery_orders:view_list',
-    'delivery_orders:create',
-    'delivery_orders:edit',
     'masters_warehouses:view_list',
     'masters:read'
   ),

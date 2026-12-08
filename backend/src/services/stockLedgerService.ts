@@ -329,7 +329,7 @@ export async function listStockMovements(opts: {
   }
 
   const lim = Math.min(2000, Math.max(1, Number(opts.limit) || 200));
-  // Party/client: join SO/DO/PO by doc_id when present, else by doc_no (Minerva STMOVE has doc_id NULL).
+  // Party/client: join SO/PO by doc_id when present, else by doc_no (Minerva STMOVE has doc_id NULL).
   const sql = `
     SELECT
       m.*,
@@ -337,7 +337,6 @@ export async function listStockMovements(opts: {
       COALESCE(NULLIF(st.site_name, ''), NULLIF(ipst.site_name, ''), m.site_to) AS site_to_name,
       COALESCE(
         so.customer_code, so2.customer_code,
-        d.customer_code, d2.customer_code,
         po.supplier_code, po2.supplier_code
       ) AS party_code,
       COALESCE(
@@ -346,11 +345,10 @@ export async function listStockMovements(opts: {
       COALESCE(
         NULLIF(so.contact, ''), NULLIF(so2.contact, '')
       ) AS party_contact,
-      COALESCE(sa.name, sa2.name, da.name, da2.name, pa.name, pa2.name) AS party_account_name,
+      COALESCE(sa.name, sa2.name, pa.name, pa2.name) AS party_account_name,
       COALESCE(
         NULLIF(so.note, ''), NULLIF(so2.note, ''),
-        NULLIF(po.note, ''), NULLIF(po2.note, ''),
-        NULLIF(d.note, ''), NULLIF(d2.note, '')
+        NULLIF(po.note, ''), NULLIF(po2.note, '')
       ) AS party_doc_note
     FROM stock_movements m
     LEFT JOIN stock_sites sf ON sf.site_code = m.site_from
@@ -363,16 +361,6 @@ export async function listStockMovements(opts: {
       ON m.doc_family = 'sales' AND m.doc_id IS NULL AND m.doc_no IS NOT NULL AND so2.doc_no = m.doc_no
     LEFT JOIN accounts sa ON sa.id = so.customer_account_id
     LEFT JOIN accounts sa2 ON sa2.id = so2.customer_account_id
-    LEFT JOIN delivery_orders d
-      ON m.doc_family = 'sales'
-      AND m.doc_type IN ('delivery_order', 'depot_order')
-      AND m.doc_id IS NOT NULL AND d.id = m.doc_id
-    LEFT JOIN delivery_orders d2
-      ON m.doc_family = 'sales'
-      AND m.doc_type IN ('delivery_order', 'depot_order')
-      AND m.doc_id IS NULL AND m.doc_no IS NOT NULL AND d2.doc_no = m.doc_no
-    LEFT JOIN accounts da ON da.id = d.customer_account_id
-    LEFT JOIN accounts da2 ON da2.id = d2.customer_account_id
     LEFT JOIN purchase_orders po
       ON m.doc_family = 'purchase' AND m.doc_id IS NOT NULL AND po.id = m.doc_id
     LEFT JOIN purchase_orders po2

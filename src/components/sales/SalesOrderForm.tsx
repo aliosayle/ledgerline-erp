@@ -28,8 +28,6 @@ import {
 import { syncLineDiscount } from '../../lib/lineDiscount';
 import { salesVerbPerms } from '../../lib/formPermissions';
 import { cn } from '../../lib/utils';
-import { DeliveryOrdersPage } from '../delivery/DeliveryOrdersPage';
-import { VouchersPage } from '../vouchers/VouchersPage';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import {
@@ -139,8 +137,6 @@ export function SalesOrderForm({
   const [currentId, setCurrentId] = useState<string | null>(orderId || null);
   const [postedJournalId, setPostedJournalId] = useState<string | null>(null);
   const [postedAt, setPostedAt] = useState<string | null>(null);
-  const [fulfillment, setFulfillment] = useState<any | null>(null);
-  const [hubTab, setHubTab] = useState<'none' | 'do' | 'receipt'>('none');
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
   const [header, setHeader] = useState({
@@ -183,8 +179,6 @@ export function SalesOrderForm({
 
   const isPosted = Boolean(postedJournalId || postedAt);
   const needsSourceLink = docType === 'sales_invoice';
-  const canDo = hasAnyPermission(['delivery_orders:create'] as any);
-  const canReceipt = hasAnyPermission(['vouchers:create'] as any);
 
   const totals = useMemo(() => sumLines(lines), [lines]);
   const jobStore = useMemo(() => masterLookupStore('jobs'), []);
@@ -402,7 +396,6 @@ export function SalesOrderForm({
     if (!orderId) {
       setPostedJournalId(null);
       setPostedAt(null);
-      setFulfillment(null);
       return;
     }
     setLoading(true);
@@ -446,16 +439,10 @@ export function SalesOrderForm({
         });
         const ls = (o.lines || []).map((l, i) => recalcLine({ ...l, lineNo: l.lineNo || i + 1 }));
         setLines(ls.length ? ls : [blankLine(1)]);
-        if (docType === 'sales_order' && (o.postedAt || o.postedJournalId || o.stockCommitted)) {
-          void apiService
-            .getSalesOrderFulfillment(o.id)
-            .then((f) => setFulfillment(f.data))
-            .catch(() => setFulfillment(null));
-        }
       })
       .catch((e: any) => toast.error(e.message || 'Failed to load order'))
       .finally(() => setLoading(false));
-  }, [orderId, docType]);
+  }, [orderId]);
 
   const setField = useCallback(<K extends keyof typeof header>(key: K, value: (typeof header)[K]) => {
     setHeader((h) => ({ ...h, [key]: value }));
@@ -485,10 +472,10 @@ export function SalesOrderForm({
     }
   }, [defaultCurrencyId]);
 
-  /** Save + post (SO = reserve only; SI/RS = statement). */
+  /** Save + post to statement (SO reserve+GL; SI qty-out+AR; RS qty-in+reverse). */
   const save = async () => {
     if (isPosted) {
-      toast.message(docType === 'sales_order' ? 'Already posted (reserved)' : 'Already posted');
+      toast.message('Already posted');
       return null;
     }
     if (!header.customerAccountId) {
@@ -560,12 +547,6 @@ export function SalesOrderForm({
         setPostedJournalId(saved.postedJournalId || null);
         setPostedAt(saved.postedAt || null);
         setField('status', saved.status || 'confirmed');
-        if (docType === 'sales_order') {
-          void apiService
-            .getSalesOrderFulfillment(saved.id)
-            .then((f) => setFulfillment(f.data))
-            .catch(() => undefined);
-        }
       }
 
       toast.success(`${docLabel} saved and posted to statement`);
@@ -610,69 +591,8 @@ export function SalesOrderForm({
     onAppend: appendLine,
   };
 
-  if (hubTab === 'do' && currentId) {
-    return (
-      <DeliveryOrdersPage
-        sourceOrderId={currentId}
-        startNew
-      />
-    );
-  }
-  if (hubTab === 'receipt' && currentId) {
-    return (
-      <VouchersPage
-        docType="receipt"
-        startNew
-        partyAccountId={header.customerAccountId}
-        partyCode={header.customerCode}
-        partyName={header.customerName}
-        sourceOrderId={currentId}
-      />
-    );
-  }
-
   return (
     <div className="atlas-so-form">
-      {docType === 'sales_order' && isPosted && currentId ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/80 px-3 py-1.5 text-[11px]">
-          <span className="font-semibold text-brand-ink">Hub</span>
-          {fulfillment?.lineSummary ? (
-            <span className="text-slate-600">
-              Remaining:{' '}
-              {(fulfillment.lineSummary as any[])
-                .map((l) => `${l.itemCode}:${l.remaining}`)
-                .join(' · ') || '—'}
-            </span>
-          ) : null}
-          <span className="text-slate-600">
-            Paid {Number(fulfillment?.paidAmt || 0).toFixed(2)} / Open{' '}
-            {Number(fulfillment?.openBalance ?? 0).toFixed(2)}
-          </span>
-          {canDo ? (
-            <button
-              type="button"
-              className="rounded border border-slate-300 bg-white px-2 py-0.5 font-semibold hover:bg-white"
-              onClick={() => setHubTab('do')}
-            >
-              New DO
-            </button>
-          ) : null}
-          {canReceipt ? (
-            <button
-              type="button"
-              className="rounded border border-slate-300 bg-white px-2 py-0.5 font-semibold"
-              onClick={() => setHubTab('receipt')}
-            >
-              New Receipt
-            </button>
-          ) : null}
-          {(fulfillment?.deliveries || []).length ? (
-            <span className="text-slate-500">
-              DOs: {(fulfillment.deliveries as any[]).map((d) => d.docNo || d.status).join(', ')}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
       <div className="atlas-so-header grid grid-cols-3 gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2">
         <div className="flex flex-col gap-0.5">
           <div className="atlas-so-section-label">Document</div>
