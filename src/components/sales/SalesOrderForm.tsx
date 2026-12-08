@@ -137,6 +137,7 @@ export function SalesOrderForm({
   const [currentId, setCurrentId] = useState<string | null>(orderId || null);
   const [postedJournalId, setPostedJournalId] = useState<string | null>(null);
   const [postedAt, setPostedAt] = useState<string | null>(null);
+  const [sourceId, setSourceId] = useState<string | null>(null);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
   const [header, setHeader] = useState({
@@ -179,6 +180,11 @@ export function SalesOrderForm({
 
   const isPosted = Boolean(postedJournalId || postedAt);
   const needsSourceLink = docType === 'sales_invoice';
+  const canCreate = hasAnyPermission(salesVerbPerms(docType, 'create') as any);
+  const canEdit = hasAnyPermission(salesVerbPerms(docType, 'edit') as any);
+  /** Posted ATLAS docs stay editable (reverse+repost); Minerva/no-edit → locked. */
+  const editorsLocked =
+    Boolean(sourceId) || !(currentId || orderId ? canEdit : canCreate);
 
   const totals = useMemo(() => sumLines(lines), [lines]);
   const jobStore = useMemo(() => masterLookupStore('jobs'), []);
@@ -396,6 +402,7 @@ export function SalesOrderForm({
     if (!orderId) {
       setPostedJournalId(null);
       setPostedAt(null);
+      setSourceId(null);
       return;
     }
     setLoading(true);
@@ -406,6 +413,7 @@ export function SalesOrderForm({
         setCurrentId(o.id);
         setPostedJournalId(o.postedJournalId || null);
         setPostedAt(o.postedAt || null);
+        setSourceId((o as any).sourceId || null);
         setHeader({
           docNo: o.docNo || '',
           refNo: o.refNo || '',
@@ -472,10 +480,14 @@ export function SalesOrderForm({
     }
   }, [defaultCurrencyId]);
 
-  /** Save + post to statement (SO reserve+GL; SI qty-out+AR; RS qty-in+reverse). */
+  /** Save + post to statement (posted ATLAS docs reverse then re-post). */
   const save = async () => {
-    if (isPosted) {
-      toast.message('Already posted');
+    if (editorsLocked) {
+      toast.message(
+        sourceId
+          ? 'Imported Minerva document — view only'
+          : 'No permission to edit this document'
+      );
       return null;
     }
     if (!header.customerAccountId) {
@@ -566,11 +578,8 @@ export function SalesOrderForm({
   }
 
   const isNew = !(currentId || orderId);
-  const canMutate = hasAnyPermission(
-    salesVerbPerms(docType, isNew ? 'create' : 'edit') as any
-  );
   const canPost = hasAnyPermission(salesVerbPerms(docType, 'post') as any);
-  const canSave = canMutate && canPost && !isPosted;
+  const canSave = !editorsLocked && canPost;
 
   const field = atlasSoField;
 
@@ -585,7 +594,7 @@ export function SalesOrderForm({
   };
 
   const linesArrowOpts = {
-    isPosted,
+    isPosted: editorsLocked,
     leftmostDataField: 'itemCode',
     lookupDataFields: ['itemCode'],
     onAppend: appendLine,
@@ -635,11 +644,11 @@ export function SalesOrderForm({
                   placeholder="Link sales order…"
                   stylingMode="outlined"
                   height={24}
-                  disabled={isPosted}
+                  disabled={editorsLocked}
                   onValueChanged={(e) => {
                     const sid = (e.value as string) || '';
                     setField('sourceOrderId', sid);
-                    if (!sid || isPosted) return;
+                    if (!sid || editorsLocked) return;
                     const src = sourceOrders.find((x) => x.id === sid);
                     if (!src?.lines?.length) {
                       void apiService.getSalesOrder(sid).then((r) => {
@@ -908,9 +917,9 @@ export function SalesOrderForm({
           <AtlasSoLinesFilter />
           <Editing
             mode="cell"
-            allowUpdating={!isPosted}
+            allowUpdating={!editorsLocked}
             allowAdding={false}
-            allowDeleting={!isPosted}
+            allowDeleting={!editorsLocked}
             useIcons
             confirmDelete={false}
             newRowPosition="last"
@@ -934,7 +943,7 @@ export function SalesOrderForm({
             }}
             headerCellRender={() =>
               atlasSoAddLineHeader('ITEM', () => void appendLine(), {
-                disabled: isPosted,
+                disabled: editorsLocked,
                 title: 'Add line',
               })
             }
@@ -1068,19 +1077,27 @@ export function SalesOrderForm({
                 Cancel
               </button>
             ) : null}
-            {canSave || isPosted ? (
+            {canSave || (isPosted && editorsLocked) ? (
               <button
                 type="button"
-                disabled={saving || posting || isPosted || !canSave}
+                disabled={saving || posting || !canSave}
                 onClick={() => void save()}
                 className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
                 title={
-                  docType === 'sales_order'
-                    ? 'Save and post (reserve stock, no GL)'
-                    : 'Save and post to account statement'
+                  editorsLocked
+                    ? sourceId
+                      ? 'Imported Minerva document — view only'
+                      : 'View only'
+                    : isPosted
+                      ? 'Save changes and re-post to statement'
+                      : 'Save and post to account statement'
                 }
               >
-                {saving || posting ? 'Saving…' : isPosted ? 'Posted' : 'Save'}
+                {saving || posting
+                  ? 'Saving…'
+                  : editorsLocked && isPosted
+                    ? 'Posted'
+                    : 'Save'}
               </button>
             ) : null}
           </div>

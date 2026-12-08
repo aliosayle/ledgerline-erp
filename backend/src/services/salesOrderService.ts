@@ -276,6 +276,7 @@ function mapHeader(row: any, lines?: any[]) {
     postedAt: row.posted_at || null,
     postedBy: row.posted_by || null,
     sourceOrderId: row.source_order_id || null,
+    sourceId: row.source_id || null,
     stockCommitted: Boolean(row.stock_committed),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -618,14 +619,92 @@ export async function createSalesOrder(data: SalesOrderWrite, createdBy?: string
   return getSalesOrderById(id);
 }
 
+/**
+ * Undo GL + stock effects of a posted ATLAS sales doc and return it to draft
+ * so update + re-post can run (same idea as JE / stock document edit).
+ */
+async function reversePostedSalesEffects(
+  existing: NonNullable<Awaited<ReturnType<typeof getSalesOrderById>>>
+) {
+  if ((existing as any).sourceId) {
+    throw Object.assign(
+      new Error('Imported Minerva sales documents are history-only and cannot be edited'),
+      { status: 400 }
+    );
+  }
+  const docType = (existing.docType || 'sales_order') as SalesDocType;
+  const aggregates = await executeQuery<{
+    item_code: string;
+    qd: number;
+    rd: number;
+  }>(
+    `SELECT item_code,
+            COALESCE(SUM(qty_delta), 0) AS qd,
+            COALESCE(SUM(reserve_delta), 0) AS rd
+     FROM stock_movements
+     WHERE doc_id = ?
+     GROUP BY item_code`,
+    [existing.id]
+  );
+  for (const row of aggregates) {
+    const code = String(row.item_code || '').trim();
+    if (!code) continue;
+    await executeQuery(
+      `UPDATE stock_items SET
+         qty = qty - ?,
+         reserve_qty = GREATEST(0, reserve_qty - ?)
+       WHERE item_code = ?`,
+      [n(row.qd), n(row.rd), code]
+    );
+  }
+  if (aggregates.length) {
+    await executeQuery(`DELETE FROM stock_movements WHERE doc_id = ?`, [existing.id]);
+    for (const row of aggregates) {
+      const code = String(row.item_code || '').trim();
+      if (!code) continue;
+      await executeQuery(
+        `UPDATE stock_items SET free_qty = GREATEST(0, qty - reserve_qty) WHERE item_code = ?`,
+        [code]
+      );
+    }
+  }
+
+  const journalId = Number(existing.postedJournalId);
+  if (Number.isFinite(journalId) && journalId > 0) {
+    const note2 = `atlas:${docType}:${existing.id}`;
+    const tagged = await executeQuerySingle<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM account_movements WHERE journal_id = ? AND note2 = ?`,
+      [journalId, note2]
+    );
+    if (Number(tagged?.c || 0) > 0) {
+      await executeQuery(`DELETE FROM account_movements WHERE journal_id = ? AND note2 = ?`, [
+        journalId,
+        note2,
+      ]);
+    } else {
+      await executeQuery(`DELETE FROM account_movements WHERE journal_id = ?`, [journalId]);
+    }
+  }
+
+  await executeQuery(
+    `UPDATE sales_orders
+     SET status = 'draft',
+         posted_journal_id = NULL,
+         posted_at = NULL,
+         posted_by = NULL,
+         stock_committed = 0
+     WHERE id = ?`,
+    [existing.id]
+  );
+}
+
 export async function updateSalesOrder(id: string, data: Partial<SalesOrderWrite>) {
   await ensureSalesOrdersSchema();
-  const existing = await getSalesOrderById(id);
+  let existing = await getSalesOrderById(id);
   if (!existing) throw Object.assign(new Error('Sales order not found'), { status: 404 });
-  if (isSalesDocPosted(existing) && data.lines !== undefined) {
-    throw Object.assign(new Error('Posted sales order lines are locked — unpost is not available yet'), {
-      status: 400,
-    });
+  if (isSalesDocPosted(existing)) {
+    await reversePostedSalesEffects(existing);
+    existing = (await getSalesOrderById(id))!;
   }
 
   let customerId = existing.customerAccountId;

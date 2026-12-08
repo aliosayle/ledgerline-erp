@@ -126,6 +126,7 @@ function map(row: any, lines?: any[]) {
     postedBy: row.posted_by || null,
     /** Link receipt/payment to a Sales Order hub */
     sourceOrderId: row.source_order_id || null,
+    sourceId: row.source_id || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     // `lines` already mapped by loadLines — do not mapLine again.
@@ -206,6 +207,7 @@ export async function ensureVouchersSchema() {
     'source_order_id',
     'source_order_id VARCHAR(36) NULL'
   );
+  await ensureColumn('vouchers', 'source_id', 'source_id VARCHAR(64) NULL');
 
   await executeQuery(`
     CREATE TABLE IF NOT EXISTS voucher_lines (
@@ -569,12 +571,48 @@ export async function createVoucher(data: any, createdBy?: string | null) {
   return getVoucherById(id);
 }
 
+/** Undo statement lines for a posted ATLAS voucher and return it to draft. */
+async function reversePostedVoucherEffects(
+  existing: NonNullable<Awaited<ReturnType<typeof getVoucherById>>>
+) {
+  if ((existing as any).sourceId) {
+    throw Object.assign(
+      new Error('Imported Minerva vouchers are history-only and cannot be edited'),
+      { status: 400 }
+    );
+  }
+  const journalId = Number(existing.postedJournalId);
+  if (!Number.isFinite(journalId) || journalId <= 0) {
+    throw Object.assign(new Error('Posted voucher has no linked statement id'), { status: 400 });
+  }
+  const note2 = `atlas:${existing.docType}:${existing.id}`;
+  const tagged = await executeQuerySingle<{ c: number }>(
+    `SELECT COUNT(*) AS c FROM account_movements WHERE journal_id = ? AND note2 = ?`,
+    [journalId, note2]
+  );
+  if (Number(tagged?.c || 0) > 0) {
+    await executeQuery(`DELETE FROM account_movements WHERE journal_id = ? AND note2 = ?`, [
+      journalId,
+      note2,
+    ]);
+  } else {
+    await executeQuery(`DELETE FROM account_movements WHERE journal_id = ?`, [journalId]);
+  }
+  await executeQuery(
+    `UPDATE vouchers
+     SET status='draft', posted_journal_id=NULL, posted_at=NULL, posted_by=NULL
+     WHERE id=?`,
+    [existing.id]
+  );
+}
+
 export async function updateVoucher(id: string, data: any) {
   await ensureVouchersSchema();
-  const existing = await getVoucherById(id);
+  let existing = await getVoucherById(id);
   if (!existing) throw Object.assign(new Error('Voucher not found'), { status: 404 });
   if (existing.postedJournalId) {
-    throw Object.assign(new Error('Posted voucher is locked'), { status: 400 });
+    await reversePostedVoucherEffects(existing);
+    existing = (await getVoucherById(id))!;
   }
   let partyId = existing.partyAccountId;
   let partyCode = existing.partyCode;

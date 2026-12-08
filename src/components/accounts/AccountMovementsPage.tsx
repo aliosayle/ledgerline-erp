@@ -489,29 +489,62 @@ export function AccountMovementsPage({
     [canStatement, accountId, includeChildren, account?.code, accountCode]
   );
 
+  const canEditJournal = hasAnyPermission(['journals:edit'] as any);
+  const canEditSales = hasAnyPermission([
+    'sales_orders:edit',
+    'sales_invoices:edit',
+    'sales_orders:write',
+  ] as any);
+  const canEditPurchase = hasAnyPermission([
+    'purchase_orders:edit',
+    'purchase_invoices:edit',
+    'purchase_orders:write',
+  ] as any);
+  const canEditVoucher = hasAnyPermission(['vouchers:edit', 'vouchers:write'] as any);
+
   /** Open linked ATLAS document (JE / SO / voucher…); Minerva-only lines → read-only details. */
   const openDocument = useCallback(
     async (row: AccountMovement | null | undefined) => {
       if (!row?.journalId || opening) return;
       setOpening(true);
       try {
+        const fallback = {
+          journalId: String(row.journalId),
+          transNo: row.transNo || null,
+        };
         const res = await apiService.resolveJournalDocument({
           journalId: String(row.journalId),
           transNo: row.transNo || null,
           docType: row.docType ?? null,
         });
         const doc = res.data || null;
-        const meta = journalDocumentTabMeta(doc, {
-          journalId: String(row.journalId),
-          transNo: row.transNo || null,
-        });
+        const canEditDoc = !doc
+          ? false
+          : doc.family === 'journal'
+            ? canEditJournal
+            : doc.family === 'sales'
+              ? canEditSales
+              : doc.family === 'purchase'
+                ? canEditPurchase
+                : doc.family === 'voucher'
+                  ? canEditVoucher
+                  : false;
+        // No edit permission → ledger view-only (same gate as Journals list dblclick).
+        if (doc && !canEditDoc) {
+          const meta = journalDocumentTabMeta(null, fallback);
+          addTab({
+            title: `${meta.title} · View only`,
+            path: meta.path,
+            component: journalDocumentComponent(null, fallback),
+            closable: true,
+          });
+          return;
+        }
+        const meta = journalDocumentTabMeta(doc, fallback);
         addTab({
           title: meta.title,
           path: meta.path,
-          component: journalDocumentComponent(doc, {
-            journalId: String(row.journalId),
-            transNo: row.transNo || null,
-          }),
+          component: journalDocumentComponent(doc, fallback),
           closable: true,
         });
       } catch (e: any) {
@@ -520,7 +553,7 @@ export function AccountMovementsPage({
         setOpening(false);
       }
     },
-    [addTab, opening]
+    [addTab, opening, canEditJournal, canEditSales, canEditPurchase, canEditVoucher]
   );
 
   const refreshToolbarOptions = useMemo(

@@ -286,6 +286,7 @@ function emptyForm(
     status: 'draft',
     postedJournalId: null as string | null,
     sourceOrderId: '' as string,
+    sourceId: null as string | null,
   };
 }
 
@@ -778,6 +779,7 @@ export function VouchersPage({
     status: v.status || 'draft',
     postedJournalId: v.postedJournalId || null,
     sourceOrderId: v.sourceOrderId || sourceOrderId || '',
+    sourceId: v.sourceId || null,
   });
 
   const openEdit = (row: any) => {
@@ -1108,19 +1110,27 @@ export function VouchersPage({
     []
   );
 
+  const posted = Boolean(form.postedJournalId);
+  const editorsLocked =
+    Boolean(form.sourceId) || !(editingId ? canEdit : canCreate);
+
   const linesArrowOpts = useMemo(
     () => ({
-      isPosted: Boolean(form.postedJournalId),
+      isPosted: editorsLocked,
       leftmostDataField: multiPayment ? 'accountId' : 'lineType',
       onAppend: () => (multiPayment ? appendDebitLine() : appendLine()),
     }),
-    [form.postedJournalId, multiPayment]
+    [editorsLocked, multiPayment]
   );
 
-  /** Save + post to statement in one action (no separate Post button). */
+  /** Save + post to statement (posted ATLAS vouchers reverse then re-post). */
   const save = async () => {
-    if (form.postedJournalId) {
-      toast.message('Already posted to statement');
+    if (editorsLocked) {
+      toast.message(
+        form.sourceId
+          ? 'Imported Minerva voucher — view only'
+          : 'No permission to edit this voucher'
+      );
       return null;
     }
     if (multiPayment) {
@@ -1269,7 +1279,6 @@ export function VouchersPage({
   };
 
   const field = atlasSoField;
-  const posted = Boolean(form.postedJournalId);
   const partySelected = multiPayment
     ? Boolean(form.cashAccountId)
     : Boolean(form.partyAccountId);
@@ -1323,7 +1332,7 @@ export function VouchersPage({
                 placeholder={partySelected ? ' ' : 'Select account…'}
                 stylingMode="outlined"
                 height={H}
-                disabled={posted}
+                disabled={editorsLocked}
                 onValueChanged={(e) => {
                   const id = e.value || '';
                   if (multiPayment) {
@@ -1409,7 +1418,7 @@ export function VouchersPage({
                       type="checkbox"
                       className="h-3 w-3 accent-brand-steel"
                       checked={form.autoNo}
-                      disabled={posted}
+                      disabled={editorsLocked}
                       onChange={(e) => setField('autoNo', e.target.checked)}
                     />
                     <TextBox
@@ -1417,7 +1426,7 @@ export function VouchersPage({
                       height={H}
                       stylingMode="outlined"
                       readOnly={form.autoNo && !form.docNo}
-                      disabled={posted}
+                      disabled={editorsLocked}
                       className="flex-1"
                       onValueChanged={(e) => setField('docNo', e.value || '')}
                     />
@@ -1431,7 +1440,7 @@ export function VouchersPage({
                     value={form.refNo}
                     height={H}
                     stylingMode="outlined"
-                    disabled={posted}
+                    disabled={editorsLocked}
                     onValueChanged={(e) => setField('refNo', e.value || '')}
                   />
                 ),
@@ -1443,7 +1452,7 @@ export function VouchersPage({
                     displayFormat={dateFmt}
                     stylingMode="outlined"
                     openOnFieldClick
-                    disabled={posted}
+                    disabled={editorsLocked}
                     onValueChanged={(e) => setField('voucherDate', e.value ? todayFrom(e.value) : '')}
                   />
                 )
@@ -1459,7 +1468,7 @@ export function VouchersPage({
                     format="#,##0.00##"
                     showSpinButtons={false}
                     className="atlas-so-field-full"
-                    disabled={posted || multiPayment}
+                    disabled={editorsLocked || multiPayment}
                     readOnly={multiPayment}
                     onValueChanged={(e) => {
                       if (multiPayment) return;
@@ -1484,7 +1493,7 @@ export function VouchersPage({
                     showClearButton
                     height={H}
                     stylingMode="outlined"
-                    disabled={posted}
+                    disabled={editorsLocked}
                     onValueChanged={(e) => {
                       if (!e.value) {
                         setField('currencyId', '');
@@ -1502,7 +1511,7 @@ export function VouchersPage({
                     value={form.note}
                     height={H}
                     stylingMode="outlined"
-                    disabled={posted}
+                    disabled={editorsLocked}
                     onValueChanged={(e) => setField('note', e.value || '')}
                   />
                 ),
@@ -1519,7 +1528,7 @@ export function VouchersPage({
                     showClearButton
                     height={H}
                     stylingMode="outlined"
-                    disabled={posted}
+                    disabled={editorsLocked}
                     onValueChanged={(e) => setField('transactionType', e.value || '')}
                     onCustomItemCreating={(e) => {
                       const v = String(e.text || '').trim();
@@ -1542,7 +1551,7 @@ export function VouchersPage({
                     showClearButton
                     height={H}
                     stylingMode="outlined"
-                    disabled={posted}
+                    disabled={editorsLocked}
                     onInitialized={masterSelectInitialized}
                     onValueChanged={(e) => setField('job', e.value || '')}
                     onCustomItemCreating={(e) => {
@@ -1564,7 +1573,7 @@ export function VouchersPage({
                     showClearButton
                     height={H}
                     stylingMode="outlined"
-                    disabled={posted}
+                    disabled={editorsLocked}
                     onInitialized={masterSelectInitialized}
                     onValueChanged={(e) => setField('contact', e.value || '')}
                     onCustomItemCreating={(e) => {
@@ -1588,7 +1597,7 @@ export function VouchersPage({
                     showClearButton
                     height={H}
                     stylingMode="outlined"
-                    disabled={posted}
+                    disabled={editorsLocked}
                     onInitialized={masterSelectInitialized}
                     onValueChanged={(e) => setField('department', e.value || '')}
                     onCustomItemCreating={(e) => {
@@ -1607,7 +1616,7 @@ export function VouchersPage({
                     format="#,##0.00##"
                     showSpinButtons={false}
                     className="atlas-so-field-full"
-                    disabled={posted}
+                    disabled={editorsLocked}
                     onValueChanged={(e) => setField('accAmount', e.value ?? null)}
                   />
                 )
@@ -1618,7 +1627,7 @@ export function VouchersPage({
                   value={form.partyDisplayName}
                   height={H}
                   stylingMode="outlined"
-                  disabled={posted}
+                  disabled={editorsLocked}
                   onValueChanged={(e) => setField('partyDisplayName', e.value || '')}
                 />,
                 'atlas-so-field-wide'
@@ -1631,7 +1640,7 @@ export function VouchersPage({
                         value={form.chequeNo}
                         height={H}
                         stylingMode="outlined"
-                        disabled={posted}
+                        disabled={editorsLocked}
                         onValueChanged={(e) => setField('chequeNo', e.value || '')}
                       />
                     ),
@@ -1641,7 +1650,7 @@ export function VouchersPage({
                         value={form.chequeBank}
                         height={H}
                         stylingMode="outlined"
-                        disabled={posted}
+                        disabled={editorsLocked}
                         onValueChanged={(e) => setField('chequeBank', e.value || '')}
                       />
                     )
@@ -1667,7 +1676,7 @@ export function VouchersPage({
                       showClearButton
                       height={H}
                       stylingMode="outlined"
-                      disabled={posted}
+                      disabled={editorsLocked}
                       onValueChanged={(e) => setField('cashAccountId', e.value || '')}
                     />
                   )}
@@ -1683,7 +1692,7 @@ export function VouchersPage({
                       showClearButton
                       height={H}
                       stylingMode="outlined"
-                      disabled={posted}
+                      disabled={editorsLocked}
                       onValueChanged={(e) => setField('cashAccount2Id', e.value || '')}
                     />
                   )}
@@ -1697,7 +1706,7 @@ export function VouchersPage({
                       format="#,##0.00##"
                       showSpinButtons={false}
                       className="atlas-so-field-full"
-                      disabled={posted}
+                      disabled={editorsLocked}
                       onValueChanged={(e) => setField('amountFin', e.value ?? null)}
                     />
                   )}
@@ -1711,7 +1720,7 @@ export function VouchersPage({
                       format="#,##0.00##"
                       showSpinButtons={false}
                       className="atlas-so-field-full"
-                      disabled={posted}
+                      disabled={editorsLocked}
                       onValueChanged={(e) => setField('amount2', e.value ?? null)}
                     />
                   )}
@@ -1725,7 +1734,7 @@ export function VouchersPage({
                       format="#,##0.00##"
                       showSpinButtons={false}
                       className="atlas-so-field-full"
-                      disabled={posted}
+                      disabled={editorsLocked}
                       onValueChanged={(e) => setField('currValue', e.value ?? null)}
                     />
                   )}
@@ -1740,7 +1749,7 @@ export function VouchersPage({
                   stylingMode="outlined"
                   showSpinButtons={false}
                   className="atlas-so-field-full"
-                  disabled={posted}
+                  disabled={editorsLocked}
                   onValueChanged={(e) => {
                     const rate2 = e.value ?? null;
                     setForm((f) => ({
@@ -1766,7 +1775,7 @@ export function VouchersPage({
                   format="#,##0.00##"
                   showSpinButtons={false}
                   className="atlas-so-field-full"
-                  disabled={posted || multiPayment}
+                  disabled={editorsLocked || multiPayment}
                   readOnly={multiPayment}
                   onValueChanged={(e) => setField('amountLc', e.value ?? null)}
                 />
@@ -1780,7 +1789,7 @@ export function VouchersPage({
                   stylingMode="outlined"
                   openOnFieldClick
                   showClearButton
-                  disabled={posted}
+                  disabled={editorsLocked}
                   onValueChanged={(e) => {
                     const d = e.value ? todayFrom(e.value) : '';
                     setForm((f) => ({
@@ -1800,7 +1809,7 @@ export function VouchersPage({
                   stylingMode="outlined"
                   showSpinButtons={false}
                   className="atlas-so-field-full"
-                  disabled={posted}
+                  disabled={editorsLocked}
                   onValueChanged={(e) => {
                     const currRate = e.value ?? null;
                     setForm((f) => ({
@@ -1853,7 +1862,7 @@ export function VouchersPage({
                   const ev = e.event as KeyboardEvent | undefined;
                   const key = String(ev?.key || '');
                   if (
-                    !posted &&
+                    !editorsLocked &&
                     (ev?.ctrlKey || ev?.metaKey) &&
                     (key === 'd' || key === 'D') &&
                     !ev?.altKey
@@ -1921,9 +1930,9 @@ export function VouchersPage({
                 </ColumnChooser>
                 <Editing
                   mode="cell"
-                  allowUpdating={!posted}
+                  allowUpdating={!editorsLocked}
                   allowAdding={false}
-                  allowDeleting={!posted}
+                  allowDeleting={!editorsLocked}
                   useIcons
                   confirmDelete={false}
                   selectTextOnEditStart={false}
@@ -1938,7 +1947,7 @@ export function VouchersPage({
                   calculateDisplayValue={glLineDisplayValue}
                   headerCellRender={() =>
                     atlasSoAddLineHeader('Acc #', () => void appendDebitLine(), {
-                      disabled: posted,
+                      disabled: editorsLocked,
                       title: 'Add debit account',
                       columnsTitle: 'Columns',
                       onColumns: () => {
@@ -2077,9 +2086,9 @@ export function VouchersPage({
                 <AtlasSoLinesFilter />
                 <Editing
                   mode="cell"
-                  allowUpdating={!posted}
+                  allowUpdating={!editorsLocked}
                   allowAdding={false}
-                  allowDeleting={!posted}
+                  allowDeleting={!editorsLocked}
                   useIcons
                   confirmDelete={false}
                   selectTextOnEditStart={false}
@@ -2090,7 +2099,7 @@ export function VouchersPage({
                   width={90}
                   headerCellRender={() =>
                     atlasSoAddLineHeader('Type', () => void appendLine(), {
-                      disabled: posted,
+                      disabled: editorsLocked,
                       title: 'Add allocation',
                     })
                   }
@@ -2130,7 +2139,7 @@ export function VouchersPage({
                   minHeight={36}
                   stylingMode="outlined"
                   autoResizeEnabled={false}
-                  disabled={posted}
+                  disabled={editorsLocked}
                   onValueChanged={(e) => setField('note', e.value || '')}
                 />
               </label>
@@ -2166,17 +2175,29 @@ export function VouchersPage({
                 {(() => {
                   const isNew = !editingId;
                   const canSave =
-                    !posted && (isNew ? canCreate : canEdit) && canPost;
-                  if (!canSave && !posted) return null;
+                    !editorsLocked && (isNew ? canCreate : canEdit) && canPost;
+                  if (!canSave && !(posted && editorsLocked)) return null;
                   return (
                     <button
                       type="button"
-                      disabled={saving || posting || posted || !canSave}
+                      disabled={saving || posting || !canSave}
                       onClick={() => void save()}
                       className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
-                      title="Save and post to account statement"
+                      title={
+                        editorsLocked
+                          ? form.sourceId
+                            ? 'Imported Minerva voucher — view only'
+                            : 'View only'
+                          : posted
+                            ? 'Save changes and re-post to statement'
+                            : 'Save and post to account statement'
+                      }
                     >
-                      {saving || posting ? 'Saving…' : posted ? 'Posted' : 'Save'}
+                      {saving || posting
+                        ? 'Saving…'
+                        : editorsLocked && posted
+                          ? 'Posted'
+                          : 'Save'}
                     </button>
                   );
                 })()}
