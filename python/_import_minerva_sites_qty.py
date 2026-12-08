@@ -142,15 +142,16 @@ def main():
             name = f"{sname} ({scode})"
         cur.execute(
             """
-            INSERT INTO stock_sites (site_code, site_name, warehouse_code, source, is_active, sort_order)
-            VALUES (%s,%s,%s,'minerva-dolphin',1,%s)
+            INSERT INTO stock_sites
+              (id, site_code, site_name, warehouse_code, source, is_active, sort_order)
+            VALUES (%s,%s,%s,%s,'minerva-dolphin',1,%s)
             ON DUPLICATE KEY UPDATE
               site_name=VALUES(site_name),
               warehouse_code=VALUES(warehouse_code),
               source=VALUES(source),
               sort_order=VALUES(sort_order)
             """,
-            (scode, name, wcode, (i + 1) * 10),
+            (str(uuid.uuid4()), scode, name, wcode, (i + 1) * 10),
         )
         upserted_sites += 1
 
@@ -169,10 +170,10 @@ def main():
             name = f"{sname} ({scode})"
         cur.execute(
             """
-            INSERT INTO stock_sites (site_code, site_name, source, is_active, sort_order)
-            VALUES (%s,%s,'minerva-intprice',1,9000)
+            INSERT INTO stock_sites (id, site_code, site_name, source, is_active, sort_order)
+            VALUES (%s,%s,%s,'minerva-intprice',1,9000)
             """,
-            (scode, name),
+            (str(uuid.uuid4()), scode, name),
         )
         upserted_sites += 1
 

@@ -894,25 +894,27 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
                 wcode = s(w.get("WAREHOUSE_CODE")) or None
                 if not scode or not sname:
                     continue
-                name = sname
+                site_label = sname
                 cur.execute(
                     "SELECT site_code FROM stock_sites WHERE site_name=%s AND site_code<>%s",
-                    (name, scode),
+                    (site_label, scode),
                 )
                 if cur.fetchone():
-                    name = f"{sname} ({scode})"
+                    site_label = f"{sname} ({scode})"
+                # Live schema uses id PK (site_code UNIQUE). Always supply id for inserts;
+                # ODKU on site_code/name leaves existing id alone.
                 cur.execute(
                     """
                     INSERT INTO stock_sites
-                      (site_code, site_name, warehouse_code, source, is_active, sort_order)
-                    VALUES (%s,%s,%s,'minerva-dolphin',1,%s)
+                      (id, site_code, site_name, warehouse_code, source, is_active, sort_order)
+                    VALUES (%s,%s,%s,%s,'minerva-dolphin',1,%s)
                     ON DUPLICATE KEY UPDATE
                       site_name=VALUES(site_name),
                       warehouse_code=VALUES(warehouse_code),
                       source=VALUES(source),
                       sort_order=VALUES(sort_order)
                     """,
-                    (scode, name, wcode, (i + 1) * 10),
+                    (str(uuid.uuid4()), scode, site_label, wcode, (i + 1) * 10),
                 )
                 sites_master += 1
 
@@ -970,7 +972,7 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
         cur.close()
         cn.close()
         return SliceResult(
-            name=name,
+            name="stock",
             ok=True,
             stats={
                 "items_upserted": len(batch),
@@ -983,7 +985,7 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
             elapsed_s=time.time() - t0,
         )
     except Exception as e:
-        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+        return SliceResult(name="stock", ok=False, error=str(e), elapsed_s=time.time() - t0)
 
 
 # ─── stock_moves (STMOVE history) ───────────────────────────────────────────
