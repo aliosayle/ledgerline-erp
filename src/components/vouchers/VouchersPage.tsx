@@ -27,6 +27,7 @@ import {
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
   glLineDisplayValue,
+  handleLinesArrowKey,
   lineDeleteCancelFlag,
   prepareLinesFilterEditors,
 } from '../../lib/atlasSoForm';
@@ -1861,7 +1862,9 @@ export function VouchersPage({
                     ev?.stopPropagation?.();
                     ev?.stopImmediatePropagation?.();
                     deleteFocusedDebitLine();
+                    return;
                   }
+                  handleLinesArrowKey(e, linesArrowOpts);
                 }}
                 onRowUpdated={(e) => {
                   const row = e.data as DebitLine;
@@ -2059,6 +2062,7 @@ export function VouchersPage({
                   prepareLinesFilterEditors(e);
                   attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
                 }}
+                onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
                 onRowRemoving={(e) => {
                   e.cancel = lineDeleteCancelFlag(isAllocEmpty(e.data as AllocLine), 'this allocation');
                 }}

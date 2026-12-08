@@ -37,6 +37,7 @@ import {
   attachLinesArrowOnEditorPreparing,
   glAccountLookupDisplayExpr,
   glLineDisplayValue,
+  handleLinesArrowKey,
   lineDeleteCancelFlag,
   isGlLineEmpty,
   normalizeAccountId,
@@ -1713,7 +1714,9 @@ export function JournalsPage({
                   ev?.stopPropagation?.();
                   ev?.stopImmediatePropagation?.();
                   deleteFocusedLine();
+                  return;
                 }
+                handleLinesArrowKey(e, linesArrowOpts);
               }}
               onFocusedCellChanged={(e) => {
                 const row = e.row?.data as JeLine | undefined;

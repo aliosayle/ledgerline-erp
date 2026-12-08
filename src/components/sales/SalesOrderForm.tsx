@@ -17,6 +17,7 @@ import {
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
+  handleLinesArrowKey,
   lineDeleteCancelFlag,
   isStockLineEmpty,
   normalizeStockCode,
@@ -943,6 +944,7 @@ export function SalesOrderForm({
             prepareLinesFilterEditors(e);
             attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
           }}
+          onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
           onRowUpdated={(e) => {
             const data = e.data as SalesOrderLine;
             const prev = linesRef.current.find((l) => l.lineNo === data.lineNo);

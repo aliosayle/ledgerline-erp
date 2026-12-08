@@ -36,6 +36,7 @@ import {
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
+  handleLinesArrowKey,
   isStockLineEmpty,
   lineDeleteCancelFlag,
   normalizeStockCode,
@@ -806,7 +807,9 @@ export function DeliveryOrdersPage({
                   ev?.stopPropagation?.();
                   ev?.stopImmediatePropagation?.();
                   deleteFocusedLine();
+                  return;
                 }
+                handleLinesArrowKey(e, linesArrowOpts);
               }}
               onRowUpdated={(e) => {
                 const data = e.data as DoLine;

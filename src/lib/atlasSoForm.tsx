@@ -288,7 +288,7 @@ export function lineDeleteCancelFlag(
   }).then((ok) => !ok);
 }
 
-/** Line-grid keyboard — custom arrow nav removed; stubs + SelectBox stabilize only. */
+/** Line-grid keyboard — DX default + ArrowDown-append + Tab select-on-focus. */
 export type { LinesArrowOpts } from './atlasLinesNav';
 export {
   navigateLinesArrow,

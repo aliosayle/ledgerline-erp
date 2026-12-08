@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { earliestCreateDate, getUserTimeWindow } from '../../lib/timeWindows';
 import {
   attachLinesArrowOnEditorPreparing,
+  handleLinesArrowKey,
   isStockLineEmpty,
   lineDeleteCancelFlag,
   normalizeStockCode,
@@ -231,6 +232,7 @@ export function StockDocumentsPage({ docType }: Props) {
             enterKeyDirection: 'column',
           }}
           onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
+          onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
           onInitNewRow={(e) => {
             e.data.id = newClientId();
             e.data.itemCode = '';
