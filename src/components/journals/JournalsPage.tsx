@@ -38,11 +38,9 @@ import {
   glAccountLookupDisplayExpr,
   glLineDisplayValue,
   lineDeleteCancelFlag,
-  handleLinesArrowKey,
   isGlLineEmpty,
   normalizeAccountId,
   prepareLinesFilterEditors,
-  scheduleRelandActiveLinesFocus,
 } from '../../lib/atlasSoForm';
 import {
   ErpGridChrome,
@@ -464,8 +462,6 @@ export function JournalsPage({
       linesRef.current = next;
       return next;
     });
-    // Acc→Cur remounts Cur when currency/rate sync — re-land via clearable timers.
-    scheduleRelandActiveLinesFocus();
     return true;
   }, []);
 
@@ -689,7 +685,6 @@ export function JournalsPage({
             linesRef.current = next;
             return next;
           });
-          scheduleRelandActiveLinesFocus();
         }
         void refreshAccInfo(a);
       });
@@ -1193,7 +1188,7 @@ export function JournalsPage({
   const linesArrowOpts = {
     isPosted: editorsLocked,
     leftmostDataField: 'accountId',
-    // Enter opens these SelectBox/lookup columns (also auto-detected via atlasLinesNav).
+    // Lookup columns (SelectBox) — DX default keyboard only.
     lookupDataFields: ['accountId', 'currencyCode', 'job', 'department', 'contact'],
     onAppend: appendLine,
   };
@@ -1717,11 +1712,8 @@ export function JournalsPage({
                   ev?.preventDefault?.();
                   ev?.stopPropagation?.();
                   ev?.stopImmediatePropagation?.();
-                  if (ev) (ev as any).__atlasArrowHandled = true;
                   deleteFocusedLine();
-                  return;
                 }
-                handleLinesArrowKey(e, linesArrowOpts);
               }}
               onFocusedCellChanged={(e) => {
                 const row = e.row?.data as JeLine | undefined;

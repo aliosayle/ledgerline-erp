@@ -36,7 +36,6 @@ import {
   atlasSoAddLineHeader,
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
-  handleLinesArrowKey,
   isStockLineEmpty,
   lineDeleteCancelFlag,
   normalizeStockCode,
@@ -410,7 +409,7 @@ export function DeliveryOrdersPage({
     const newIndex = cur.length;
     const next = [...cur, blankLine(cur.length + 1)];
     linesRef.current = next;
-    // Flush so atlasLinesNav can editCell the new row immediately.
+    // Flush so DX can edit the new row immediately.
     flushSync(() => setLines(next));
     // Lookup ITEM editor can mount after editCell — retry focus land (atlas JE/SO chrome).
     const land = (attempt: number) => {
@@ -806,11 +805,8 @@ export function DeliveryOrdersPage({
                   ev?.preventDefault?.();
                   ev?.stopPropagation?.();
                   ev?.stopImmediatePropagation?.();
-                  if (ev) (ev as any).__atlasArrowHandled = true;
                   deleteFocusedLine();
-                  return;
                 }
-                handleLinesArrowKey(e, linesArrowOpts);
               }}
               onRowUpdated={(e) => {
                 const data = e.data as DoLine;

@@ -18,11 +18,9 @@ import {
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
   lineDeleteCancelFlag,
-  handleLinesArrowKey,
   isStockLineEmpty,
   normalizeStockCode,
   prepareLinesFilterEditors,
-  scheduleRelandActiveLinesFocus,
   stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
@@ -222,7 +220,6 @@ export function SalesOrderForm({
       linesRef.current = next;
       return next;
     });
-    scheduleRelandActiveLinesFocus();
   }, []);
 
   const applyStockToLine = useCallback(
@@ -297,7 +294,6 @@ export function SalesOrderForm({
           linesRef.current = next;
           return next;
         });
-        scheduleRelandActiveLinesFocus();
       });
     },
     [syncLine]
@@ -947,7 +943,6 @@ export function SalesOrderForm({
             prepareLinesFilterEditors(e);
             attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
           }}
-          onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
           onRowUpdated={(e) => {
             const data = e.data as SalesOrderLine;
             const prev = linesRef.current.find((l) => l.lineNo === data.lineNo);

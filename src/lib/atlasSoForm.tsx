@@ -288,7 +288,7 @@ export function lineDeleteCancelFlag(
   }).then((ok) => !ok);
 }
 
-/** Line-grid keyboard nav — implemented in atlasLinesNav (fresh rewrite). */
+/** Line-grid keyboard — custom arrow nav removed; stubs + SelectBox stabilize only. */
 export type { LinesArrowOpts } from './atlasLinesNav';
 export {
   navigateLinesArrow,

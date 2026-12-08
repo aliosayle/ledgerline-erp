@@ -25,7 +25,6 @@ import {
   atlasSoField,
   attachLinesArrowOnEditorPreparing,
   lineDeleteCancelFlag,
-  handleLinesArrowKey,
   isStockLineEmpty,
   normalizeStockCode,
   prepareLinesFilterEditors,
@@ -775,7 +774,6 @@ export function PurchasesPage({
               prepareLinesFilterEditors(e);
               attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
             }}
-            onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
             onRowUpdated={(e) => {
               const data = e.data;
               const prev = linesRef.current.find((l) => l.lineNo === data.lineNo);

@@ -13,7 +13,6 @@ import type { StockItem } from '../../types';
 import { showAtlasConfirm } from '../../lib/atlasConfirm';
 import {
   attachLinesArrowOnEditorPreparing,
-  handleLinesArrowKey,
   isStockLineEmpty,
   lineDeleteCancelFlag,
   normalizeStockCode,
@@ -915,7 +914,6 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
               enterKeyDirection: 'column',
             }}
             onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
-            onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
             onInitNewRow={(e) => {
               const n = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
               Object.assign(e.data, blankLine(n));
