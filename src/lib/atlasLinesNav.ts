@@ -204,6 +204,86 @@ function closeEditorDropdown(editor: any): void {
   }
 }
 
+function editorRoot(editor: any): HTMLElement | null {
+  try {
+    const el =
+      typeof editor?.element === 'function' ? editor.element() : editor?.element;
+    return (el as HTMLElement) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Flush typed input into the DX editor *before* leaving the cell.
+ * Enter/ArrowDown capture runs before NumberBox commits, so without this the
+ * grid closes the edit buffer and the typed QTY/PRICE/etc. resets.
+ */
+function commitEditorValue(grid: dxDataGrid, editor?: any | null): void {
+  try {
+    const root = editorRoot(editor);
+    const input = (root?.querySelector?.('input.dx-texteditor-input') ||
+      document.activeElement) as HTMLInputElement | null;
+    if (input?.matches?.('input.dx-texteditor-input') && editor?.option) {
+      const raw = String(input.value ?? '');
+      const isSelect =
+        editor.NAME === 'dxSelectBox' ||
+        editor.NAME === 'dxLookup' ||
+        editor.NAME === 'dxDropDownBox' ||
+        root?.classList?.contains?.('dx-selectbox') ||
+        root?.classList?.contains?.('dx-lookup') ||
+        input.closest?.('.dx-selectbox, .dx-lookup, .dx-dropdowneditor') != null;
+      // Never rewrite SelectBox from display text (would wipe valueExpr / break ITEM→QTY).
+      if (!isSelect) {
+        const isNum =
+          editor.NAME === 'dxNumberBox' ||
+          root?.classList?.contains?.('dx-numberbox') ||
+          input.closest?.('.dx-numberbox') != null;
+        if (isNum) {
+          const cleaned = raw.replace(/,/g, '').trim();
+          const n = cleaned === '' ? 0 : Number(cleaned);
+          if (!Number.isNaN(n)) editor.option('value', n);
+        } else {
+          editor.option('value', raw);
+        }
+        try {
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  // Push pending editor value into the grid edit row / cell.
+  try {
+    const editing = (grid as any).getController?.('editing');
+    if (editing) {
+      try {
+        editing._updateEditData?.();
+      } catch {
+        /* ignore */
+      }
+      try {
+        // Cell mode: apply current editor to edit data before close/move.
+        editing._saveEditDataBasedOnChange?.();
+      } catch {
+        /* ignore */
+      }
+      try {
+        const params = editing.getEditDataParams?.() || editing._editData;
+        void params;
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 function landEditCell(grid: dxDataGrid, rowIndex: number, field: string) {
   const land = () => {
     try {
@@ -236,19 +316,22 @@ function landEditCell(grid: dxDataGrid, rowIndex: number, field: string) {
   }, 60);
 }
 
-function closeActiveEditor(grid: dxDataGrid, editor?: any | null) {
+/** Commit typed value, then close the active cell editor (does not discard). */
+function commitAndCloseEditor(grid: dxDataGrid, editor?: any | null) {
+  commitEditorValue(grid, editor);
   try {
     closeEditorDropdown(editor);
   } catch {
     /* ignore */
   }
   try {
-    (grid as any).getController?.('editing')?.closeEditCell?.();
+    // Prefer save path: closeEditCell after value flush keeps the committed value.
+    grid.closeEditCell?.();
   } catch {
     /* ignore */
   }
   try {
-    grid.closeEditCell?.();
+    (grid as any).getController?.('editing')?.closeEditCell?.();
   } catch {
     /* ignore */
   }
@@ -290,13 +373,13 @@ export function navigateLinesEnter(
 
   const nextCol = colIdx + 1;
   if (nextCol < fields.length) {
-    closeActiveEditor(grid, editor);
+    commitAndCloseEditor(grid, editor);
     landEditCell(grid, rowIndex, fields[nextCol]);
     return true;
   }
 
   // End of row → next row leftmost, or append.
-  closeActiveEditor(grid, editor);
+  commitAndCloseEditor(grid, editor);
   if (rowIndex < rows - 1) {
     landEditCell(grid, rowIndex + 1, opts.leftmostDataField || fields[0]);
     return true;
@@ -373,7 +456,7 @@ export function navigateLinesArrow(
 
   // Mid-grid: leave editor and go to same column on the row below.
   if (rowIndex < rows - 1) {
-    closeActiveEditor(grid, editor);
+    commitAndCloseEditor(grid, editor);
     landEditCell(grid, rowIndex + 1, field);
     return true;
   }
@@ -386,7 +469,7 @@ export function navigateLinesArrow(
     return false;
   }
   if (typeof newIndex !== 'number' || newIndex < 0) newIndex = rows;
-  closeActiveEditor(grid, editor);
+  commitAndCloseEditor(grid, editor);
   landEditCell(grid, newIndex, opts.leftmostDataField);
   return true;
 }
@@ -541,9 +624,22 @@ export function attachLinesArrowOnEditorPreparing(
     }
   };
 
-  // NumberBox: prevent spin buttons / value change on ArrowDown before DX handles it.
+  // NumberBox: no spin on ArrowDown; flush typed value on focus-out (click away).
   if (e.editorName === 'dxNumberBox') {
     e.editorOptions.step = 0;
+    const prevFocusOut = e.editorOptions.onFocusOut;
+    e.editorOptions.onFocusOut = (args: any) => {
+      try {
+        commitEditorValue(e.component as dxDataGrid, args?.component);
+      } catch {
+        /* ignore */
+      }
+      try {
+        prevFocusOut?.(args);
+      } catch {
+        /* ignore */
+      }
+    };
   }
 
   e.editorOptions.onInitialized = (args: any) => {
