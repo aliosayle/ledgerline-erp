@@ -134,21 +134,54 @@ function itemField(item: any, field: string): string {
   return '';
 }
 
+/** Human-typed codes for Acc/ITEM/etc. even when valueExpr is `id`. */
+function lookupMatchTokens(item: any, valueKey: string): string[] {
+  if (item == null) return [];
+  if (typeof item !== 'object') return [String(item)];
+  const keys = [valueKey, 'code', 'itemCode', 'name', 'description', 'description2'];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const k of keys) {
+    if (!k) continue;
+    const v = itemField(item, k).trim();
+    if (!v) continue;
+    const low = v.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    out.push(v);
+  }
+  return out;
+}
+
 function pickBestLookupMatch(items: any[], typed: string, valueKey: string): any | null {
   if (!items?.length) return null;
   const q = typed.trim().toLowerCase();
   if (!q) return items[0] ?? null;
-  const exact = items.find((it) => itemField(it, valueKey).toLowerCase() === q);
-  if (exact) return exact;
-  const starts = items.find((it) => itemField(it, valueKey).toLowerCase().startsWith(q));
-  if (starts) return starts;
-  const contains = items.find((it) => {
-    const code = itemField(it, valueKey).toLowerCase();
-    const d1 = String(it?.description ?? '').toLowerCase();
-    const d2 = String(it?.description2 ?? it?.name ?? '').toLowerCase();
-    return code.includes(q) || d1.includes(q) || d2.includes(q);
+  // Prefer exact / prefix on business codes (code, itemCode) before opaque ids.
+  const exactCode = items.find((it) => {
+    const code = itemField(it, 'code').toLowerCase() || itemField(it, 'itemCode').toLowerCase();
+    return code === q;
   });
-  return contains || items[0] || null;
+  if (exactCode) return exactCode;
+  const exact = items.find((it) =>
+    lookupMatchTokens(it, valueKey).some((t) => t.toLowerCase() === q)
+  );
+  if (exact) return exact;
+  const startsCode = items.find((it) => {
+    const code = itemField(it, 'code').toLowerCase() || itemField(it, 'itemCode').toLowerCase();
+    return !!code && code.startsWith(q);
+  });
+  if (startsCode) return startsCode;
+  const starts = items.find((it) =>
+    lookupMatchTokens(it, valueKey).some((t) => t.toLowerCase().startsWith(q))
+  );
+  if (starts) return starts;
+  const contains = items.find((it) =>
+    lookupMatchTokens(it, valueKey).some((t) => t.toLowerCase().includes(q))
+  );
+  // Never fall back to items[0] on a typed query — stale open-list rows (e.g. Acc ".")
+  // would win before CustomStore search returns the real code match.
+  return contains || null;
 }
 
 function getLookupDataSourceItems(editor: any): any[] {
@@ -296,6 +329,19 @@ function lookupAlreadyMatched(editor: any, typed: string): boolean {
     // "F001 — …" typed/display contains exact code token
     if (new RegExp(`(^|\\s)${valueStr}(\\s|—|-)`, 'i').test(typed) || text.startsWith(valueStr))
       return true;
+
+    // Acc / voucher lookups: valueExpr is often `id` while the input shows "CODE — name".
+    // Treat enriched display (or matching business code) as a confirmed selection.
+    if (text.includes('—') || /\s[-–]\s/.test(text)) return true;
+    const valueKey = lookupValueExprKey(editor);
+    const items = getLookupDataSourceItems(editor);
+    const selected =
+      items.find((it) => String(itemField(it, valueKey)).toLowerCase() === valueStr) ||
+      items.find((it) => String(it?.id ?? '').toLowerCase() === valueStr);
+    if (selected) {
+      const tokens = lookupMatchTokens(selected, valueKey).map((t) => t.toLowerCase());
+      if (tokens.some((t) => t === q || text.startsWith(t) || q.startsWith(t))) return true;
+    }
     return false;
   } catch {
     return false;
@@ -527,11 +573,6 @@ function landEditCell(grid: dxDataGrid, rowIndex: number, field: string) {
     } catch {
       /* ignore */
     }
-  };
-  land();
-  requestAnimationFrame(land);
-  window.setTimeout(land, 40);
-  window.setTimeout(() => {
     try {
       const cell = grid.getCellElement?.(rowIndex, field as any) as HTMLElement | undefined;
       const input = cell?.querySelector?.(
@@ -544,7 +585,13 @@ function landEditCell(grid: dxDataGrid, rowIndex: number, field: string) {
     } catch {
       /* ignore */
     }
-  }, 60);
+  };
+  land();
+  requestAnimationFrame(land);
+  // Extra retries: JE/voucher setState + DataGrid remount often lags past 60ms.
+  for (const ms of [40, 80, 140, 220]) {
+    window.setTimeout(land, ms);
+  }
 }
 
 /** Commit typed value, then close the active cell editor (does not discard). */
@@ -590,12 +637,15 @@ export function navigateLinesEnter(
 ): boolean {
   if (opts.isPosted) return false;
   if (isLookupDropdownOpen()) {
-    // Real open list → don't steal Enter (caller closes / selects).
-    if (editorDropdownOpened(editor)) return false;
-    // Orphan Loading overlay after async select → clear and continue.
     const typed = editor ? readEditorInputText(editor) : '';
-    if (editor && lookupAlreadyMatched(editor, typed)) {
+    const matched = !!(editor && lookupAlreadyMatched(editor, typed));
+    // After Acc/ITEM early-Enter select, DX often leaves opened=true + a stuck overlay.
+    // If the value is already confirmed, force-close and continue Tab-like advance.
+    if (matched || (editor && editor.option?.('value') != null && String(editor.option('value')).trim() !== '')) {
       forceCloseLookup(editor);
+    } else if (editorDropdownOpened(editor)) {
+      // Real open list with no confirmed value → leave Enter to DX / wait path.
+      return false;
     } else {
       return false;
     }
@@ -890,12 +940,25 @@ export function attachLinesArrowOnEditorPreparing(
 
   const runLookupEnter = (editor: any, grid: dxDataGrid, row: number) => {
     const typed = readEditorInputText(editor);
-    // Confirmed match: first Enter closes/stays; next Enter (≥100ms) advances.
-    if (lookupAlreadyMatched(editor, typed)) {
+    const hasValue = (() => {
+      try {
+        const v = editor?.option?.('value');
+        return v != null && String(v).trim() !== '';
+      } catch {
+        return false;
+      }
+    })();
+    // Confirmed match (or prior early-Enter select stamped ready): first Enter stays;
+    // next Enter (≥100ms) advances — works for ITEM (valueExpr=code) and Acc (valueExpr=id).
+    if (lookupAlreadyMatched(editor, typed) || (hasValue && lookupReadyToAdvance(grid))) {
       if (lookupReadyToAdvance(grid)) {
         forceCloseLookup(editor);
-        clearLookupReady(grid);
-        navigateLinesEnter(grid, opts, dataField || null, editor, row);
+        const moved = navigateLinesEnter(grid, opts, dataField || null, editor, row);
+        if (moved) clearLookupReady(grid);
+        else {
+          // Overlay/focus race — keep ready and rebound so the next Enter can advance.
+          stayOnLookupCell(editor, grid, row);
+        }
         return;
       }
       forceCloseLookup(editor);

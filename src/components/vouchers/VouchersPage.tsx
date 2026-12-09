@@ -1127,6 +1127,9 @@ export function VouchersPage({
     () => ({
       isPosted: editorsLocked,
       leftmostDataField: multiPayment ? 'accountId' : 'lineType',
+      lookupDataFields: multiPayment
+        ? ['accountId', 'currencyId', 'job', 'department', 'contact']
+        : ['lineType', 'accountId', 'currencyId'],
       onAppend: () => (multiPayment ? appendDebitLine() : appendLine()),
     }),
     [editorsLocked, multiPayment]

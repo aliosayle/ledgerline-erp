@@ -1189,7 +1189,7 @@ export function JournalsPage({
   const linesArrowOpts = {
     isPosted: editorsLocked,
     leftmostDataField: 'accountId',
-    // Lookup columns (SelectBox) — DX default keyboard only.
+    // Same shared Enter/ArrowDown as SO/SI (early-Enter wait on Acc/Curr lookups).
     lookupDataFields: ['accountId', 'currencyCode', 'job', 'department', 'contact'],
     onAppend: appendLine,
   };
