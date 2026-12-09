@@ -35,11 +35,24 @@ const dataRows = () => page.locator('.atlas-so-body .dx-datagrid-rowsview .dx-da
 await dataRows().first().locator('td').nth(0).dblclick();
 await page.waitForTimeout(200);
 await page.keyboard.type('f001', { delay: 30 });
-await page.waitForTimeout(500);
+await page.waitForTimeout(200);
 await page.keyboard.press('Enter');
-await page.waitForTimeout(400);
+// Wait until ITEM resolves (early-Enter wait path) before advancing.
+await page.waitForFunction(
+  () => {
+    const input = document.querySelector(
+      '.atlas-so-body .dx-datagrid-rowsview td.dx-editor-cell input.dx-texteditor-input, .atlas-so-body .dx-datagrid-rowsview .dx-data-row td input.dx-texteditor-input'
+    );
+    const t = input ? String(input.value || '') : '';
+    const cell = document.querySelector('.atlas-so-body .dx-datagrid-rowsview .dx-data-row td');
+    const ct = cell ? String(cell.textContent || '') : '';
+    return /F001/i.test(t) || /F001/i.test(ct);
+  },
+  { timeout: 8000 }
+);
+await page.waitForTimeout(200);
 await page.keyboard.press('Enter'); // to QTY
-await page.waitForTimeout(350);
+await page.waitForTimeout(400);
 
 // Type QTY 7, Enter → should land FRAC and keep QTY=7
 await page.keyboard.type('7', { delay: 40 });

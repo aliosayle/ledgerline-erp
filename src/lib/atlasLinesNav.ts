@@ -2,8 +2,8 @@
  * ATLAS line-grid keyboard helpers (Ali 2026-12-09).
  *
  * Stock DevExtreme editing, plus:
- * 1. ITEM/lookup Enter while list open → DX selects highlighted item (we do not intercept)
- * 2. Enter with list closed → next editable cell in the row (Tab-like)
+ * 1. ITEM/lookup Enter → wait for pending search if needed, select best match, stay on cell
+ * 2. Enter again (match already selected) → next editable cell (Tab-like)
  * 3. Enter on last editable of row → next row ITEM, or append + ITEM on last row
  * 4. ArrowDown on lookup (list closed) → open dropdown
  * 5. ArrowDown on other cells → same column on row below; last row → append + ITEM
@@ -65,10 +65,241 @@ function isLookupField(
   return false;
 }
 
+function lookupOverlaySelector(): string {
+  return [
+    '.dx-selectbox-popup-wrapper:not(.dx-state-invisible)',
+    '.dx-overlay-wrapper.dx-selectbox-popup-wrapper:not(.dx-state-invisible)',
+    '.dx-lookup-popup-wrapper:not(.dx-state-invisible)',
+    '.dx-dropdowneditor-overlay:not(.dx-state-invisible)',
+  ].join(', ');
+}
+
 function isLookupDropdownOpen(): boolean {
-  return !!document.querySelector(
-    '.dx-selectbox-popup-wrapper:not(.dx-state-invisible), .dx-overlay-wrapper.dx-selectbox-popup-wrapper:not(.dx-state-invisible), .dx-lookup-popup-wrapper:not(.dx-state-invisible), .dx-dropdowneditor-overlay:not(.dx-state-invisible)'
-  );
+  return !!document.querySelector(lookupOverlaySelector());
+}
+
+/** Hide overlays DX leaves visible after async CustomStore select (Loading…). */
+function hideStuckLookupOverlays(): void {
+  try {
+    document.querySelectorAll(lookupOverlaySelector()).forEach((node) => {
+      const el = node as HTMLElement;
+      el.classList.add('dx-state-invisible');
+      el.style.visibility = 'hidden';
+      el.style.pointerEvents = 'none';
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+function forceCloseLookup(editor?: any | null): void {
+  closeEditorDropdown(editor);
+  hideStuckLookupOverlays();
+}
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+}
+
+function readEditorInputText(editor: any): string {
+  try {
+    const root =
+      typeof editor?.element === 'function' ? editor.element() : editor?.element;
+    const input = root?.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null;
+    if (input) return String(input.value ?? '').trim();
+  } catch {
+    /* ignore */
+  }
+  try {
+    return String(editor?.option?.('text') ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function lookupValueExprKey(editor: any): string {
+  try {
+    const ve = editor?.option?.('valueExpr');
+    if (typeof ve === 'string' && ve && ve !== 'this') return ve;
+  } catch {
+    /* ignore */
+  }
+  return 'itemCode';
+}
+
+function itemField(item: any, field: string): string {
+  if (item == null) return '';
+  if (typeof item !== 'object') return String(item);
+  if (field in item) return String(item[field] ?? '');
+  return '';
+}
+
+function pickBestLookupMatch(items: any[], typed: string, valueKey: string): any | null {
+  if (!items?.length) return null;
+  const q = typed.trim().toLowerCase();
+  if (!q) return items[0] ?? null;
+  const exact = items.find((it) => itemField(it, valueKey).toLowerCase() === q);
+  if (exact) return exact;
+  const starts = items.find((it) => itemField(it, valueKey).toLowerCase().startsWith(q));
+  if (starts) return starts;
+  const contains = items.find((it) => {
+    const code = itemField(it, valueKey).toLowerCase();
+    const d1 = String(it?.description ?? '').toLowerCase();
+    const d2 = String(it?.description2 ?? it?.name ?? '').toLowerCase();
+    return code.includes(q) || d1.includes(q) || d2.includes(q);
+  });
+  return contains || items[0] || null;
+}
+
+function getLookupDataSourceItems(editor: any): any[] {
+  try {
+    const ds = editor?.getDataSource?.();
+    const items = ds?.items?.();
+    if (Array.isArray(items) && items.length) return items;
+  } catch {
+    /* ignore */
+  }
+  try {
+    const items = editor?.option?.('items');
+    if (Array.isArray(items) && items.length) return items;
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
+async function loadLookupItemsForSearch(editor: any, typed: string): Promise<any[]> {
+  const q = typed.trim();
+  try {
+    const ds = editor?.getDataSource?.();
+    const store = ds?.store?.() ?? ds?.store;
+    if (store && typeof store.load === 'function') {
+      const result = await store.load({
+        searchValue: q,
+        skip: 0,
+        take: 50,
+        filter: q ? undefined : undefined,
+      });
+      if (Array.isArray(result)) return result;
+      if (result && Array.isArray(result.data)) return result.data;
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    const ds = editor?.getDataSource?.();
+    if (ds && typeof ds.load === 'function') {
+      // Force search text into the SelectBox so DX filters/loads.
+      try {
+        editor.option?.('searchValue', q);
+      } catch {
+        /* ignore */
+      }
+      await ds.load();
+      const items = ds.items?.();
+      if (Array.isArray(items)) return items;
+    }
+  } catch {
+    /* ignore */
+  }
+  return getLookupDataSourceItems(editor);
+}
+
+function applyLookupMatch(editor: any, item: any): boolean {
+  if (!editor || item == null) return false;
+  try {
+    const valueKey = lookupValueExprKey(editor);
+    const ve = editor.option?.('valueExpr');
+    let key: any;
+    if (typeof ve === 'function') key = ve(item);
+    else if (typeof ve === 'string' && ve && ve !== 'this') key = item?.[ve];
+    else if (typeof item !== 'object') key = item;
+    else key = item?.[valueKey] ?? item?.id ?? item?.code;
+    if (key == null || key === '') return false;
+    editor.option('value', key);
+    forceCloseLookup(editor);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Typed "f001" + Enter before CustomStore results land → wait, then select F001.
+ * Returns true if a match was applied (caller should stay on the cell).
+ */
+async function waitAndSelectLookupMatch(editor: any, typed: string): Promise<boolean> {
+  const q = typed.trim();
+  if (!q || !editor) return false;
+
+  const valueKey = lookupValueExprKey(editor);
+  const finish = (match: any): boolean => {
+    if (!match || !applyLookupMatch(editor, match)) return false;
+    // Async load can reopen "Loading…" overlay after close — stamp it shut.
+    forceCloseLookup(editor);
+    window.setTimeout(() => forceCloseLookup(editor), 0);
+    window.setTimeout(() => forceCloseLookup(editor), 40);
+    return true;
+  };
+
+  // Prefer store load without opening UI (avoids stuck Loading overlay).
+  let match = pickBestLookupMatch(getLookupDataSourceItems(editor), q, valueKey);
+  if (finish(match)) return true;
+
+  try {
+    const loaded = await loadLookupItemsForSearch(editor, q);
+    match = pickBestLookupMatch(loaded, q, valueKey);
+    if (finish(match)) return true;
+  } catch {
+    /* ignore */
+  }
+
+  // Fall back: open list + poll while DX search debounce catches up.
+  try {
+    openEditorDropdown(editor);
+  } catch {
+    /* ignore */
+  }
+
+  for (let i = 0; i < 24; i++) {
+    await sleep(50);
+    match = pickBestLookupMatch(getLookupDataSourceItems(editor), q, valueKey);
+    if (finish(match)) return true;
+    if (i === 4 || i === 12) {
+      try {
+        const loaded = await loadLookupItemsForSearch(editor, q);
+        match = pickBestLookupMatch(loaded, q, valueKey);
+        if (finish(match)) return true;
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return false;
+}
+
+function lookupAlreadyMatched(editor: any, typed: string): boolean {
+  try {
+    const value = editor?.option?.('value');
+    if (value == null || value === '') return false;
+    const valueStr = String(value).trim().toLowerCase();
+    if (!valueStr) return false;
+    const q = typed.trim().toLowerCase();
+    if (!q) return true; // value set, empty search text → confirmed
+    if (valueStr === q) return true;
+    // Display text often "F001 — DESC…"; accept when it starts with the code.
+    const text = readEditorInputText(editor).toLowerCase();
+    if (text === valueStr) return true;
+    if (text.startsWith(valueStr)) return true;
+    // Typed code equals/prefixes selected key (e.g. still "f001" after select before display refresh)
+    if (valueStr === q || valueStr.startsWith(q) || q.startsWith(valueStr)) return true;
+    // "F001 — …" typed/display contains exact code token
+    if (new RegExp(`(^|\\s)${valueStr}(\\s|—|-)`, 'i').test(typed) || text.startsWith(valueStr))
+      return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function dataRowCount(grid: dxDataGrid): number {
@@ -342,6 +573,14 @@ function commitAndCloseEditor(grid: dxDataGrid, editor?: any | null) {
  * On last editable of the row → next row leftmost, or append + leftmost.
  * Enter while lookup list is open → not handled here (DX selects highlighted item).
  */
+function editorDropdownOpened(editor?: any | null): boolean {
+  try {
+    return !!editor?.option?.('opened');
+  } catch {
+    return false;
+  }
+}
+
 export function navigateLinesEnter(
   grid: dxDataGrid,
   opts: LinesArrowOpts,
@@ -350,7 +589,17 @@ export function navigateLinesEnter(
   rowIndexHint?: number | null
 ): boolean {
   if (opts.isPosted) return false;
-  if (isLookupDropdownOpen()) return false;
+  if (isLookupDropdownOpen()) {
+    // Real open list → don't steal Enter (caller closes / selects).
+    if (editorDropdownOpened(editor)) return false;
+    // Orphan Loading overlay after async select → clear and continue.
+    const typed = editor ? readEditorInputText(editor) : '';
+    if (editor && lookupAlreadyMatched(editor, typed)) {
+      forceCloseLookup(editor);
+    } else {
+      return false;
+    }
+  }
 
   const rows = dataRowCount(grid);
   if (rows <= 0) return false;
@@ -564,7 +813,24 @@ export function attachLinesArrowOnEditorPreparing(
     requestAnimationFrame(() => applySelect(args?.component, args?.element));
   };
 
-  // After ITEM/lookup select (mouse or Enter-in-list), keep focus in the cell ready for next Enter.
+  const markLookupReadyToAdvance = (grid: dxDataGrid) => {
+    (grid as any).__atlasLookupReadyAt = { field: dataField, at: Date.now() };
+  };
+  const lookupReadyToAdvance = (grid: dxDataGrid): boolean => {
+    const ready = (grid as any).__atlasLookupReadyAt as
+      | { field?: string; at?: number }
+      | undefined;
+    if (!ready || ready.field !== dataField) return false;
+    // Ignore the same Enter that just selected (DX moveFocus / reopen races).
+    return Date.now() - (ready.at || 0) > 100;
+  };
+  const clearLookupReady = (grid: dxDataGrid) => {
+    const ready = (grid as any).__atlasLookupReadyAt;
+    if (ready?.field === dataField) (grid as any).__atlasLookupReadyAt = null;
+  };
+
+  // After ITEM/lookup select (mouse), soft-focus. Ready-to-advance is set only from
+  // Enter select paths — ArrowDown instant value must NOT mark ready (would skip stay).
   if (isSelect) {
     e.editorOptions.onValueChanged = (args: any) => {
       try {
@@ -572,23 +838,92 @@ export function attachLinesArrowOnEditorPreparing(
       } catch {
         /* ignore */
       }
-      // Defer so DX can close the popup first; then refocus + select without reopening.
       window.setTimeout(() => {
         try {
           if (isLookupDropdownOpen()) return;
-          const grid = e.component as dxDataGrid;
-          const row =
-            typeof editorRowIndex === 'number' && editorRowIndex >= 0
-              ? editorRowIndex
-              : focusedDataRowIndex(grid);
-          if (row < 0 || !dataField) return;
-          landEditCell(grid, row, dataField);
+          const ed = args?.component;
+          const root =
+            typeof ed?.element === 'function' ? ed.element() : ed?.element;
+          const input = root?.querySelector?.(
+            'input.dx-texteditor-input'
+          ) as HTMLInputElement | null;
+          if (input && document.activeElement !== input) {
+            input.focus();
+            selectInputContents(input);
+          }
         } catch {
           /* ignore */
         }
       }, 30);
     };
   }
+
+  /** After ITEM select, DX enterKeyAction:moveFocus may already have hopped to QTY — pull back. */
+  const stayOnLookupCell = (editor: any, grid: dxDataGrid, row: number) => {
+    markLookupReadyToAdvance(grid);
+    const rebound = () => {
+      try {
+        const current = focusedDataField(grid);
+        if (dataField && current && current !== dataField) {
+          landEditCell(grid, row, dataField);
+          return;
+        }
+        const root =
+          typeof editor?.element === 'function' ? editor.element() : editor?.element;
+        const input = root?.querySelector?.(
+          'input.dx-texteditor-input'
+        ) as HTMLInputElement | null;
+        if (input && document.body.contains(input)) {
+          input.focus();
+          selectInputContents(input);
+          return;
+        }
+        if (dataField) landEditCell(grid, row, dataField);
+      } catch {
+        /* ignore */
+      }
+    };
+    rebound();
+    requestAnimationFrame(rebound);
+    window.setTimeout(rebound, 40);
+  };
+
+  const runLookupEnter = (editor: any, grid: dxDataGrid, row: number) => {
+    const typed = readEditorInputText(editor);
+    // Confirmed match: first Enter closes/stays; next Enter (≥100ms) advances.
+    if (lookupAlreadyMatched(editor, typed)) {
+      if (lookupReadyToAdvance(grid)) {
+        forceCloseLookup(editor);
+        clearLookupReady(grid);
+        navigateLinesEnter(grid, opts, dataField || null, editor, row);
+        return;
+      }
+      forceCloseLookup(editor);
+      stayOnLookupCell(editor, grid, row);
+      return;
+    }
+    // Typed search (or empty list still loading) → wait + select; stay on cell.
+    if (typed) {
+      if ((editor as any).__atlasLookupEnterBusy) return;
+      (editor as any).__atlasLookupEnterBusy = true;
+      void (async () => {
+        try {
+          const ok = await waitAndSelectLookupMatch(editor, typed);
+          if (ok) {
+            forceCloseLookup(editor);
+            stayOnLookupCell(editor, grid, row);
+          }
+        } finally {
+          (editor as any).__atlasLookupEnterBusy = false;
+        }
+      })();
+      return;
+    }
+    // No text — normal leave.
+    if (!isLookupDropdownOpen()) {
+      navigateLinesEnter(grid, opts, dataField || null, editor, row);
+    }
+  };
 
   const handleNavKey = (args: any, key: string): boolean => {
     const grid = e.component as dxDataGrid;
@@ -597,6 +932,10 @@ export function attachLinesArrowOnEditorPreparing(
         ? editorRowIndex
         : focusedDataRowIndex(grid);
     if (key === 'Enter') {
+      if (isSelect) {
+        runLookupEnter(args?.component, grid, row);
+        return true; // always handle on lookup — includes early Enter wait
+      }
       if (isLookupDropdownOpen()) return false;
       return navigateLinesEnter(grid, opts, dataField || null, args?.component, row);
     }
@@ -676,12 +1015,19 @@ export function attachLinesArrowOnEditorPreparing(
           'keydown',
           (ev: KeyboardEvent) => {
             if (ev.key !== 'ArrowDown' && ev.key !== 'Enter') return;
-            if (isLookupDropdownOpen()) return;
             const grid = e.component as dxDataGrid;
             const row =
               typeof editorRowIndex === 'number' && editorRowIndex >= 0
                 ? editorRowIndex
                 : focusedDataRowIndex(grid);
+            if (ev.key === 'Enter' && isSelect) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              ev.stopImmediatePropagation();
+              runLookupEnter(args.component, grid, row);
+              return;
+            }
+            if (isLookupDropdownOpen()) return;
             const handled =
               ev.key === 'Enter'
                 ? navigateLinesEnter(grid, opts, dataField || null, args.component, row)
