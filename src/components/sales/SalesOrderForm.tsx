@@ -1007,6 +1007,14 @@ export function SalesOrderForm({
           <Column dataField="totalQty" caption="TotalQty" dataType="number" width={72} allowEditing={false} />
           <Column dataField="vatPct" caption="VAT" dataType="number" width={52} />
           <Column dataField="lineTotal" caption="TOTAL" dataType="number" width={86} format="#,##0.00" allowEditing={false} />
+          <Column
+            dataField="unitPriceWithVat"
+            caption="Unit w/VAT"
+            dataType="number"
+            width={86}
+            format="#,##0.00##"
+            allowEditing={false}
+          />
           <Column dataField="warehouse" caption="WH" width={90}>
             <Lookup
               dataSource={warehouseStore}

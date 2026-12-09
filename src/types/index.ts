@@ -306,6 +306,8 @@ export interface SalesOrderLine {
   totalQty: number;
   vatPct: number;
   lineTotal: number;
+  /** Calculated: lineTotal / totalQty (unit after discount + VAT). */
+  unitPriceWithVat?: number;
   warehouse?: string | null;
   onPrice?: number | null;
   extraNote?: string | null;

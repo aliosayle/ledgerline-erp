@@ -919,6 +919,14 @@ export function PurchasesPage({
               format="#,##0.00"
               allowEditing={false}
             />
+            <Column
+              dataField="unitPriceWithVat"
+              caption="Unit w/VAT"
+              dataType="number"
+              width={86}
+              format="#,##0.00##"
+              allowEditing={false}
+            />
             <Column dataField="warehouse" caption="WH" width={90}>
               <Lookup
                 dataSource={warehouseStore}

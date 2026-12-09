@@ -42,6 +42,18 @@ check('pct5_qty4_base_380', e1.lineBase === 380, e1);
 // VAT on discounted unit
 const v = syncLineDiscount({ qty: 2, pack: 1, frac: 0, price: 100, discountPct: 10, vatPct: 16 }, 'discountPct');
 check('vat_on_net', v.price === 90 && Math.abs(v.lineTotal - 90 * 2 * 1.16) < 0.01, v);
+check(
+  'unit_w_vat_equals_total_over_qty',
+  Math.abs(v.unitPriceWithVat - v.lineTotal / v.totalQty) < 1e-9 &&
+    Math.abs(v.unitPriceWithVat - 90 * 1.16) < 0.01,
+  { unitPriceWithVat: v.unitPriceWithVat, lineTotal: v.lineTotal, totalQty: v.totalQty }
+);
+const z = syncLineDiscount({ qty: 0, pack: 1, frac: 0, price: 100, discountPct: 10, vatPct: 16 }, 'discountPct');
+check(
+  'unit_w_vat_zero_qty_fallback',
+  Math.abs(z.unitPriceWithVat - 90 * 1.16) < 0.01,
+  z
+);
 
 // Legacy fold
 const f = syncLineDiscount({ ...base, discountPct: 10, discount2Pct: 10 }, null);

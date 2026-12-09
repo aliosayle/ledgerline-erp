@@ -6,6 +6,7 @@
  * Disc% / Disc Amt stay exact for the side the user typed (no 4.999 churn).
  *
  * VAT / TOTAL: netPrice × totalQty × (1 + vat%).
+ * Unit w/VAT: TOTAL / totalQty (all-in unit after discount + VAT).
  */
 
 export type DiscountInputMode = 'percent' | 'amount';
@@ -31,6 +32,8 @@ export type LineDiscountFields = {
   vatPct?: number;
   totalQty?: number;
   lineTotal?: number;
+  /** All-in unit after discount + VAT (TOTAL / TotalQty). */
+  unitPriceWithVat?: number;
 };
 
 function round4(x: number) {
@@ -75,6 +78,7 @@ export function syncLineDiscount<T extends LineDiscountFields>(
   lineBase: number;
   lineDiscountTotal: number;
   lineTotal: number;
+  unitPriceWithVat: number;
 } {
   const { totalQty } = lineGrossQtyPrice(line);
   let pct = Number(line.discountPct) || 0;
@@ -183,6 +187,9 @@ export function syncLineDiscount<T extends LineDiscountFields>(
   const lineDiscountTotal = round4(Math.max(0, (onPrice ?? priceOut) - priceOut) * totalQty);
   const vatPct = Number(line.vatPct) || 0;
   const lineTotal = round4(lineBase + lineBase * (vatPct / 100));
+  // All-in unit = TOTAL / qty; when qty is 0, fall back to PRICE × (1 + VAT%).
+  const unitPriceWithVat =
+    totalQty > 0 ? round4(lineTotal / totalQty) : round4(priceOut * (1 + vatPct / 100));
 
   return {
     ...line,
@@ -196,5 +203,6 @@ export function syncLineDiscount<T extends LineDiscountFields>(
     lineBase,
     lineDiscountTotal,
     lineTotal,
+    unitPriceWithVat,
   };
 }
