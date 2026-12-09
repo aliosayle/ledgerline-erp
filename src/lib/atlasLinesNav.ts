@@ -1,10 +1,13 @@
 /**
- * Minimal ATLAS line-grid keyboard helpers (Ali 2026-12-08).
+ * ATLAS line-grid keyboard helpers (Ali 2026-12-09).
  *
- * Stock DevExtreme navigation, plus:
- * 1. ArrowDown on a lookup/ITEM cell → open the dropdown (not append / not leave)
- * 2. ArrowDown on other cells → same column on the row below; last row → append
- * 3. Tab / focus into a cell editor → select contents so typing replaces
+ * Stock DevExtreme editing, plus:
+ * 1. ITEM/lookup Enter while list open → DX selects highlighted item (we do not intercept)
+ * 2. Enter with list closed → next editable cell in the row (Tab-like)
+ * 3. Enter on last editable of row → next row ITEM, or append + ITEM on last row
+ * 4. ArrowDown on lookup (list closed) → open dropdown
+ * 5. ArrowDown on other cells → same column on row below; last row → append + ITEM
+ * 6. Tab / focus into a cell editor → select contents so typing replaces
  *
  * No Excel-style ←→ hops, Acc→Cur sticky focus, or document capture layer.
  */
@@ -130,6 +133,25 @@ function focusedDataField(grid: dxDataGrid): string {
   return '';
 }
 
+/** Visible, editable data fields in display order (skips command / read-only). */
+function editableDataFields(grid: dxDataGrid): string[] {
+  try {
+    const cols = (grid.getVisibleColumns?.() || []) as any[];
+    const out: string[] = [];
+    for (const c of cols) {
+      const field = c?.dataField != null ? String(c.dataField) : '';
+      if (!field) continue;
+      if (c?.type === 'buttons' || c?.type === 'drag' || c?.command) continue;
+      if (c?.allowEditing === false) continue;
+      // DX marks calculated / non-edit columns with allowEditing false; default is editable.
+      out.push(field);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 function selectInputContents(input: HTMLInputElement | null | undefined) {
   if (!input || input.disabled || input.readOnly) return;
   try {
@@ -172,8 +194,23 @@ function openEditorDropdown(editor: any): boolean {
   }
 }
 
+function closeEditorDropdown(editor: any): void {
+  if (!editor) return;
+  try {
+    if (typeof editor.close === 'function') editor.close();
+    else editor.option?.('opened', false);
+  } catch {
+    /* ignore */
+  }
+}
+
 function landEditCell(grid: dxDataGrid, rowIndex: number, field: string) {
   const land = () => {
+    try {
+      grid.focus?.(grid.getCellElement?.(rowIndex, field as any) as any);
+    } catch {
+      /* ignore */
+    }
     try {
       grid.editCell(rowIndex, field as any);
     } catch {
@@ -183,6 +220,97 @@ function landEditCell(grid: dxDataGrid, rowIndex: number, field: string) {
   land();
   requestAnimationFrame(land);
   window.setTimeout(land, 40);
+  window.setTimeout(() => {
+    try {
+      const cell = grid.getCellElement?.(rowIndex, field as any) as HTMLElement | undefined;
+      const input = cell?.querySelector?.(
+        'input.dx-texteditor-input'
+      ) as HTMLInputElement | null;
+      if (input) {
+        input.focus();
+        selectInputContents(input);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, 60);
+}
+
+function closeActiveEditor(grid: dxDataGrid, editor?: any | null) {
+  try {
+    closeEditorDropdown(editor);
+  } catch {
+    /* ignore */
+  }
+  try {
+    (grid as any).getController?.('editing')?.closeEditCell?.();
+  } catch {
+    /* ignore */
+  }
+  try {
+    grid.closeEditCell?.();
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Enter (list closed): next editable cell in the row (Tab-like).
+ * On last editable of the row → next row leftmost, or append + leftmost.
+ * Enter while lookup list is open → not handled here (DX selects highlighted item).
+ */
+export function navigateLinesEnter(
+  grid: dxDataGrid,
+  opts: LinesArrowOpts,
+  activeDataField?: string | null,
+  editor?: any | null,
+  rowIndexHint?: number | null
+): boolean {
+  if (opts.isPosted) return false;
+  if (isLookupDropdownOpen()) return false;
+
+  const rows = dataRowCount(grid);
+  if (rows <= 0) return false;
+  const rowIndex =
+    typeof rowIndexHint === 'number' && rowIndexHint >= 0
+      ? rowIndexHint
+      : focusedDataRowIndex(grid);
+  if (rowIndex < 0) return false;
+
+  const fields = editableDataFields(grid);
+  if (!fields.length) return false;
+
+  const field =
+    String(activeDataField || '') || focusedDataField(grid) || opts.leftmostDataField;
+  let colIdx = fields.indexOf(field);
+  if (colIdx < 0) {
+    // Current field not in editable list — start from leftmost.
+    colIdx = -1;
+  }
+
+  const nextCol = colIdx + 1;
+  if (nextCol < fields.length) {
+    closeActiveEditor(grid, editor);
+    landEditCell(grid, rowIndex, fields[nextCol]);
+    return true;
+  }
+
+  // End of row → next row leftmost, or append.
+  closeActiveEditor(grid, editor);
+  if (rowIndex < rows - 1) {
+    landEditCell(grid, rowIndex + 1, opts.leftmostDataField || fields[0]);
+    return true;
+  }
+
+  let newIndex = -1;
+  try {
+    newIndex = opts.onAppend();
+  } catch {
+    return false;
+  }
+  if (typeof newIndex !== 'number' || newIndex < 0) newIndex = rows;
+  landEditCell(grid, newIndex, opts.leftmostDataField || fields[0]);
+  return true;
 }
 
 /**
@@ -226,7 +354,6 @@ export function navigateLinesArrow(
       try {
         const cell = grid.getCellElement?.(rowIndex, field as any) as HTMLElement | undefined;
         const root = cell?.querySelector?.('.dx-selectbox, .dx-lookup, .dx-dropdowneditor') as any;
-        // Prefer live widget instance if DX attached it
         const instance =
           (root && (window as any).DevExpress?.ui?.dxSelectBox?.getInstance?.(root)) ||
           (root && (window as any).DevExpress?.ui?.dxLookup?.getInstance?.(root));
@@ -246,11 +373,12 @@ export function navigateLinesArrow(
 
   // Mid-grid: leave editor and go to same column on the row below.
   if (rowIndex < rows - 1) {
+    closeActiveEditor(grid, editor);
     landEditCell(grid, rowIndex + 1, field);
     return true;
   }
 
-  // Last row: append.
+  // Last row: append + ITEM.
   let newIndex = -1;
   try {
     newIndex = opts.onAppend();
@@ -258,34 +386,39 @@ export function navigateLinesArrow(
     return false;
   }
   if (typeof newIndex !== 'number' || newIndex < 0) newIndex = rows;
+  closeActiveEditor(grid, editor);
   landEditCell(grid, newIndex, opts.leftmostDataField);
   return true;
 }
 
-/** @deprecated horizontal custom nav not restored. */
+/** @deprecated horizontal custom nav not restored as ←→; Enter uses navigateLinesEnter. */
 export function navigateLinesHorizontal(
-  _grid: dxDataGrid,
-  _dir: -1 | 1,
-  _opts: LinesArrowOpts,
-  _fromField?: string | null,
-  _rowIndexHint?: number | null,
-  _editor?: any | null,
+  grid: dxDataGrid,
+  dir: -1 | 1,
+  opts: LinesArrowOpts,
+  fromField?: string | null,
+  rowIndexHint?: number | null,
+  editor?: any | null,
   _isTab?: boolean
 ): boolean {
-  return false;
+  if (dir !== 1) return false;
+  return navigateLinesEnter(grid, opts, fromField, editor, rowIndexHint);
 }
 
-/** Grid-level ArrowDown (when cell focused / not always in editor). */
+/** Grid-level ArrowDown / Enter (when cell focused / not always in editor). */
 export function handleLinesArrowKey(
   e: DataGridTypes.KeyDownEvent,
   opts: LinesArrowOpts
 ): void {
   if (opts.isPosted) return;
   const key = String((e.event as KeyboardEvent | undefined)?.key || '');
-  if (key !== 'ArrowDown') return;
+  if (key !== 'ArrowDown' && key !== 'Enter') return;
   if (isLookupDropdownOpen()) return;
   const grid = e.component as dxDataGrid;
-  const handled = navigateLinesArrow(grid, key, opts);
+  const handled =
+    key === 'Enter'
+      ? navigateLinesEnter(grid, opts)
+      : navigateLinesArrow(grid, key, opts);
   if (!handled) return;
   e.event?.preventDefault?.();
   e.event?.stopPropagation?.();
@@ -307,8 +440,8 @@ export function scheduleRelandActiveLinesFocus(): void {
  * Editor preparing:
  * - SelectBox arrow-click stabilize + note lookup fields
  * - Select-all on focus
+ * - Enter: Tab-like next cell (list open → leave to DX select)
  * - ArrowDown: open list (lookups) / move below / append on last row
- *   (capture stops NumberBox from spinning the value)
  */
 export function attachLinesArrowOnEditorPreparing(
   e: DataGridTypes.EditorPreparingEvent,
@@ -329,6 +462,7 @@ export function attachLinesArrowOnEditorPreparing(
   const prevInit = e.editorOptions.onInitialized;
   const prevFocusIn = e.editorOptions.onFocusIn;
   const prevKeyDown = e.editorOptions.onKeyDown;
+  const prevValueChanged = e.editorOptions.onValueChanged;
   const editorRowIndex =
     (e as any).row?.rowIndex ?? (e as any).rowIndex ?? focusedDataRowIndex(e.component as dxDataGrid);
 
@@ -347,27 +481,53 @@ export function attachLinesArrowOnEditorPreparing(
     requestAnimationFrame(() => applySelect(args?.component, args?.element));
   };
 
-  const handleArrowDown = (args: any): boolean => {
-    if (isLookupDropdownOpen()) return false;
+  // After ITEM/lookup select (mouse or Enter-in-list), keep focus in the cell ready for next Enter.
+  if (isSelect) {
+    e.editorOptions.onValueChanged = (args: any) => {
+      try {
+        prevValueChanged?.(args);
+      } catch {
+        /* ignore */
+      }
+      // Defer so DX can close the popup first; then refocus + select without reopening.
+      window.setTimeout(() => {
+        try {
+          if (isLookupDropdownOpen()) return;
+          const grid = e.component as dxDataGrid;
+          const row =
+            typeof editorRowIndex === 'number' && editorRowIndex >= 0
+              ? editorRowIndex
+              : focusedDataRowIndex(grid);
+          if (row < 0 || !dataField) return;
+          landEditCell(grid, row, dataField);
+        } catch {
+          /* ignore */
+        }
+      }, 30);
+    };
+  }
+
+  const handleNavKey = (args: any, key: string): boolean => {
     const grid = e.component as dxDataGrid;
     const row =
       typeof editorRowIndex === 'number' && editorRowIndex >= 0
         ? editorRowIndex
         : focusedDataRowIndex(grid);
-    return navigateLinesArrow(
-      grid,
-      'ArrowDown',
-      opts,
-      dataField || null,
-      args?.component,
-      row
-    );
+    if (key === 'Enter') {
+      if (isLookupDropdownOpen()) return false;
+      return navigateLinesEnter(grid, opts, dataField || null, args?.component, row);
+    }
+    if (key === 'ArrowDown') {
+      if (isLookupDropdownOpen()) return false;
+      return navigateLinesArrow(grid, 'ArrowDown', opts, dataField || null, args?.component, row);
+    }
+    return false;
   };
 
   e.editorOptions.onKeyDown = (args: any) => {
     const key = String(args?.event?.key || args?.key || '');
-    if (key === 'ArrowDown') {
-      if (handleArrowDown(args)) {
+    if (key === 'Enter' || key === 'ArrowDown') {
+      if (handleNavKey(args, key)) {
         args?.event?.preventDefault?.();
         args?.event?.stopPropagation?.();
         args?.event?.stopImmediatePropagation?.();
@@ -410,8 +570,8 @@ export function attachLinesArrowOnEditorPreparing(
           ? args.component.element()
           : args?.component?.element) || args?.element;
       const input = root?.querySelector?.('input.dx-texteditor-input') as HTMLInputElement | null;
-      if (input && !(input as any).__atlasSimpleNavBound) {
-        (input as any).__atlasSimpleNavBound = true;
+      if (input && !(input as any).__atlasEnterNavBound) {
+        (input as any).__atlasEnterNavBound = true;
         input.addEventListener('focus', () => {
           selectInputContents(input);
           requestAnimationFrame(() => selectInputContents(input));
@@ -419,20 +579,25 @@ export function attachLinesArrowOnEditorPreparing(
         input.addEventListener(
           'keydown',
           (ev: KeyboardEvent) => {
-            if (ev.key !== 'ArrowDown') return;
+            if (ev.key !== 'ArrowDown' && ev.key !== 'Enter') return;
             if (isLookupDropdownOpen()) return;
-            if (
-              navigateLinesArrow(
-                e.component as dxDataGrid,
-                'ArrowDown',
-                opts,
-                dataField || null,
-                args.component,
-                typeof editorRowIndex === 'number' && editorRowIndex >= 0
-                  ? editorRowIndex
-                  : focusedDataRowIndex(e.component as dxDataGrid)
-              )
-            ) {
+            const grid = e.component as dxDataGrid;
+            const row =
+              typeof editorRowIndex === 'number' && editorRowIndex >= 0
+                ? editorRowIndex
+                : focusedDataRowIndex(grid);
+            const handled =
+              ev.key === 'Enter'
+                ? navigateLinesEnter(grid, opts, dataField || null, args.component, row)
+                : navigateLinesArrow(
+                    grid,
+                    'ArrowDown',
+                    opts,
+                    dataField || null,
+                    args.component,
+                    row
+                  );
+            if (handled) {
               ev.preventDefault();
               ev.stopPropagation();
               ev.stopImmediatePropagation();

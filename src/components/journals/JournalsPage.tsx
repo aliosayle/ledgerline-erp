@@ -1656,7 +1656,7 @@ export function JournalsPage({
               keyboardNavigation={{
                 editOnKeyPress: true,
                 enterKeyAction: 'moveFocus',
-                enterKeyDirection: 'column',
+                enterKeyDirection: 'row',
               }}
               onContentReady={(e) => {
                 requestAnimationFrame(() => {

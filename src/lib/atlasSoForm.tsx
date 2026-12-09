@@ -288,10 +288,11 @@ export function lineDeleteCancelFlag(
   }).then((ok) => !ok);
 }
 
-/** Line-grid keyboard — DX default + ArrowDown-append + Tab select-on-focus. */
+/** Line-grid keyboard — Enter Tab-like + ArrowDown-append + Tab select-on-focus. */
 export type { LinesArrowOpts } from './atlasLinesNav';
 export {
   navigateLinesArrow,
+  navigateLinesEnter,
   navigateLinesHorizontal,
   handleLinesArrowKey,
   attachLinesArrowOnEditorPreparing,

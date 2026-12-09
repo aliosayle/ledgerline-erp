@@ -1858,6 +1858,11 @@ export function VouchersPage({
                 columnAutoWidth={false}
                 repaintChangesOnly
                 focusedRowEnabled
+                keyboardNavigation={{
+                  editOnKeyPress: true,
+                  enterKeyAction: 'moveFocus',
+                  enterKeyDirection: 'row',
+                }}
                 onEditorPreparing={(e) => {
                   prepareLinesFilterEditors(e);
                   attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
@@ -2072,6 +2077,11 @@ export function VouchersPage({
                 showBorders
                 columnAutoWidth={false}
                 repaintChangesOnly
+                keyboardNavigation={{
+                  editOnKeyPress: true,
+                  enterKeyAction: 'moveFocus',
+                  enterKeyDirection: 'row',
+                }}
                 onEditorPreparing={(e) => {
                   prepareLinesFilterEditors(e);
                   attachLinesArrowOnEditorPreparing(e, linesArrowOpts);

@@ -230,7 +230,7 @@ export function StockDocumentsPage({ docType }: Props) {
           keyboardNavigation={{
             editOnKeyPress: true,
             enterKeyAction: 'moveFocus',
-            enterKeyDirection: 'column',
+            enterKeyDirection: 'row',
           }}
           onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
           onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}
