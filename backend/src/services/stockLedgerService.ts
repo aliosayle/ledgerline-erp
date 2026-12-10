@@ -4,6 +4,19 @@ import { ensureStockSitesSchema } from './stockSiteService';
 
 let ensured = false;
 
+async function ensureStockMovementColumn(column: string, ddl: string) {
+  const row = await executeQuerySingle<{ c: number }>(
+    `SELECT COUNT(*) AS c FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'stock_movements'
+       AND COLUMN_NAME = ?`,
+    [column]
+  );
+  if (!Number(row?.c)) {
+    await executeQuery(`ALTER TABLE stock_movements ADD COLUMN ${ddl}`);
+  }
+}
+
 export async function ensureStockLedgerSchema() {
   if (ensured) return;
   await executeQuery(`
@@ -27,12 +40,34 @@ export async function ensureStockLedgerSchema() {
       note VARCHAR(500) NULL,
       posted_by VARCHAR(100) NULL,
       source_item_id VARCHAR(64) NULL,
+      party_account_code VARCHAR(64) NULL,
+      unit_price DECIMAL(18, 6) NULL,
+      discount_pct DECIMAL(18, 4) NULL,
+      pack_qty DECIMAL(18, 4) NULL,
+      vat_pct DECIMAL(18, 4) NULL,
+      lot_qty DECIMAL(18, 4) NULL,
+      bone VARCHAR(64) NULL,
+      inv_auto_no VARCHAR(64) NULL,
+      inv_note VARCHAR(500) NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_sm_item_moved (item_code, moved_at),
       INDEX idx_sm_doc (doc_family, doc_type, doc_id),
       UNIQUE KEY uq_sm_source_item (source_item_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  // Minerva STMOVE parity fields (existing DBs created before these columns).
+  await ensureStockMovementColumn(
+    'party_account_code',
+    'party_account_code VARCHAR(64) NULL AFTER source_item_id'
+  );
+  await ensureStockMovementColumn('unit_price', 'unit_price DECIMAL(18, 6) NULL AFTER party_account_code');
+  await ensureStockMovementColumn('discount_pct', 'discount_pct DECIMAL(18, 4) NULL AFTER unit_price');
+  await ensureStockMovementColumn('pack_qty', 'pack_qty DECIMAL(18, 4) NULL AFTER discount_pct');
+  await ensureStockMovementColumn('vat_pct', 'vat_pct DECIMAL(18, 4) NULL AFTER pack_qty');
+  await ensureStockMovementColumn('lot_qty', 'lot_qty DECIMAL(18, 4) NULL AFTER vat_pct');
+  await ensureStockMovementColumn('bone', 'bone VARCHAR(64) NULL AFTER lot_qty');
+  await ensureStockMovementColumn('inv_auto_no', 'inv_auto_no VARCHAR(64) NULL AFTER bone');
+  await ensureStockMovementColumn('inv_note', 'inv_note VARCHAR(500) NULL AFTER inv_auto_no');
   ensured = true;
 }
 
@@ -168,7 +203,7 @@ export async function recomputeFreeQty(itemCode?: string) {
   await executeQuery(`UPDATE stock_items SET free_qty = GREATEST(0, qty - reserve_qty)`);
 }
 
-/** Minerva POS often posts SI/PI to clearing GL (SALES $/PURCHASES $); client text is on the doc note. */
+/** Minerva POS often posts SI/PI to clearing GL (SALES $/PURCHASES $); not a real client. */
 function isClearingPartyAccount(code: string | null | undefined, name: string | null | undefined) {
   const c = String(code || '').trim().toUpperCase();
   const n = String(name || '').trim().toUpperCase();
@@ -180,30 +215,78 @@ function isClearingPartyAccount(code: string | null | undefined, name: string | 
   return false;
 }
 
+/** Bare POS notes like "VENTE" / "VENTE MARKETING" are categories, not client names. */
+function isGenericVenteNote(note: string | null | undefined) {
+  const n = String(note || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  if (!n) return true;
+  if (n === 'VENTE' || n === 'VENTE MARKETING') return true;
+  if (/^VENTE(\s+MARKETING)?$/.test(n)) return true;
+  return false;
+}
+
+/**
+ * Extract a human client fragment from notes like:
+ *   "VENTE / ZIGIDA / 0841…" → "ZIGIDA"
+ *   "FACTURE ALI FARHAT…" → keep full note
+ */
+function clientTextFromDocNote(note: string | null | undefined): string | null {
+  const raw = String(note || '').trim();
+  if (!raw || isGenericVenteNote(raw)) return null;
+  const parts = raw.split('/').map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 2 && /^VENTE\b/i.test(parts[0])) {
+    const rest = parts.slice(1).filter((p) => p && !/^\d[\d\s./-]*$/.test(p));
+    if (rest.length) return rest.join(' / ');
+  }
+  return raw;
+}
+
+const TYPE_LABELS: Record<string, string> = {
+  sales_invoice: 'Sales',
+  sales_return: 'Sales',
+  purchase_invoice: 'Purchase',
+  purchase_return: 'Purchase',
+  stock_transfer: 'Transfer',
+  stock_adjust_in: 'Adjust In',
+  stock_adjust_out: 'Adjust Out',
+  stock_opening: 'Opening',
+};
+
 function resolveMovementParty(row: any): {
   partyCode: string | null;
   partyName: string | null;
   partyAccountName: string | null;
 } {
-  const partyCode = row.party_code != null && String(row.party_code).trim() !== ''
-    ? String(row.party_code).trim()
-    : null;
+  // Minerva Items Statement "Account" = STMOVE.SID → SUB.SNAME (POS cash/client / GENERAL STOCK).
+  // Atlas SO.customer is often the GL clearing (7010002 SALES $); do not treat that as Client.
+  const moveSid =
+    row.party_account_code != null && String(row.party_account_code).trim() !== ''
+      ? String(row.party_account_code).trim()
+      : null;
+  const moveSidName =
+    row.move_party_account_name != null ? String(row.move_party_account_name).trim() : '';
+
+  const soCode =
+    row.party_code != null && String(row.party_code).trim() !== ''
+      ? String(row.party_code).trim()
+      : null;
   const ship = row.party_ship_name != null ? String(row.party_ship_name).trim() : '';
   const contact = row.party_contact != null ? String(row.party_contact).trim() : '';
   const acct = row.party_account_name != null ? String(row.party_account_name).trim() : '';
   const docNote = row.party_doc_note != null ? String(row.party_doc_note).trim() : '';
+  const noteClient = clientTextFromDocNote(docNote);
 
+  let partyCode: string | null = moveSid || soCode;
   let partyName: string | null = null;
-  if (ship) partyName = ship;
+  if (moveSidName) partyName = moveSidName;
+  else if (ship) partyName = ship;
   else if (contact) partyName = contact;
-  else if (isClearingPartyAccount(partyCode, acct) && docNote) partyName = docNote;
-  else if (acct) partyName = acct;
-  else if (docNote) partyName = docNote;
+  else if (noteClient) partyName = noteClient;
+  else if (acct && !isClearingPartyAccount(soCode, acct)) partyName = acct;
 
   return {
     partyCode,
     partyName,
-    partyAccountName: acct || null,
+    partyAccountName: moveSidName || acct || null,
   };
 }
 
@@ -218,6 +301,18 @@ function mapStockMovementRow(row: any, extras?: { balance?: number | null }) {
     ? String(row.site_to_name)
     : toCode;
   const party = resolveMovementParty(row);
+  const invAuto =
+    row.inv_auto_no != null && String(row.inv_auto_no).trim() !== ''
+      ? String(row.inv_auto_no).trim()
+      : '';
+  const invNoteRaw =
+    row.inv_note != null && String(row.inv_note).trim() !== ''
+      ? String(row.inv_note).trim()
+      : row.party_doc_note != null && String(row.party_doc_note).trim() !== ''
+        ? String(row.party_doc_note).trim()
+        : '';
+  const invNote = [invAuto, invNoteRaw].filter(Boolean).join(' ').trim() || null;
+  const docType = row.doc_type != null ? String(row.doc_type) : '';
   return {
     id: row.id,
     itemCode: row.item_code,
@@ -229,7 +324,8 @@ function mapStockMovementRow(row: any, extras?: { balance?: number | null }) {
     orderDelta: Number(row.order_delta ?? 0),
     bQtyDelta: Number(row.b_qty_delta ?? 0),
     docFamily: row.doc_family,
-    docType: row.doc_type,
+    docType,
+    typeLabel: TYPE_LABELS[docType] || docType || null,
     docId: row.doc_id,
     docNo: row.doc_no,
     lineId: row.line_id,
@@ -240,6 +336,14 @@ function mapStockMovementRow(row: any, extras?: { balance?: number | null }) {
     partyCode: party.partyCode,
     partyName: party.partyName,
     partyAccountName: party.partyAccountName,
+    unitPrice: row.unit_price != null ? Number(row.unit_price) : null,
+    discountPct: row.discount_pct != null ? Number(row.discount_pct) : null,
+    packQty: row.pack_qty != null ? Number(row.pack_qty) : null,
+    vatPct: row.vat_pct != null ? Number(row.vat_pct) : null,
+    lotQty: row.lot_qty != null ? Number(row.lot_qty) : null,
+    bone: row.bone != null && String(row.bone).trim() !== '' ? String(row.bone).trim() : null,
+    invAutoNo: invAuto || null,
+    invNote,
     note: row.note,
     postedBy: row.posted_by,
     sourceItemId: row.source_item_id,
@@ -329,12 +433,14 @@ export async function listStockMovements(opts: {
   }
 
   const lim = Math.min(2000, Math.max(1, Number(opts.limit) || 200));
-  // Party/client: join SO/PO by doc_id when present, else by doc_no (Minerva STMOVE has doc_id NULL).
+  // Client/Account: prefer STMOVE.SID stored on movement (party_account_code) → accounts.name.
+  // SO/PO join remains a fallback (ship/contact/note); Minerva STMOVE often has doc_id NULL.
   const sql = `
     SELECT
       m.*,
       COALESCE(NULLIF(sf.site_name, ''), NULLIF(ipsf.site_name, ''), m.site_from) AS site_from_name,
       COALESCE(NULLIF(st.site_name, ''), NULLIF(ipst.site_name, ''), m.site_to) AS site_to_name,
+      ma.name AS move_party_account_name,
       COALESCE(
         so.customer_code, so2.customer_code,
         po.supplier_code, po2.supplier_code
@@ -351,6 +457,7 @@ export async function listStockMovements(opts: {
         NULLIF(po.note, ''), NULLIF(po2.note, '')
       ) AS party_doc_note
     FROM stock_movements m
+    LEFT JOIN accounts ma ON ma.code = m.party_account_code
     LEFT JOIN stock_sites sf ON sf.site_code = m.site_from
     LEFT JOIN stock_sites st ON st.site_code = m.site_to
     LEFT JOIN stock_intprice_sites ipsf ON ipsf.site_code = m.site_from

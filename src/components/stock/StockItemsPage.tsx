@@ -76,7 +76,7 @@ function remountGridDims(ref: RefObject<DataGridRef | null>) {
 }
 
 const LIST_STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
-const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v3';
+const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v4';
 const SITES_STORAGE_KEY = 'ledgerline-stock-items-sites-grid-v1';
 const SITE_PRICES_STORAGE_KEY = 'ledgerline-stock-items-site-prices-grid-v1';
 const PENDING_STORAGE_KEY = 'ledgerline-stock-items-pending-grid-v1';
@@ -1143,11 +1143,23 @@ export function StockItemsPage() {
           <DataGrid
             ref={statementRef}
             {...erpGridProps}
+            className="atlas-items-statement-grid"
             dataSource={movements}
             keyExpr="id"
             height="100%"
             onExporting={(e) => void onErpGridExporting(e, 'stock-item-statement')}
             onRowDblClick={(e) => void openStatementDocument(e.data)}
+            onRowPrepared={(e) => {
+              if (e.rowType !== 'data' || !e.data) return;
+              const fam = String(e.data.docFamily || '');
+              const dtype = String(e.data.docType || '');
+              let tone = 'neutral';
+              if (fam === 'sales' || /sales/i.test(dtype)) tone = 'sales';
+              else if (fam === 'purchase' || /purchase/i.test(dtype)) tone = 'purchase';
+              else if (dtype === 'stock_transfer') tone = 'transfer';
+              else if (/adjust|opening/i.test(dtype)) tone = 'adjust';
+              e.rowElement?.classList.add(`atlas-stmt-row-${tone}`);
+            }}
           >
             <ErpGridChrome
               storageKey={STATEMENT_STORAGE_KEY}
@@ -1166,22 +1178,31 @@ export function StockItemsPage() {
               <GridItem widget="dxButton" location="after" options={statementLayout.resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshStatementToolbar} />
             </Toolbar>
-            <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} allowSearch />
-            <Column dataField="docType" caption="Type" width={140} allowSearch />
-            <Column dataField="docNo" caption="Doc" width={100} allowSearch />
-            <Column dataField="docId" caption="Doc Id" visible={false} showInColumnChooser={false} />
-            <Column dataField="partyCode" caption="Party" width={90} allowSearch />
-            <Column dataField="partyName" caption="Client" minWidth={160} allowSearch />
+            <Column dataField="partyName" caption="Client" minWidth={150} allowSearch />
+            <Column dataField="partyCode" caption="Party" width={90} allowSearch visible={false} />
             <Column dataField="partyAccountName" caption="Party Acc" width={120} allowSearch visible={false} />
-            <Column dataField="qtyIn" caption="In" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="qtyOut" caption="Out" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="qtyDelta" caption="Δ Qty" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="reserveDelta" caption="Δ Reserve" dataType="number" format="#,##0.###" width={100} />
-            <Column dataField="orderDelta" caption="Δ Order" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="siteFrom" caption="From" width={120} allowSearch />
-            <Column dataField="siteTo" caption="To" width={120} allowSearch />
-            <Column dataField="note" caption="Note" allowSearch />
-            <Column dataField="postedBy" caption="By" width={100} allowSearch />
+            <Column dataField="typeLabel" caption="Type" width={100} allowSearch />
+            <Column dataField="docType" caption="Doc Type" width={120} allowSearch visible={false} />
+            <Column dataField="movedAt" caption="Date" dataType="datetime" width={140} allowSearch />
+            <Column dataField="qtyIn" caption="Debit" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="qtyOut" caption="Credit" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="balance" caption="Bal Qty" dataType="number" format="#,##0.###" width={100} />
+            <Column dataField="unitPrice" caption="Price" dataType="number" format="#,##0.####" width={90} />
+            <Column dataField="discountPct" caption="Disc%" dataType="number" format="#,##0.##" width={70} />
+            <Column dataField="siteFrom" caption="Site" width={110} allowSearch />
+            <Column dataField="siteTo" caption="To" width={110} allowSearch />
+            <Column dataField="lotQty" caption="Lot" dataType="number" format="#,##0.###" width={60} />
+            <Column dataField="packQty" caption="Pack" dataType="number" format="#,##0.###" width={60} />
+            <Column dataField="vatPct" caption="Vat" dataType="number" format="#,##0.##" width={60} />
+            <Column dataField="bone" caption="Bone" width={80} allowSearch />
+            <Column dataField="invNote" caption="Inv+Note" minWidth={160} allowSearch />
+            <Column dataField="docNo" caption="Doc" width={110} allowSearch visible={false} />
+            <Column dataField="docId" caption="Doc Id" visible={false} showInColumnChooser={false} />
+            <Column dataField="qtyDelta" caption="Δ Qty" dataType="number" format="#,##0.###" width={90} visible={false} />
+            <Column dataField="reserveDelta" caption="Δ Reserve" dataType="number" format="#,##0.###" width={100} visible={false} />
+            <Column dataField="orderDelta" caption="Δ Order" dataType="number" format="#,##0.###" width={90} visible={false} />
+            <Column dataField="note" caption="Note" allowSearch visible={false} />
+            <Column dataField="postedBy" caption="By" width={100} allowSearch visible={false} />
             <Column
               type="buttons"
               name="actions"
@@ -1216,18 +1237,6 @@ export function StockItemsPage() {
               />
               <TotalItem
                 column="qtyDelta"
-                summaryType="sum"
-                valueFormat="#,##0.###"
-                displayFormat="{0}"
-              />
-              <TotalItem
-                column="reserveDelta"
-                summaryType="sum"
-                valueFormat="#,##0.###"
-                displayFormat="{0}"
-              />
-              <TotalItem
-                column="orderDelta"
                 summaryType="sum"
                 valueFormat="#,##0.###"
                 displayFormat="{0}"
