@@ -12,7 +12,6 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
-import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import { UserAccessDrawer } from './UserAccessDrawer';
 
 const STORAGE_KEY = 'ledgerline-users-grid';
@@ -31,7 +30,6 @@ export function UsersPage() {
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(STORAGE_KEY, gridRef);
-  const pageSearch = useErpGridPageSearch(gridRef);
 
   const load = useCallback(async () => {
     try {
@@ -62,8 +60,7 @@ export function UsersPage() {
   const cashierRole = roles.find((r) => r.code === 'cashier');
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col erp-grid-host">
-      <ErpPageSearchBar api={pageSearch} placeholder="Search users…" />
+    <div className="h-full erp-grid-host relative">
       <DataGrid
         ref={gridRef}
         {...erpGridProps}
@@ -71,10 +68,7 @@ export function UsersPage() {
         keyExpr="id"
         height="100%"
         onExporting={(e) => void onErpGridExporting(e, 'users')}
-        onContentReady={() => {
-          applyPinToGrid(gridRef.current?.instance());
-          pageSearch.onGridContentReady();
-        }}
+        onContentReady={() => applyPinToGrid(gridRef.current?.instance())}
         onRowUpdating={async (e) => {
           try {
             await apiService.updateUser(e.key, { ...e.oldData, ...e.newData });
@@ -116,14 +110,10 @@ export function UsersPage() {
           }
         }}
       >
-        <ErpGridChrome
-          storageKey={STORAGE_KEY}
-          searchPlaceholder="Search users…"
-          searchPanelVisible={false}
-          stateStoringProps={stateStoringProps}
-        />
+        <ErpGridChrome storageKey={STORAGE_KEY} stateStoringProps={stateStoringProps} />
         <Editing mode="popup" allowAdding allowUpdating />
         <Toolbar>
+          <Item name="searchPanel" />
           <Item name="addRowButton" />
           <Item name="exportButton" />
           <Item name="columnChooserButton" />

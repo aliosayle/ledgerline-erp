@@ -2,14 +2,13 @@ import { useEffect } from 'react';
 import {
   focusErpGridPageSearch,
   isDevExtremeSearchPanelInput,
-  isErpPageSearchInput,
   isTypingEditableTarget,
 } from '../lib/erpGridSearchFocus';
 
 /**
- * Global `/` → focus the active page/grid search bar.
+ * Global `/` → focus the active page's DevExtreme toolbar SearchPanel.
  * Skips when typing in form line cells, filter editors, or other inputs
- * (except when already in the page/DX search field — then `/` types normally).
+ * (except when already in the SearchPanel — then `/` types normally).
  */
 export function useErpGridSearchShortcut() {
   useEffect(() => {
@@ -18,7 +17,7 @@ export function useErpGridSearchShortcut() {
       if (event.isComposing) return;
 
       const target = event.target as HTMLElement | null;
-      if (isErpPageSearchInput(target) || isDevExtremeSearchPanelInput(target)) return;
+      if (isDevExtremeSearchPanelInput(target)) return;
       if (isTypingEditableTarget(target)) return;
 
       if (focusErpGridPageSearch()) {

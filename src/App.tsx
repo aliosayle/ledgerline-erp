@@ -12,6 +12,7 @@ import Index from './pages/Index';
 import NotFound from './pages/NotFound';
 import { hideDevExtremeWatermark } from './utils/hideDevExtremeWatermark';
 import { useErpGridSearchShortcut } from './hooks/useErpGridSearchShortcut';
+import { useErpDxSearchPanelFocusHold } from './hooks/useErpDxSearchPanelFocusHold';
 
 const queryClient = new QueryClient();
 
@@ -21,8 +22,10 @@ function AppEffects() {
     const cleanup = hideDevExtremeWatermark();
     return cleanup;
   }, []);
-  // `/` focuses page/grid search on list pages; skips form line-item editors.
+  // `/` focuses toolbar SearchPanel on list pages; skips form line-item editors.
   useErpGridSearchShortcut();
+  // Keep SearchPanel focus/caret across DataGrid remount/filter (T301205 / #2019).
+  useErpDxSearchPanelFocusHold();
   return null;
 }
 

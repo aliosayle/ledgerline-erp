@@ -50,7 +50,6 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
-import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import { showAtlasConfirm } from '../../lib/atlasConfirm';
 import { masterSelectInitialized } from '../../lib/masterLookups';
 import { setTabCloseGuard } from '../../lib/tabCloseGuard';
@@ -437,8 +436,6 @@ export function JournalsPage({
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(storageKey, gridRef, true);
-  const listPageSearch = useErpGridPageSearch(gridRef);
-  const accWindowPageSearch = useErpGridPageSearch(accWindowGridRef, { searchTimeout: 250 });
 
   const rememberAccounts = useCallback((list: Account[]) => {
     for (const a of list) {
@@ -2360,11 +2357,7 @@ export function JournalsPage({
                 </button>
               </div>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded border border-slate-200">
-              <ErpPageSearchBar
-                api={accWindowPageSearch}
-                placeholder="Search Acc # / name…"
-              />
+            <div className="min-h-0 flex-1 overflow-hidden rounded border border-slate-200">
               <DataGrid
                 ref={accWindowGridRef}
                 dataSource={accWindowRows}
@@ -2385,10 +2378,10 @@ export function JournalsPage({
                   const row = e.row?.data as Account | undefined;
                   if (row) setAccWindowSelected(row);
                 }}
-                onContentReady={() => accWindowPageSearch.onGridContentReady()}
               >
                 <Selection mode="single" />
                 <Toolbar>
+                  <GridItem name="searchPanel" />
                   <GridItem
                     widget="dxButton"
                     location="after"
@@ -2399,7 +2392,12 @@ export function JournalsPage({
                     }}
                   />
                 </Toolbar>
-                <SearchPanel visible={false} searchTimeout={250} />
+                <SearchPanel
+                  visible
+                  width={280}
+                  placeholder="Search Acc # / name…"
+                  searchTimeout={250}
+                />
                 <FilterRow visible />
                 <HeaderFilter visible />
                 <Scrolling mode="virtual" />
@@ -2474,9 +2472,6 @@ export function JournalsPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col erp-grid-host">
-      {layoutReady ? (
-        <ErpPageSearchBar api={listPageSearch} placeholder={`Search ${label}…`} />
-      ) : null}
       <div className={cn('min-h-0 flex-1', !layoutReady && 'opacity-0')}>
         {layoutReady ? (
           <DataGrid
@@ -2486,10 +2481,7 @@ export function JournalsPage({
             keyExpr="id"
             height="100%"
             onRowDblClick={(e) => void openEdit(e.data)}
-            onContentReady={(e) => {
-              applyPinToGrid(e.component);
-              listPageSearch.onGridContentReady();
-            }}
+            onContentReady={(e) => applyPinToGrid(e.component)}
             onExporting={(e) => void onErpGridExporting(e, `journals-${docType}`)}
           >
             <ErpGridChrome
@@ -2497,11 +2489,11 @@ export function JournalsPage({
               defaultPageSize={50}
               pageSizes={[25, 50, 100, 200, 500]}
               searchPlaceholder={`Search ${label}…`}
-              searchPanelVisible={false}
               stateStoringProps={stateStoringProps}
             />
             <Selection mode="single" />
             <Toolbar>
+              <GridItem name="searchPanel" />
               {canCreate ? (
                 <GridItem
                   widget="dxButton"

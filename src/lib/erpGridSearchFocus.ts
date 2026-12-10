@@ -1,67 +1,41 @@
 /**
- * DevExtreme DataGrid search focus helpers.
+ * DevExtreme DataGrid toolbar SearchPanel focus helpers.
  *
  * Known issue class (DevExpress #2019 / T301205 / T1160219 / T1079144):
- * search/filter editors lose focus when the grid (or custom cell/input) remounts
- * during filter/data refresh. Solid fix: keep the page search input outside the
- * remounting DataGrid subtree and sync `searchPanel.text` into the grid.
+ * SearchPanel / filter editors lose focus when the grid remounts or custom
+ * templates are recreated during filter/data refresh.
+ *
+ * Approach (toolbar SearchPanel kept in place — Ali): hold focus + caret across
+ * remounts; do not steal after intentional blur; `/` focuses the toolbar search.
  */
 
-export const ERP_PAGE_SEARCH_ATTR = 'data-erp-page-search';
-
-const PAGE_SEARCH_SELECTOR = `input[${ERP_PAGE_SEARCH_ATTR}]`;
 const DX_SEARCH_PANEL_SELECTOR = '.dx-datagrid-search-panel .dx-texteditor-input';
-const DX_TOOLBAR_SEARCH_SELECTOR = '.dx-datagrid .dx-toolbar .dx-texteditor-input';
 
 function isVisibleInput(input: HTMLInputElement): boolean {
   if (input.disabled || input.type === 'hidden') return false;
-  if (input.closest('.hidden, [hidden], [aria-hidden="true"]')) return false;
+  // Hidden keep-alive panes (Accounts↔Movements nested hosts) + display:none.
+  if (input.closest('.hidden, [hidden], [inert], [aria-hidden="true"]')) return false;
   const rect = input.getBoundingClientRect();
   return rect.width > 0 || rect.height > 0;
 }
 
-function collect(root: ParentNode, selector: string): HTMLInputElement[] {
+function collectDxSearchInputs(root: ParentNode): HTMLInputElement[] {
   const out: HTMLInputElement[] = [];
-  root.querySelectorAll(selector).forEach((el) => {
+  root.querySelectorAll(DX_SEARCH_PANEL_SELECTOR).forEach((el) => {
     if (el instanceof HTMLInputElement && isVisibleInput(el)) out.push(el);
   });
   return out;
 }
 
-function collectPageSearchInputs(root: ParentNode): HTMLInputElement[] {
-  return collect(root, PAGE_SEARCH_SELECTOR);
-}
-
-function collectDxSearchInputs(root: ParentNode): HTMLInputElement[] {
-  const seen = new Set<HTMLInputElement>();
-  const out: HTMLInputElement[] = [];
-  for (const sel of [DX_SEARCH_PANEL_SELECTOR, DX_TOOLBAR_SEARCH_SELECTOR]) {
-    for (const el of collect(root, sel)) {
-      if (seen.has(el)) continue;
-      // Prefer dedicated search panel; skip filter-row editors mistaken as toolbar search.
-      if (el.closest('.dx-datagrid-filter-row')) continue;
-      seen.add(el);
-      out.push(el);
-    }
-  }
-  return out;
-}
-
-export function isErpPageSearchInput(element: Element | null | undefined): boolean {
-  if (!element || !(element instanceof Element)) return false;
-  return !!element.closest(`[${ERP_PAGE_SEARCH_ATTR}], .erp-page-search`);
-}
-
 export function isDevExtremeSearchPanelInput(element: Element | null | undefined): boolean {
   if (!element || !(element instanceof Element)) return false;
-  if (isErpPageSearchInput(element)) return true;
   return !!element.closest('.dx-datagrid-search-panel');
 }
 
 /** True when focus is in a normal editor / form line cell — do not hijack `/`. */
 export function isTypingEditableTarget(element: EventTarget | null | undefined): boolean {
   if (!element || !(element instanceof Element)) return false;
-  if (isErpPageSearchInput(element) || isDevExtremeSearchPanelInput(element)) return false;
+  if (isDevExtremeSearchPanelInput(element)) return false;
   if (element.closest('[contenteditable="true"]')) return true;
   if (element.closest('textarea, select')) return true;
   if (element.closest('.dx-editor-cell, .dx-datagrid-rowsview .dx-texteditor, .dx-overlay-wrapper')) {
@@ -69,14 +43,30 @@ export function isTypingEditableTarget(element: EventTarget | null | undefined):
   }
   const input = element.closest('input');
   if (!input) return false;
-  // Filter-row / header-filter / popup editors count as typing contexts.
-  if (input.closest('.dx-datagrid-filter-row, .dx-header-filter, .dx-popup-content, .dx-dropdowneditor-overlay')) {
+  if (
+    input.closest(
+      '.dx-datagrid-filter-row, .dx-header-filter, .dx-popup-content, .dx-dropdowneditor-overlay'
+    )
+  ) {
     return true;
   }
   return true;
 }
 
-export function focusSearchInput(input: HTMLInputElement, caret?: { start: number; end: number }): void {
+export type SearchCaret = { start: number; end: number };
+
+export function readSearchCaret(input: HTMLInputElement): SearchCaret {
+  try {
+    return {
+      start: input.selectionStart ?? input.value.length,
+      end: input.selectionEnd ?? input.value.length,
+    };
+  } catch {
+    return { start: input.value.length, end: input.value.length };
+  }
+}
+
+export function focusSearchInput(input: HTMLInputElement, caret?: SearchCaret): void {
   const start = caret?.start ?? input.value.length;
   const end = caret?.end ?? input.value.length;
   input.focus({ preventScroll: true });
@@ -88,20 +78,18 @@ export function focusSearchInput(input: HTMLInputElement, caret?: { start: numbe
 }
 
 function pickSearchInput(root: ParentNode | Document): HTMLInputElement | null {
-  const page = collectPageSearchInputs(root);
-  if (page.length) return page[page.length - 1];
   const dx = collectDxSearchInputs(root);
-  if (dx.length) return dx[dx.length - 1];
-  return null;
+  if (!dx.length) return null;
+  return dx[dx.length - 1];
 }
 
 /**
- * Focus the most relevant visible grid page search field.
- * Dialog/popup grids win over the active tab; external page search wins over DX SearchPanel.
+ * Focus the most relevant visible DevExtreme toolbar SearchPanel input.
+ * Dialog/popup grids win over the active tab panel.
  */
 export function focusErpGridPageSearch(): boolean {
   const dialogRoots = document.querySelectorAll(
-    '.dx-overlay-wrapper .dx-popup-content, [role="dialog"][data-state="open"], [role="dialog"]:not([hidden])'
+    '.dx-overlay-wrapper .dx-popup-content:not([aria-hidden="true"]), [role="dialog"][data-state="open"], [role="dialog"]:not([hidden])'
   );
   for (let i = dialogRoots.length - 1; i >= 0; i -= 1) {
     const hit = pickSearchInput(dialogRoots[i]);
@@ -120,4 +108,10 @@ export function focusErpGridPageSearch(): boolean {
   if (!hit) return false;
   focusSearchInput(hit);
   return true;
+}
+
+export function findVisibleDxSearchPanelInput(
+  root: ParentNode | Document = document
+): HTMLInputElement | null {
+  return pickSearchInput(root);
 }

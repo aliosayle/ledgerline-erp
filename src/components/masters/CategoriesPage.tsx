@@ -30,7 +30,6 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
-import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -88,8 +87,6 @@ export function CategoriesPage() {
 
   const catLayout = useErpGridLayout(catStorageKey, catRef);
   const subLayout = useErpGridLayout(subStorageKey, subRef);
-  const catPageSearch = useErpGridPageSearch(catRef);
-  const subPageSearch = useErpGridPageSearch(subRef);
 
   const itemCategories = useMemo(
     () => categories.filter((c) => c.kind === 'item' && c.isActive !== false),
@@ -180,8 +177,6 @@ export function CategoriesPage() {
         {!catLayout.layoutReady ? (
           <div className="min-h-0 flex-1" />
         ) : (
-          <>
-          <ErpPageSearchBar api={catPageSearch} placeholder="Search categories…" />
           <DataGrid
             ref={catRef}
             {...erpGridProps}
@@ -189,10 +184,7 @@ export function CategoriesPage() {
             keyExpr="id"
             height="100%"
             onExporting={(e) => void onErpGridExporting(e, 'categories')}
-            onContentReady={() => {
-              catLayout.applyPinToGrid(catRef.current?.instance());
-              catPageSearch.onGridContentReady();
-            }}
+            onContentReady={() => catLayout.applyPinToGrid(catRef.current?.instance())}
             onRowInserting={async (e) => {
               try {
                 await apiService.createCategory(e.data);
@@ -225,12 +217,7 @@ export function CategoriesPage() {
               }
             }}
           >
-            <ErpGridChrome
-              storageKey={catStorageKey}
-              searchPlaceholder="Search categories…"
-              searchPanelVisible={false}
-              stateStoringProps={catLayout.stateStoringProps}
-            />
+            <ErpGridChrome storageKey={catStorageKey} stateStoringProps={catLayout.stateStoringProps} />
             <Editing
               mode="popup"
               allowAdding={canCreate}
@@ -270,6 +257,7 @@ export function CategoriesPage() {
               </Form>
             </Editing>
             <Toolbar>
+              <GridItem name="searchPanel" />
               {canCreate ? <GridItem name="addRowButton" /> : null}
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
@@ -291,7 +279,6 @@ export function CategoriesPage() {
             <Column dataField="isActive" caption="Active" dataType="boolean" width={80} />
             <ErpActionsColumn pinned={catLayout.pinned} />
           </DataGrid>
-          </>
         )}
       </div>
 
@@ -304,8 +291,6 @@ export function CategoriesPage() {
         {!subLayout.layoutReady ? (
           <div className="min-h-0 flex-1" />
         ) : (
-          <>
-          <ErpPageSearchBar api={subPageSearch} placeholder="Search subcategories…" />
           <DataGrid
             ref={subRef}
             {...erpGridProps}
@@ -313,10 +298,7 @@ export function CategoriesPage() {
             keyExpr="id"
             height="100%"
             onExporting={(e) => void onErpGridExporting(e, 'subcategories')}
-            onContentReady={() => {
-              subLayout.applyPinToGrid(subRef.current?.instance());
-              subPageSearch.onGridContentReady();
-            }}
+            onContentReady={() => subLayout.applyPinToGrid(subRef.current?.instance())}
             onInitNewRow={(e) => {
               e.data.categoryId = itemCategories[0]?.id || null;
               e.data.isActive = true;
@@ -352,12 +334,7 @@ export function CategoriesPage() {
               }
             }}
           >
-            <ErpGridChrome
-              storageKey={subStorageKey}
-              searchPlaceholder="Search subcategories…"
-              searchPanelVisible={false}
-              stateStoringProps={subLayout.stateStoringProps}
-            />
+            <ErpGridChrome storageKey={subStorageKey} stateStoringProps={subLayout.stateStoringProps} />
             <Editing
               mode="popup"
               allowAdding={canCreate}
@@ -398,6 +375,7 @@ export function CategoriesPage() {
               </Form>
             </Editing>
             <Toolbar>
+              <GridItem name="searchPanel" />
               {canCreate ? <GridItem name="addRowButton" /> : null}
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
@@ -424,7 +402,6 @@ export function CategoriesPage() {
             <Column dataField="isActive" caption="Active" dataType="boolean" width={80} />
             <ErpActionsColumn pinned={subLayout.pinned} />
           </DataGrid>
-          </>
         )}
       </div>
     </div>

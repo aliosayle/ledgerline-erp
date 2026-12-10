@@ -30,7 +30,6 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
-import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import { cn } from '../../lib/utils';
 import { useActiveAccount } from '../../contexts/ActiveAccountContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -340,7 +339,6 @@ export function AccountsPage() {
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(STORAGE_KEY, gridRef, true, { forceVisibleFields: FORCE_VISIBLE });
-  const pageSearch = useErpGridPageSearch(gridRef);
 
   const loadCategoryMasters = useCallback(async () => {
     try {
@@ -728,9 +726,7 @@ export function AccountsPage() {
         {!layoutReady ? (
           <div className="min-h-0 flex-1" />
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col">
-            <ErpPageSearchBar api={pageSearch} placeholder="Search code or name…" />
-            <DataGrid
+          <DataGrid
             ref={gridRef}
             {...erpGridProps}
             dataSource={displayRows}
@@ -750,7 +746,6 @@ export function AccountsPage() {
             }}
             onContentReady={(e) => {
               applyPinToGrid(e.component);
-              pageSearch.onGridContentReady();
               try {
                 e.component.columnOption('code', { visible: true });
                 e.component.columnOption('id', { visible: false, showInColumnChooser: false });
@@ -820,7 +815,6 @@ export function AccountsPage() {
               defaultPageSize={50}
               pageSizes={[25, 50, 100, 200, 500]}
               searchPlaceholder="Search code or name…"
-              searchPanelVisible={false}
               stateStoringProps={stateStoringProps}
             />
             <Selection mode="single" />
@@ -1084,6 +1078,7 @@ export function AccountsPage() {
               </Form>
             </Editing>
             <Toolbar>
+              <GridItem name="searchPanel" />
               <GridItem name="addRowButton" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
@@ -1284,7 +1279,6 @@ export function AccountsPage() {
               ) : null}
             </Column>
           </DataGrid>
-          </div>
         )}
       </div>
 

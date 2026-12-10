@@ -38,7 +38,6 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
-import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import { subscribeStockOp, subscribeStockOpClose } from '../../lib/stockOpBus';
 import { canUpdateEntryDate, getUserTimeWindow } from '../../lib/timeWindows';
 import {
@@ -226,12 +225,6 @@ export function StockItemsPage() {
   const sitesLayout = useErpGridLayout(SITES_STORAGE_KEY, sitesRef, false);
   const sitePricesLayout = useErpGridLayout(SITE_PRICES_STORAGE_KEY, sitePricesRef, false);
   const pendingLayout = useErpGridLayout(PENDING_STORAGE_KEY, pendingRef, false);
-
-  const listPageSearch = useErpGridPageSearch(listRef);
-  const statementPageSearch = useErpGridPageSearch(statementRef);
-  const sitesPageSearch = useErpGridPageSearch(sitesRef);
-  const sitePricesPageSearch = useErpGridPageSearch(sitePricesRef);
-  const pendingPageSearch = useErpGridPageSearch(pendingRef);
 
   const load = useCallback(async () => {
     try {
@@ -722,8 +715,6 @@ export function StockItemsPage() {
         {!listLayout.layoutReady ? (
           <div className="min-h-0 flex-1" />
         ) : (
-          <>
-          <ErpPageSearchBar api={listPageSearch} placeholder="Search item or description…" />
           <DataGrid
             ref={listRef}
             {...erpGridProps}
@@ -742,7 +733,6 @@ export function StockItemsPage() {
             }}
             onContentReady={(e) => {
               listLayout.applyPinToGrid(e.component);
-              listPageSearch.onGridContentReady();
               try {
                 e.component.columnOption('id', { visible: false, showInColumnChooser: false });
               } catch {
@@ -861,7 +851,6 @@ export function StockItemsPage() {
               defaultPageSize={50}
               pageSizes={[25, 50, 100, 200, 500]}
               searchPlaceholder="Search item or description…"
-              searchPanelVisible={false}
               stateStoringProps={listLayout.stateStoringProps}
             />
             <Selection mode="single" />
@@ -1048,6 +1037,7 @@ export function StockItemsPage() {
               </Form>
             </Editing>
             <Toolbar>
+              <GridItem name="searchPanel" />
               <GridItem name="addRowButton" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
@@ -1138,7 +1128,6 @@ export function StockItemsPage() {
             <Column dataField="id" visible={false} showInColumnChooser={false} />
             <ErpActionsColumn pinned={listLayout.pinned} />
           </DataGrid>
-          </>
         )}
       </div>
 
@@ -1151,8 +1140,6 @@ export function StockItemsPage() {
         {!statementLayout.layoutReady ? (
           <div className="min-h-0 flex-1" />
         ) : (
-          <>
-          <ErpPageSearchBar api={statementPageSearch} placeholder="Search statement…" />
           <DataGrid
             ref={statementRef}
             {...erpGridProps}
@@ -1161,19 +1148,18 @@ export function StockItemsPage() {
             height="100%"
             onExporting={(e) => void onErpGridExporting(e, 'stock-item-statement')}
             onRowDblClick={(e) => void openStatementDocument(e.data)}
-            onContentReady={() => statementPageSearch.onGridContentReady()}
           >
             <ErpGridChrome
               storageKey={STATEMENT_STORAGE_KEY}
               defaultPageSize={50}
               pageSizes={[25, 50, 100, 200, 500]}
               searchPlaceholder="Search statement…"
-              searchPanelVisible={false}
               stateStoringProps={statementLayout.stateStoringProps}
             />
             <Toolbar>
               <GridItem widget="dxButton" location="before" options={prevStatementToolbar} />
               <GridItem widget="dxButton" location="before" options={nextStatementToolbar} />
+              <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
               <GridItem widget="dxButton" location="after" options={statementLayout.saveToolbarOptions} />
@@ -1248,7 +1234,6 @@ export function StockItemsPage() {
               />
             </Summary>
           </DataGrid>
-          </>
         )}
       </div>
 
@@ -1261,8 +1246,6 @@ export function StockItemsPage() {
         {!sitesLayout.layoutReady ? (
           <div className="min-h-0 flex-1" />
         ) : (
-          <>
-          <ErpPageSearchBar api={sitesPageSearch} placeholder="Search sites…" />
           <DataGrid
             ref={sitesRef}
             {...erpGridProps}
@@ -1270,17 +1253,16 @@ export function StockItemsPage() {
             keyExpr="id"
             height="100%"
             onExporting={(e) => void onErpGridExporting(e, 'stock-item-qty-detailed')}
-            onContentReady={() => sitesPageSearch.onGridContentReady()}
           >
             <ErpGridChrome
               storageKey={SITES_STORAGE_KEY}
               defaultPageSize={50}
               pageSizes={[25, 50, 100, 200, 500]}
               searchPlaceholder="Search sites…"
-              searchPanelVisible={false}
               stateStoringProps={sitesLayout.stateStoringProps}
             />
             <Toolbar>
+              <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
               <GridItem widget="dxButton" location="after" options={sitesLayout.saveToolbarOptions} />
@@ -1310,7 +1292,6 @@ export function StockItemsPage() {
               />
             </Summary>
           </DataGrid>
-          </>
         )}
       </div>
 
@@ -1323,8 +1304,6 @@ export function StockItemsPage() {
         {!sitePricesLayout.layoutReady ? (
           <div className="min-h-0 flex-1" />
         ) : (
-          <>
-          <ErpPageSearchBar api={sitePricesPageSearch} placeholder="Search site prices…" />
           <DataGrid
             ref={sitePricesRef}
             {...erpGridProps}
@@ -1332,7 +1311,6 @@ export function StockItemsPage() {
             keyExpr="id"
             height="100%"
             onExporting={(e) => void onErpGridExporting(e, 'stock-item-site-prices')}
-            onContentReady={() => sitePricesPageSearch.onGridContentReady()}
             onRowUpdating={async (e) => {
               if (!selected?.itemCode) {
                 e.cancel = true;
@@ -1357,11 +1335,11 @@ export function StockItemsPage() {
               defaultPageSize={50}
               pageSizes={[25, 50, 100, 200]}
               searchPlaceholder="Search site prices…"
-              searchPanelVisible={false}
               stateStoringProps={sitePricesLayout.stateStoringProps}
             />
             <Editing mode="cell" allowUpdating={canEditStock} useIcons={false} />
             <Toolbar>
+              <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
               <GridItem widget="dxButton" location="after" options={sitePricesLayout.saveToolbarOptions} />
@@ -1412,7 +1390,6 @@ export function StockItemsPage() {
               />
             </Column>
           </DataGrid>
-          </>
         )}
       </div>
 
@@ -1425,8 +1402,6 @@ export function StockItemsPage() {
         {!pendingLayout.layoutReady ? (
           <div className="min-h-0 flex-1" />
         ) : (
-          <>
-          <ErpPageSearchBar api={pendingPageSearch} placeholder="Search transfers…" />
           <DataGrid
             ref={pendingRef}
             {...erpGridProps}
@@ -1434,17 +1409,16 @@ export function StockItemsPage() {
             keyExpr="id"
             height="100%"
             onExporting={(e) => void onErpGridExporting(e, 'stock-item-pending-transfer')}
-            onContentReady={() => pendingPageSearch.onGridContentReady()}
           >
             <ErpGridChrome
               storageKey={PENDING_STORAGE_KEY}
               defaultPageSize={50}
               pageSizes={[25, 50, 100, 200, 500]}
               searchPlaceholder="Search transfers…"
-              searchPanelVisible={false}
               stateStoringProps={pendingLayout.stateStoringProps}
             />
             <Toolbar>
+              <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
               <GridItem widget="dxButton" location="after" options={pendingLayout.saveToolbarOptions} />
@@ -1460,7 +1434,6 @@ export function StockItemsPage() {
             <Column dataField="siteTo" caption="To" width={120} allowSearch />
             <Column dataField="note" caption="Note" allowSearch />
           </DataGrid>
-          </>
         )}
       </div>
 

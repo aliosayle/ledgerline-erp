@@ -15,7 +15,6 @@ import {
   onErpGridExporting,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
-import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 
 const STORAGE_KEY = 'ledgerline-journal-details-grid-v1';
 
@@ -45,7 +44,6 @@ export function JournalDetailsPage({
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(STORAGE_KEY, gridRef, false);
-  const pageSearch = useErpGridPageSearch(gridRef);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -118,7 +116,6 @@ export function JournalDetailsPage({
         </span>
         {loading ? <span className="text-slate-400">loading…</span> : null}
       </div>
-      <ErpPageSearchBar api={pageSearch} placeholder="Search lines…" />
       <div className="min-h-0 flex-1">
         <DataGrid
           ref={gridRef}
@@ -127,17 +124,16 @@ export function JournalDetailsPage({
           keyExpr="id"
           height="100%"
           onExporting={(e) => void onErpGridExporting(e, `journal-${journalId}`)}
-          onContentReady={() => pageSearch.onGridContentReady()}
         >
           <ErpGridChrome
             storageKey={STORAGE_KEY}
             defaultPageSize={100}
             pageSizes={[50, 100, 200]}
             searchPlaceholder="Search lines…"
-            searchPanelVisible={false}
             stateStoringProps={stateStoringProps}
           />
           <Toolbar>
+            <GridItem name="searchPanel" />
             <GridItem name="exportButton" />
             <GridItem name="columnChooserButton" />
             <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />

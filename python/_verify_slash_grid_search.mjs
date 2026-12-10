@@ -1,5 +1,6 @@
 /**
- * Verify CoA: `/` focuses external page search; typing keeps focus through grid filter refresh.
+ * Verify CoA: `/` focuses toolbar SearchPanel; typing keeps focus through filter;
+ * search stays in the DX toolbar (no sibling page-search row).
  */
 import { chromium } from 'playwright';
 import fs from 'fs';
@@ -24,7 +25,6 @@ async function login(page) {
 }
 
 async function openCoA(page) {
-  // Prefer sidebar click; fall back to direct nav registry path if present.
   const link = page.locator('text=Chart of Accounts').first();
   if (await link.count()) {
     await link.click();
@@ -36,7 +36,9 @@ async function openCoA(page) {
       btn?.click();
     });
   }
-  await page.waitForSelector('input[data-erp-page-search]', { timeout: 30000 });
+  await page.waitForSelector('.dx-datagrid-search-panel .dx-texteditor-input', {
+    timeout: 30000,
+  });
 }
 
 async function main() {
@@ -45,23 +47,31 @@ async function main() {
   page.setDefaultTimeout(60000);
   const result = {
     ok: false,
+    toolbarSearchPresent: false,
+    noExternalPageSearchRow: false,
     slashFocus: false,
     typedWhileFiltering: false,
     caretPreserved: false,
     intentionalBlurNotStolen: false,
-    lineEditorNotHijacked: null,
-    activeTag: null,
     value: null,
     errors: [],
   };
 
   try {
     await login(page);
+    // Hard-refresh so latest HMR/bundle is loaded.
+    await page.goto(BASE + '/dashboard', { waitUntil: 'networkidle' });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(800);
     await openCoA(page);
     await page.waitForTimeout(800);
 
-    // Click away from search so `/` has work to do.
-    await page.locator('.dx-datagrid-rowsview').click({ position: { x: 40, y: 40 } });
+    result.toolbarSearchPresent = (await page.locator('.dx-datagrid-search-panel .dx-texteditor-input').count()) > 0;
+    result.noExternalPageSearchRow =
+      (await page.locator('input[data-erp-page-search], .erp-page-search').count()) === 0;
+
+    const rowsView = page.locator('.erp-grid-host:not([hidden]) .dx-datagrid-rowsview').first();
+    await rowsView.click({ position: { x: 40, y: 40 } });
     await page.waitForTimeout(200);
 
     await page.keyboard.press('/');
@@ -69,20 +79,19 @@ async function main() {
     const afterSlash = await page.evaluate(() => {
       const el = document.activeElement;
       return {
-        isSearch: !!(el && el.matches?.('input[data-erp-page-search]')),
-        tag: el?.tagName || null,
+        isSearch: !!(el && el.closest?.('.dx-datagrid-search-panel')),
         value: el instanceof HTMLInputElement ? el.value : null,
       };
     });
     result.slashFocus = afterSlash.isSearch;
-    result.activeTag = afterSlash.tag;
 
-    // Type a query that will filter/remount-ish; focus must stay on external search.
     await page.keyboard.type('7010', { delay: 40 });
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(700);
     const duringType = await page.evaluate(() => {
       const el = document.activeElement;
-      const search = document.querySelector('input[data-erp-page-search]');
+      const search = document.querySelector(
+        '.dx-datagrid-search-panel .dx-texteditor-input'
+      );
       return {
         isSearch: el === search,
         value: search instanceof HTMLInputElement ? search.value : null,
@@ -90,20 +99,19 @@ async function main() {
         selEnd: search instanceof HTMLInputElement ? search.selectionEnd : null,
       };
     });
-    result.typedWhileFiltering = duringType.isSearch && String(duringType.value || '').includes('7010');
+    result.typedWhileFiltering =
+      duringType.isSearch && String(duringType.value || '').includes('7010');
     result.value = duringType.value;
     result.caretPreserved =
       duringType.isSearch &&
       duringType.selStart === String(duringType.value || '').length &&
       duringType.selEnd === String(duringType.value || '').length;
 
-    // Intentional blur: click a toolbar button area / grid; focus must NOT jump back.
-    await page.locator('.dx-datagrid-rowsview').click({ position: { x: 80, y: 80 } });
+    await rowsView.click({ position: { x: 80, y: 80 } });
     await page.waitForTimeout(400);
     const afterBlur = await page.evaluate(() => {
       const el = document.activeElement;
-      const search = document.querySelector('input[data-erp-page-search]');
-      return { stole: el === search };
+      return { stole: !!(el && el.closest?.('.dx-datagrid-search-panel')) };
     });
     result.intentionalBlurNotStolen = !afterBlur.stole;
 
@@ -113,6 +121,8 @@ async function main() {
     });
 
     result.ok =
+      result.toolbarSearchPresent &&
+      result.noExternalPageSearchRow &&
       result.slashFocus &&
       result.typedWhileFiltering &&
       result.caretPreserved &&
