@@ -19,6 +19,7 @@ import {
   onErpGridExporting,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import {
   journalDocumentComponent,
   journalDocumentTabMeta,
@@ -97,6 +98,7 @@ export function JournalsListPage() {
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(STORAGE_KEY, gridRef, false, { forceVisibleFields: FORCE_VISIBLE });
+  const pageSearch = useErpGridPageSearch(gridRef);
 
   useEffect(() => {
     void apiService
@@ -306,6 +308,8 @@ export function JournalsListPage() {
         </span>
       </div>
 
+      <ErpPageSearchBar api={pageSearch} placeholder="Search no, account, note, user…" />
+
       <div className="min-h-0 flex-1">
         {!gridSeeded ? (
           <div className="flex h-full items-center justify-center text-sm text-slate-500">
@@ -333,6 +337,7 @@ export function JournalsListPage() {
                 if (row) void openDetails(row);
               }
             }}
+            onContentReady={() => pageSearch.onGridContentReady()}
           >
             <LoadPanel
               enabled={loading}
@@ -346,10 +351,10 @@ export function JournalsListPage() {
               defaultPageSize={100}
               pageSizes={[50, 100, 200, 500, 1000]}
               searchPlaceholder="Search no, account, note, user…"
+              searchPanelVisible={false}
               stateStoringProps={stateStoringProps}
             />
             <Toolbar>
-              <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />

@@ -19,6 +19,7 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 
 const STORAGE_KEY = 'ledgerline-currencies-grid-v2';
 
@@ -66,6 +67,7 @@ export function CurrenciesPage() {
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(STORAGE_KEY, gridRef);
+  const pageSearch = useErpGridPageSearch(gridRef);
 
   const load = useCallback(async () => {
     try {
@@ -107,7 +109,8 @@ export function CurrenciesPage() {
   const actionsWidth = 52 + (canEdit ? 36 : 0) + (canDelete ? 36 : 0) + (canView ? 36 : 0);
 
   return (
-    <div className="h-full erp-grid-host">
+    <div className="flex h-full min-h-0 flex-col erp-grid-host">
+      <ErpPageSearchBar api={pageSearch} placeholder="Search code or name…" />
       <DataGrid
         ref={gridRef}
         {...erpGridProps}
@@ -115,7 +118,10 @@ export function CurrenciesPage() {
         keyExpr="id"
         height="100%"
         onExporting={(e) => void onErpGridExporting(e, 'currencies')}
-        onContentReady={() => applyPinToGrid(gridRef.current?.instance())}
+        onContentReady={() => {
+          applyPinToGrid(gridRef.current?.instance());
+          pageSearch.onGridContentReady();
+        }}
         onRowInserting={async (e) => {
           try {
             await apiService.createCurrency(e.data);
@@ -147,7 +153,12 @@ export function CurrenciesPage() {
           }
         }}
       >
-        <ErpGridChrome storageKey={STORAGE_KEY} stateStoringProps={stateStoringProps} />
+        <ErpGridChrome
+          storageKey={STORAGE_KEY}
+          searchPlaceholder="Search code or name…"
+          searchPanelVisible={false}
+          stateStoringProps={stateStoringProps}
+        />
         <Editing
           mode="popup"
           allowAdding={canEdit}
@@ -156,7 +167,6 @@ export function CurrenciesPage() {
           useIcons
         />
         <Toolbar>
-          <Item name="searchPanel" />
           <Item name="addRowButton" />
           <Item name="exportButton" />
           <Item name="columnChooserButton" />

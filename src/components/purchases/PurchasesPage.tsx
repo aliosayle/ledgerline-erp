@@ -40,6 +40,7 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import { syncLineDiscount } from '../../lib/lineDiscount';
 import { purchaseVerbPerms } from '../../lib/formPermissions';
 import { cn } from '../../lib/utils';
@@ -193,6 +194,8 @@ export function PurchasesPage({
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(storageKey, gridRef, true);
+  const pageSearch = useErpGridPageSearch(gridRef);
+  const listSearchPlaceholder = `Search ${label}…`;
 
   const load = useCallback(async () => {
     try {
@@ -1033,6 +1036,9 @@ export function PurchasesPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col erp-grid-host">
+      {layoutReady ? (
+        <ErpPageSearchBar api={pageSearch} placeholder={listSearchPlaceholder} />
+      ) : null}
       <div className={cn('min-h-0 flex-1', !layoutReady && 'opacity-0')}>
         {layoutReady ? (
           <DataGrid
@@ -1042,19 +1048,22 @@ export function PurchasesPage({
             keyExpr="id"
             height="100%"
             onRowDblClick={(e) => void openEdit(e.data)}
-            onContentReady={(e) => applyPinToGrid(e.component)}
+            onContentReady={(e) => {
+              applyPinToGrid(e.component);
+              pageSearch.onGridContentReady();
+            }}
             onExporting={(e) => void onErpGridExporting(e, `purchases-${docType}`)}
           >
             <ErpGridChrome
               storageKey={storageKey}
               defaultPageSize={50}
               pageSizes={[25, 50, 100, 200, 500]}
-              searchPlaceholder={`Search ${label}…`}
+              searchPlaceholder={listSearchPlaceholder}
+              searchPanelVisible={false}
               stateStoringProps={stateStoringProps}
             />
             <Selection mode="single" />
             <Toolbar>
-              <GridItem name="searchPanel" />
               {canCreate ? (
                 <GridItem
                   widget="dxButton"

@@ -17,6 +17,7 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import { SalesOrderForm } from './SalesOrderForm';
 import { SALES_DOC_LABELS } from '../../lib/accountOperations';
 import { salesVerbPerms } from '../../lib/formPermissions';
@@ -62,6 +63,8 @@ export function SalesOrdersPage({
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(storageKey, gridRef, true);
+  const pageSearch = useErpGridPageSearch(gridRef);
+  const listSearchPlaceholder = `Search ${label}…`;
 
   const load = useCallback(async () => {
     try {
@@ -130,6 +133,9 @@ export function SalesOrdersPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col erp-grid-host">
+      {layoutReady ? (
+        <ErpPageSearchBar api={pageSearch} placeholder={listSearchPlaceholder} />
+      ) : null}
       <div className={cn('min-h-0 flex-1', !layoutReady && 'opacity-0')}>
         {layoutReady ? (
           <DataGrid
@@ -139,19 +145,22 @@ export function SalesOrdersPage({
             keyExpr="id"
             height="100%"
             onRowDblClick={(e) => openEdit(e.data as SalesOrder)}
-            onContentReady={(e) => applyPinToGrid(e.component)}
+            onContentReady={(e) => {
+              applyPinToGrid(e.component);
+              pageSearch.onGridContentReady();
+            }}
             onExporting={(e) => void onErpGridExporting(e, `sales-${docType}`)}
           >
             <ErpGridChrome
               storageKey={storageKey}
               defaultPageSize={50}
               pageSizes={[25, 50, 100, 200, 500]}
-              searchPlaceholder={`Search ${label}…`}
+              searchPlaceholder={listSearchPlaceholder}
+              searchPanelVisible={false}
               stateStoringProps={stateStoringProps}
             />
             <Selection mode="single" />
             <Toolbar>
-              <GridItem name="searchPanel" />
               {canCreate ? (
                 <GridItem
                   widget="dxButton"

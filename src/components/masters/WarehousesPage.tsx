@@ -11,6 +11,7 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import { useAuth } from '../../contexts/AuthContext';
 
 const STORAGE_KEY = 'ledgerline-master-warehouses-grid-v1';
@@ -31,6 +32,7 @@ export function WarehousesPage() {
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(STORAGE_KEY, gridRef);
+  const pageSearch = useErpGridPageSearch(gridRef);
 
   const load = useCallback(async () => {
     try {
@@ -54,7 +56,8 @@ export function WarehousesPage() {
   }
 
   return (
-    <div className="h-full erp-grid-host">
+    <div className="flex h-full min-h-0 flex-col erp-grid-host">
+      <ErpPageSearchBar api={pageSearch} placeholder="Search warehouses…" />
       <DataGrid
         ref={gridRef}
         {...erpGridProps}
@@ -62,7 +65,10 @@ export function WarehousesPage() {
         keyExpr="id"
         height="100%"
         onExporting={(e) => void onErpGridExporting(e, 'warehouses')}
-        onContentReady={() => applyPinToGrid(gridRef.current?.instance())}
+        onContentReady={() => {
+          applyPinToGrid(gridRef.current?.instance());
+          pageSearch.onGridContentReady();
+        }}
         onRowInserting={async (e) => {
           try {
             await apiService.createWarehouseMaster(e.data);
@@ -94,7 +100,11 @@ export function WarehousesPage() {
           }
         }}
       >
-        <ErpGridChrome storageKey={STORAGE_KEY} stateStoringProps={stateStoringProps} />
+        <ErpGridChrome
+          storageKey={STORAGE_KEY}
+          stateStoringProps={stateStoringProps}
+          searchPanelVisible={false}
+        />
         <Editing
           mode="popup"
           allowAdding={canCreate}
@@ -102,7 +112,6 @@ export function WarehousesPage() {
           allowDeleting={canDelete}
         />
         <Toolbar>
-          <Item name="searchPanel" />
           {canCreate ? <Item name="addRowButton" /> : null}
           <Item name="exportButton" />
           <Item name="columnChooserButton" />

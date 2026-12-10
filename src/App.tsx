@@ -11,15 +11,22 @@ import { LoginPage } from './components/auth/LoginPage';
 import Index from './pages/Index';
 import NotFound from './pages/NotFound';
 import { hideDevExtremeWatermark } from './utils/hideDevExtremeWatermark';
+import { useErpGridSearchShortcut } from './hooks/useErpGridSearchShortcut';
 
 const queryClient = new QueryClient();
 
-export default function App() {
+function AppEffects() {
   // Same as Trade Order Nexus: auto-close DevExtreme evaluation banner whenever it appears
   useEffect(() => {
     const cleanup = hideDevExtremeWatermark();
     return cleanup;
   }, []);
+  // `/` focuses page/grid search on list pages; skips form line-item editors.
+  useErpGridSearchShortcut();
+  return null;
+}
+
+export default function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -27,6 +34,7 @@ export default function App() {
         <UserPreferencesProvider>
           <TabProvider>
             <ActiveAccountProvider>
+              <AppEffects />
               <BrowserRouter>
                 <Routes>
                   <Route path="/login" element={<LoginPage />} />

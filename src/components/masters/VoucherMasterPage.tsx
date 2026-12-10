@@ -11,6 +11,7 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import { ErpPageSearchBar, useErpGridPageSearch } from '../../lib/erpGridPageSearch';
 import { useAuth } from '../../contexts/AuthContext';
 
 export type MasterPageKind = 'jobs' | 'departments' | 'contacts' | 'transaction_scopes';
@@ -47,6 +48,8 @@ export function VoucherMasterPage({ kind }: { kind: MasterPageKind }) {
     saveToolbarOptions,
     resetToolbarOptions,
   } = useErpGridLayout(storageKey, gridRef);
+  const pageSearch = useErpGridPageSearch(gridRef);
+  const searchPlaceholder = `Search ${kind.replace(/_/g, ' ')}…`;
 
   const load = useCallback(async () => {
     try {
@@ -70,7 +73,8 @@ export function VoucherMasterPage({ kind }: { kind: MasterPageKind }) {
   }
 
   return (
-    <div className="h-full erp-grid-host">
+    <div className="flex h-full min-h-0 flex-col erp-grid-host">
+      <ErpPageSearchBar api={pageSearch} placeholder={searchPlaceholder} />
       <DataGrid
         ref={gridRef}
         {...erpGridProps}
@@ -78,7 +82,10 @@ export function VoucherMasterPage({ kind }: { kind: MasterPageKind }) {
         keyExpr="id"
         height="100%"
         onExporting={(e) => void onErpGridExporting(e, LABELS[kind])}
-        onContentReady={() => applyPinToGrid(gridRef.current?.instance())}
+        onContentReady={() => {
+          applyPinToGrid(gridRef.current?.instance());
+          pageSearch.onGridContentReady();
+        }}
         onRowInserting={async (e) => {
           try {
             await apiService.createMaster(kind, e.data);
@@ -110,7 +117,12 @@ export function VoucherMasterPage({ kind }: { kind: MasterPageKind }) {
           }
         }}
       >
-        <ErpGridChrome storageKey={storageKey} stateStoringProps={stateStoringProps} />
+        <ErpGridChrome
+          storageKey={storageKey}
+          searchPlaceholder={searchPlaceholder}
+          searchPanelVisible={false}
+          stateStoringProps={stateStoringProps}
+        />
         <Editing
           mode="popup"
           allowAdding={canCreate}
@@ -118,7 +130,6 @@ export function VoucherMasterPage({ kind }: { kind: MasterPageKind }) {
           allowDeleting={canDelete}
         />
         <Toolbar>
-          <Item name="searchPanel" />
           {canCreate ? <Item name="addRowButton" /> : null}
           <Item name="exportButton" />
           <Item name="columnChooserButton" />
