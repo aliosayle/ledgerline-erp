@@ -28,6 +28,7 @@ import {
 import { syncLineDiscount } from '../../lib/lineDiscount';
 import { salesVerbPerms } from '../../lib/formPermissions';
 import { cn } from '../../lib/utils';
+import { qtyOnHandForLine } from '../../lib/qtyOnHand';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import {
@@ -63,6 +64,7 @@ function blankLine(n: number): SalesOrderLine {
     vatPct: 0,
     lineTotal: 0,
     warehouse: '',
+    qtyOnHand: null,
     sortOrder: n,
   };
 }
@@ -175,6 +177,8 @@ export function SalesOrderForm({
   const [lines, setLines] = useState<SalesOrderLine[]>([blankLine(1)]);
   const linesRef = useRef(lines);
   linesRef.current = lines;
+  const headerRef = useRef(header);
+  headerRef.current = header;
   const linesGridRef = useRef<DataGridRef>(null);
   const stockCacheRef = useRef(new Map<string, StockItem>());
 
@@ -215,12 +219,41 @@ export function SalesOrderForm({
       });
       if (!changed) return;
     }
-    setLines((prev) => {
-      const next = prev.map((l) => (l.lineNo === lineNo ? recalcLine({ ...l, ...patch }) : l));
-      linesRef.current = next;
-      return next;
-    });
+    // Update linesRef sync so async qty-on-hand refresh sees the new item/WH.
+    const next = linesRef.current.map((l) =>
+      l.lineNo === lineNo ? recalcLine({ ...l, ...patch }) : l
+    );
+    linesRef.current = next;
+    setLines(next);
   }, []);
+
+  const refreshLineQtyOnHand = useCallback(
+    (lineNo: number, itemCode?: string | null, lineWh?: string | null) => {
+      const code = String(itemCode || '').trim();
+      if (!code) {
+        syncLine(lineNo, { qtyOnHand: null });
+        return;
+      }
+      void qtyOnHandForLine(code, lineWh, headerRef.current.warehouse).then((qty) => {
+        const cur = linesRef.current.find((l) => l.lineNo === lineNo);
+        if (!cur || String(cur.itemCode || '').trim() !== code) return;
+        syncLine(lineNo, { qtyOnHand: qty });
+      });
+    },
+    [syncLine]
+  );
+
+  const refreshAllQtyOnHand = useCallback(() => {
+    const headerWh = headerRef.current.warehouse;
+    const targets = linesRef.current.filter((l) => String(l.itemCode || '').trim());
+    for (const l of targets) {
+      void qtyOnHandForLine(l.itemCode, l.warehouse, headerWh).then((qty) => {
+        const cur = linesRef.current.find((x) => x.lineNo === l.lineNo);
+        if (!cur || String(cur.itemCode || '').trim() !== String(l.itemCode || '').trim()) return;
+        syncLine(l.lineNo, { qtyOnHand: qty });
+      });
+    }
+  }, [syncLine]);
 
   const applyStockToLine = useCallback(
     (rowData: Record<string, unknown>, itemCode: unknown) => {
@@ -229,7 +262,8 @@ export function SalesOrderForm({
       rowData.itemCode = code;
       if (!code) {
         rowData.description = '';
-        if (lineNo) syncLine(lineNo, { itemCode: '', description: '' });
+        rowData.qtyOnHand = null;
+        if (lineNo) syncLine(lineNo, { itemCode: '', description: '', qtyOnHand: null });
         return;
       }
       // Selecting a stock item must produce a postable line (qty defaults to 1).
@@ -255,6 +289,7 @@ export function SalesOrderForm({
           pack: Number(rowData.pack) || 1,
           warehouse: String(rowData.warehouse || ''),
         });
+        refreshLineQtyOnHand(lineNo, code, String(rowData.warehouse || ''));
       }
 
       if (cached) return;
@@ -263,6 +298,7 @@ export function SalesOrderForm({
         if (!item?.itemCode) return;
         stockCacheRef.current.set(item.itemCode, item);
         if (lineNo) {
+          const wh = item.warehouse || String(linesRef.current.find((l) => l.lineNo === lineNo)?.warehouse || '');
           syncLine(lineNo, {
             itemCode: code,
             description: item.description || '',
@@ -272,8 +308,9 @@ export function SalesOrderForm({
             price: Number(item.price) || 0,
             vatPct: Number(item.vatPct) || 0,
             pack: item.pack != null && Number(item.pack) > 0 ? Number(item.pack) : 1,
-            warehouse: item.warehouse || '',
+            warehouse: wh,
           });
+          refreshLineQtyOnHand(lineNo, code, wh);
           return;
         }
         setLines((prev) => {
@@ -294,9 +331,12 @@ export function SalesOrderForm({
           linesRef.current = next;
           return next;
         });
+        for (const l of linesRef.current.filter((x) => x.itemCode === code)) {
+          refreshLineQtyOnHand(l.lineNo, code, l.warehouse);
+        }
       });
     },
-    [syncLine]
+    [syncLine, refreshLineQtyOnHand]
   );
 
   const stockStore = useMemo(
@@ -444,16 +484,44 @@ export function SalesOrderForm({
           status: o.status || 'draft',
           sourceOrderId: o.sourceOrderId || '',
         });
-        const ls = (o.lines || []).map((l, i) => recalcLine({ ...l, lineNo: l.lineNo || i + 1 }));
-        setLines(ls.length ? ls : [blankLine(1)]);
+        const ls = (o.lines || []).map((l, i) =>
+          recalcLine({ ...l, lineNo: l.lineNo || i + 1, qtyOnHand: null })
+        );
+        const next = ls.length ? ls : [blankLine(1)];
+        linesRef.current = next;
+        setLines(next);
+        // headerRef updates after render; use loaded warehouse for first refresh
+        headerRef.current = { ...headerRef.current, warehouse: o.warehouse || '' };
+        for (const l of next) {
+          if (!String(l.itemCode || '').trim()) continue;
+          void qtyOnHandForLine(l.itemCode, l.warehouse, o.warehouse || '').then((qty) => {
+            const cur = linesRef.current.find((x) => x.lineNo === l.lineNo);
+            if (!cur || String(cur.itemCode || '').trim() !== String(l.itemCode || '').trim()) return;
+            setLines((prev) => {
+              const out = prev.map((x) =>
+                x.lineNo === l.lineNo ? recalcLine({ ...x, qtyOnHand: qty }) : x
+              );
+              linesRef.current = out;
+              return out;
+            });
+          });
+        }
       })
       .catch((e: any) => toast.error(e.message || 'Failed to load order'))
       .finally(() => setLoading(false));
   }, [orderId]);
 
-  const setField = useCallback(<K extends keyof typeof header>(key: K, value: (typeof header)[K]) => {
-    setHeader((h) => ({ ...h, [key]: value }));
-  }, []);
+  const setField = useCallback(
+    <K extends keyof typeof header>(key: K, value: (typeof header)[K]) => {
+      setHeader((h) => ({ ...h, [key]: value }));
+      if (key === 'warehouse') {
+        headerRef.current = { ...headerRef.current, warehouse: String(value || '') };
+        // Defer so headerRef is current for lines that fall back to form WH
+        queueMicrotask(() => refreshAllQtyOnHand());
+      }
+    },
+    [refreshAllQtyOnHand]
+  );
 
   const onCustomerChanged = useCallback(async (id: string | null) => {
     if (!id) {
@@ -886,6 +954,13 @@ export function SalesOrderForm({
               linesRef.current = next;
               return next;
             });
+            const whChanged =
+              prev && String(prev.warehouse || '') !== String(updated.warehouse || '');
+            const itemChanged =
+              prev && String(prev.itemCode || '') !== String(updated.itemCode || '');
+            if (whChanged || itemChanged) {
+              refreshLineQtyOnHand(updated.lineNo, updated.itemCode, updated.warehouse);
+            }
           }}
           onRowInserted={(e) => {
             const nextNo = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
@@ -1015,7 +1090,18 @@ export function SalesOrderForm({
             format="#,##0.00##"
             allowEditing={false}
           />
-          <Column dataField="warehouse" caption="WH" width={90}>
+          <Column
+            dataField="warehouse"
+            caption="WH"
+            width={90}
+            setCellValue={(rowData, value) => {
+              const wh = value == null ? '' : String(value);
+              rowData.warehouse = wh;
+              const lineNo = Number(rowData.lineNo) || 0;
+              const code = String(rowData.itemCode || '');
+              if (lineNo) refreshLineQtyOnHand(lineNo, code, wh);
+            }}
+          >
             <Lookup
               dataSource={warehouseStore}
               valueExpr="code"
@@ -1024,6 +1110,14 @@ export function SalesOrderForm({
               allowClearing
             />
           </Column>
+          <Column
+            dataField="qtyOnHand"
+            caption="Qty on Hand"
+            dataType="number"
+            width={96}
+            format="#,##0.###"
+            allowEditing={false}
+          />
         </DataGrid>
       </div>
 

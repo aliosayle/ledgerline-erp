@@ -309,6 +309,8 @@ export interface SalesOrderLine {
   /** Calculated: lineTotal / totalQty (unit after discount + VAT). */
   unitPriceWithVat?: number;
   warehouse?: string | null;
+  /** UI-only: live stock balance for effective WH (line WH or form Ware House). */
+  qtyOnHand?: number | null;
   onPrice?: number | null;
   extraNote?: string | null;
   sortOrder?: number;

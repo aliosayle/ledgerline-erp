@@ -484,9 +484,12 @@ class ApiService {
     );
   }
 
-  getStockItemSites(itemCode: string) {
-    return this.request<{ success: boolean; data: any[] }>(
-      `/stock-items/by-code/${encodeURIComponent(itemCode)}/sites`
+  getStockItemSites(itemCode: string, opts?: { all?: boolean }) {
+    const params = new URLSearchParams();
+    if (opts?.all) params.set('all', '1');
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[]; meta?: { totalOnHand?: number; rowCount?: number } }>(
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/sites${qs ? `?${qs}` : ''}`
     );
   }
 

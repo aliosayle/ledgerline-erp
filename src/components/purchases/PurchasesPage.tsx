@@ -42,6 +42,7 @@ import {
 } from '../../lib/erpDataGrid';
 import { syncLineDiscount } from '../../lib/lineDiscount';
 import { purchaseVerbPerms } from '../../lib/formPermissions';
+import { qtyOnHandForLine } from '../../lib/qtyOnHand';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
@@ -81,6 +82,7 @@ function blankLine(n: number) {
     vatPct: 0,
     lineTotal: 0,
     warehouse: '',
+    qtyOnHand: null as number | null,
   };
 }
 
@@ -181,6 +183,8 @@ export function PurchasesPage({
   const [lines, setLines] = useState([blankLine(1)]);
   const linesRef = useRef(lines);
   linesRef.current = lines;
+  const headerRef = useRef(header);
+  headerRef.current = header;
   const linesGridRef = useRef<DataGridRef>(null);
   const needsSourceLink = docType === 'purchase_invoice';
 
@@ -323,12 +327,38 @@ export function PurchasesPage({
   );
 
   const syncLine = useCallback((lineNo: number, patch: Record<string, unknown>) => {
-    setLines((prev) => {
-      const next = prev.map((l) => (l.lineNo === lineNo ? recalc({ ...l, ...patch }) : l));
-      linesRef.current = next;
-      return next;
-    });
+    // Update linesRef sync so async qty-on-hand refresh sees the new item/WH.
+    const next = linesRef.current.map((l) => (l.lineNo === lineNo ? recalc({ ...l, ...patch }) : l));
+    linesRef.current = next;
+    setLines(next);
   }, []);
+
+  const refreshLineQtyOnHand = useCallback(
+    (lineNo: number, itemCode?: string | null, lineWh?: string | null) => {
+      const code = String(itemCode || '').trim();
+      if (!code) {
+        syncLine(lineNo, { qtyOnHand: null });
+        return;
+      }
+      void qtyOnHandForLine(code, lineWh, headerRef.current.warehouse).then((qty) => {
+        const cur = linesRef.current.find((l) => l.lineNo === lineNo);
+        if (!cur || String(cur.itemCode || '').trim() !== code) return;
+        syncLine(lineNo, { qtyOnHand: qty });
+      });
+    },
+    [syncLine]
+  );
+
+  const refreshAllQtyOnHand = useCallback(() => {
+    const headerWh = headerRef.current.warehouse;
+    for (const l of linesRef.current.filter((x) => String(x.itemCode || '').trim())) {
+      void qtyOnHandForLine(l.itemCode, l.warehouse, headerWh).then((qty) => {
+        const cur = linesRef.current.find((x) => x.lineNo === l.lineNo);
+        if (!cur || String(cur.itemCode || '').trim() !== String(l.itemCode || '').trim()) return;
+        syncLine(l.lineNo, { qtyOnHand: qty });
+      });
+    }
+  }, [syncLine]);
 
   const applyStockToLine = useCallback(
     (rowData: Record<string, unknown>, itemCode: unknown) => {
@@ -337,7 +367,8 @@ export function PurchasesPage({
       rowData.itemCode = code;
       if (!code) {
         rowData.description = '';
-        if (lineNo) syncLine(lineNo, { itemCode: '', description: '' });
+        rowData.qtyOnHand = null;
+        if (lineNo) syncLine(lineNo, { itemCode: '', description: '', qtyOnHand: null });
         return;
       }
       if (!(Number(rowData.qty) > 0)) rowData.qty = 1;
@@ -362,6 +393,7 @@ export function PurchasesPage({
           pack: Number(rowData.pack) || 1,
           warehouse: String(rowData.warehouse || ''),
         });
+        refreshLineQtyOnHand(lineNo, code, String(rowData.warehouse || ''));
       }
 
       if (cached) return;
@@ -387,9 +419,14 @@ export function PurchasesPage({
           linesRef.current = next;
           return next;
         });
+        for (const l of linesRef.current.filter(
+          (x) => x.itemCode === code || (lineNo && x.lineNo === lineNo)
+        )) {
+          refreshLineQtyOnHand(l.lineNo, code, l.warehouse);
+        }
       });
     },
-    [syncLine]
+    [syncLine, refreshLineQtyOnHand]
   );
 
   const accountStore = useMemo(
@@ -468,8 +505,27 @@ export function PurchasesPage({
         postedJournalId: o.postedJournalId || null,
         sourceOrderId: o.sourceOrderId || '',
       });
-      setLines((o.lines || []).length ? o.lines.map(recalc) : [blankLine(1)]);
+      const next = (o.lines || []).length
+        ? o.lines.map((l: any) => recalc({ ...l, qtyOnHand: null }))
+        : [blankLine(1)];
+      linesRef.current = next;
+      setLines(next);
+      headerRef.current = { ...headerRef.current, warehouse: o.warehouse || '' };
       setMode('form');
+      for (const l of next) {
+        if (!String(l.itemCode || '').trim()) continue;
+        void qtyOnHandForLine(l.itemCode, l.warehouse, o.warehouse || '').then((qty) => {
+          const cur = linesRef.current.find((x) => x.lineNo === l.lineNo);
+          if (!cur || String(cur.itemCode || '').trim() !== String(l.itemCode || '').trim()) return;
+          setLines((prev) => {
+            const out = prev.map((x) =>
+              x.lineNo === l.lineNo ? recalc({ ...x, qtyOnHand: qty }) : x
+            );
+            linesRef.current = out;
+            return out;
+          });
+        });
+      }
     } catch (e: any) {
       toast.error(e.message || 'Load failed');
     }
@@ -483,6 +539,10 @@ export function PurchasesPage({
 
   const setField = <K extends keyof typeof header>(key: K, value: (typeof header)[K]) => {
     setHeader((h) => ({ ...h, [key]: value }));
+    if (key === 'warehouse') {
+      headerRef.current = { ...headerRef.current, warehouse: String(value || '') };
+      queueMicrotask(() => refreshAllQtyOnHand());
+    }
   };
 
   /** Save (+ post to statement when applicable). No separate Post button. */
@@ -793,6 +853,13 @@ export function PurchasesPage({
                 linesRef.current = next;
                 return next;
               });
+              const whChanged =
+                prev && String(prev.warehouse || '') !== String(updated.warehouse || '');
+              const itemChanged =
+                prev && String(prev.itemCode || '') !== String(updated.itemCode || '');
+              if (whChanged || itemChanged) {
+                refreshLineQtyOnHand(updated.lineNo, updated.itemCode, updated.warehouse);
+              }
             }}
             onRowInserted={(e) => {
               const nextNo = Math.max(0, ...linesRef.current.map((l) => l.lineNo)) + 1;
@@ -927,7 +994,18 @@ export function PurchasesPage({
               format="#,##0.00##"
               allowEditing={false}
             />
-            <Column dataField="warehouse" caption="WH" width={90}>
+            <Column
+              dataField="warehouse"
+              caption="WH"
+              width={90}
+              setCellValue={(rowData, value) => {
+                const wh = value == null ? '' : String(value);
+                rowData.warehouse = wh;
+                const lineNo = Number(rowData.lineNo) || 0;
+                const code = String(rowData.itemCode || '');
+                if (lineNo) refreshLineQtyOnHand(lineNo, code, wh);
+              }}
+            >
               <Lookup
                 dataSource={warehouseStore}
                 valueExpr="code"
@@ -936,6 +1014,14 @@ export function PurchasesPage({
                 allowClearing
               />
             </Column>
+            <Column
+              dataField="qtyOnHand"
+              caption="Qty on Hand"
+              dataType="number"
+              width={96}
+              format="#,##0.###"
+              allowEditing={false}
+            />
           </DataGrid>
         </div>
 

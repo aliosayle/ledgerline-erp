@@ -28,6 +28,7 @@ import {
   siteLookupStore,
 } from '../../lib/masterLookups';
 import { setStockOpCloseGuard } from '../../lib/stockOpBus';
+import { qtyOnHandForLine } from '../../lib/qtyOnHand';
 import { cn, newClientId } from '../../lib/utils';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -308,6 +309,20 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
         );
       }
       markPristine(h, siteToVal, next);
+      for (const l of next) {
+        if (!String(l.itemCode || '').trim()) continue;
+        void qtyOnHandForLine(l.itemCode, l.warehouse, h.siteFrom).then((qty) => {
+          const cur = linesRef.current.find((x) => x.id === l.id);
+          if (!cur || String(cur.itemCode || '').trim() !== String(l.itemCode || '').trim()) return;
+          setLines((prev) => {
+            const out = prev.map((x) =>
+              x.id === l.id ? recalc({ ...x, onHand: Number(qty) || 0 }) : x
+            );
+            linesRef.current = out;
+            return out;
+          });
+        });
+      }
     },
     [markPristine, stockTw.updateMaxAgeDays]
   );
@@ -527,6 +542,52 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
     window.addEventListener('mouseup', onUp);
   };
 
+  const refreshLineOnHand = useCallback(
+    (lineId: string, itemCode?: string | null, lineWh?: string | null) => {
+      const code = String(itemCode || '').trim();
+      if (!code) {
+        setLines((prev) => {
+          const next = prev.map((l) =>
+            l.id === lineId ? recalc({ ...l, onHand: 0 }) : l
+          );
+          linesRef.current = next;
+          return next;
+        });
+        return;
+      }
+      const headerWh = headerRef.current.siteFrom;
+      void qtyOnHandForLine(code, lineWh, headerWh).then((qty) => {
+        const cur = linesRef.current.find((l) => l.id === lineId);
+        if (!cur || String(cur.itemCode || '').trim() !== code) return;
+        setLines((prev) => {
+          const next = prev.map((l) =>
+            l.id === lineId ? recalc({ ...l, onHand: Number(qty) || 0 }) : l
+          );
+          linesRef.current = next;
+          return next;
+        });
+      });
+    },
+    []
+  );
+
+  const refreshAllOnHand = useCallback(() => {
+    const headerWh = headerRef.current.siteFrom;
+    for (const l of linesRef.current.filter((x) => String(x.itemCode || '').trim())) {
+      void qtyOnHandForLine(l.itemCode, l.warehouse, headerWh).then((qty) => {
+        const cur = linesRef.current.find((x) => x.id === l.id);
+        if (!cur || String(cur.itemCode || '').trim() !== String(l.itemCode || '').trim()) return;
+        setLines((prev) => {
+          const next = prev.map((x) =>
+            x.id === l.id ? recalc({ ...x, onHand: Number(qty) || 0 }) : x
+          );
+          linesRef.current = next;
+          return next;
+        });
+      });
+    }
+  }, []);
+
   const applyItem = (rowData: Line, value: unknown) => {
     const code = normalizeStockCode(value);
     rowData.itemCode = code;
@@ -534,12 +595,23 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
     if (cached) {
       rowData.description = cached.description;
       rowData.price = Number(cached.price) || 0;
-      rowData.onHand = Number(cached.qty) || 0;
       rowData.pack = Number(cached.pack) || 1;
       rowData.warehouse = cached.warehouse || rowData.warehouse || '';
     }
+    if (!code) rowData.onHand = 0;
     const next = recalc(rowData);
     Object.assign(rowData, next);
+    if (code) {
+      void qtyOnHandForLine(code, rowData.warehouse, headerRef.current.siteFrom).then((qty) => {
+        setLines((prev) => {
+          const out = prev.map((l) =>
+            l.id === rowData.id ? recalc({ ...l, itemCode: code, description: rowData.description, warehouse: rowData.warehouse, pack: rowData.pack, price: rowData.price, onHand: Number(qty) || 0 }) : l
+          );
+          linesRef.current = out;
+          return out;
+        });
+      });
+    }
   };
 
   const post = async () => {
@@ -796,7 +868,12 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
                 stylingMode="outlined"
                 placeholder="Select site…"
                 onInitialized={masterSelectInitialized}
-                onValueChanged={(e) => setH('siteFrom', String(e.value || ''))}
+                onValueChanged={(e) => {
+                  const v = String(e.value || '');
+                  setH('siteFrom', v);
+                  headerRef.current = { ...headerRef.current, siteFrom: v };
+                  queueMicrotask(() => refreshAllOnHand());
+                }}
               />
             </Field>
             {isTransfer ? (
@@ -925,15 +1002,24 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
                 return next;
               });
             }}
-            onRowUpdated={(e) =>
-              setLines((prev) => {
-                const next = prev.map((l) =>
-                  l.id === (e.data as Line).id ? recalc(e.data as Line) : l
+            onRowUpdated={(e) => {
+              const data = e.data as Line;
+              const prev = linesRef.current.find((l) => l.id === data.id);
+              setLines((prevLines) => {
+                const next = prevLines.map((l) =>
+                  l.id === data.id ? recalc(data) : l
                 );
                 linesRef.current = next;
                 return next;
-              })
-            }
+              });
+              if (
+                prev &&
+                (String(prev.warehouse || '') !== String(data.warehouse || '') ||
+                  String(prev.itemCode || '') !== String(data.itemCode || ''))
+              ) {
+                refreshLineOnHand(data.id, data.itemCode, data.warehouse);
+              }
+            }}
             onRowRemoving={(e) => {
               e.cancel = lineDeleteCancelFlag(isStockLineEmpty(e.data as Line));
             }}
@@ -979,9 +1065,18 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
             <Column dataField="pack" caption="Pack" dataType="number" width={60} />
             <Column dataField="price" caption="Price" dataType="number" format="#,##0.####" width={80} />
             <Column dataField="type" caption="Type" width={70} />
-            <Column dataField="warehouse" caption="W.House" width={80} />
+            <Column
+              dataField="warehouse"
+              caption="W.House"
+              width={80}
+              setCellValue={(rowData: Line, value) => {
+                const wh = value == null ? '' : String(value);
+                rowData.warehouse = wh;
+                refreshLineOnHand(rowData.id, rowData.itemCode, wh);
+              }}
+            />
             <Column dataField="total" caption="Total" dataType="number" format="#,##0.###" width={90} allowEditing={false} />
-            <Column dataField="onHand" caption="On hand" dataType="number" format="#,##0.###" width={90} allowEditing={false} />
+            <Column dataField="onHand" caption="Qty on Hand" dataType="number" format="#,##0.###" width={96} allowEditing={false} />
             {isTransfer ? (
               <Column dataField="toSite" caption="To" width={70} />
             ) : null}
