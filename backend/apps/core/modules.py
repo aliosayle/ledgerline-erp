@@ -19,7 +19,8 @@ MODULE_REGISTRY = {
     # that sends company data to a third party (the Anthropic API), so it's opt-in only: a
     # Controller/CFO enables it explicitly via POST /companies/{id}/modules/, same endpoint as
     # any other module. See apps.ai.client.call_claude.
-    "ai": "AI-assisted document capture and coding suggestions (sends data to Anthropic's API)",
+    "ai": "AI-assisted document capture, coding suggestions, and financial Q&A chat "
+          "(sends data to Anthropic's API)",
 }
 
 CORE_MODULES = ["ledger", "billing", "partners", "inventory", "banking", "einvoice", "planning"]

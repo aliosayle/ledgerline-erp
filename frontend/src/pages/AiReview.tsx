@@ -39,12 +39,17 @@ export default function AiReview() {
         : <div className="card">
             <DataTable rows={data?.results} onRow={setOpen} empty={t('No AI suggestions waiting for review.', 'لا توجد مقترحات ذكاء اصطناعي بانتظار المراجعة.')} cols={[
               { key: 'created_at', title: t('Received', 'تم الاستلام'), render: (r) => fmtDate(r.created_at) },
-              { key: 'kind', title: t('Type', 'النوع'), render: () => t('Document extraction', 'استخراج مستند') },
-              { key: 'vendor', title: t('Vendor (as read)', 'المورد (كما قُرئ)'), render: (r) => r.suggested_data?.vendor_name || t('(unreadable)', '(غير مقروء)') },
-              { key: 'lines', title: t('Lines', 'السطور'), num: true, render: (r) => r.suggested_data?.lines?.length ?? 0 },
+              { key: 'kind', title: t('Type', 'النوع'),
+               render: (r) => r.kind === 'anomaly_flag' ? t('Anomaly flag', 'مؤشر شذوذ') : t('Document extraction', 'استخراج مستند') },
+              { key: 'vendor', title: t('Vendor / detail', 'المورد / التفاصيل'),
+               render: (r) => r.kind === 'anomaly_flag' ? (r.suggested_data?.stats?.vendor || '') : (r.suggested_data?.vendor_name || t('(unreadable)', '(غير مقروء)')) },
+              { key: 'lines', title: t('Lines', 'السطور'), num: true,
+               render: (r) => r.kind === 'anomaly_flag' ? '--' : (r.suggested_data?.lines?.length ?? 0) },
             ]} />
           </div>}
-      {open && <ReviewDialog suggestion={open} onClose={() => setOpen(null)} onDone={() => { setOpen(null); reload() }} />}
+      {open && (open.kind === 'anomaly_flag'
+        ? <AnomalyDialog suggestion={open} onClose={() => setOpen(null)} onDone={() => { setOpen(null); reload() }} />
+        : <ReviewDialog suggestion={open} onClose={() => setOpen(null)} onDone={() => { setOpen(null); reload() }} />)}
     </>
   )
 }
@@ -135,6 +140,43 @@ function ReviewDialog({ suggestion, onClose, onDone }: { suggestion: any; onClos
       </div>
       {!lines.length && <div className="alert warn">{t("The AI couldn't read any line items from this document -- reject it and enter the bill manually instead.",
                                                            'لم يتمكن الذكاء الاصطناعي من قراءة أي سطور من هذا المستند -- ارفضه وأدخل الفاتورة يدويًا.')}</div>}
+    </Modal>
+  )
+}
+
+const ANOMALY_LABELS: Record<string, [string, string]> = {
+  amount_outlier: ['Amount far outside this vendor\'s history', 'مبلغ بعيد جدًا عن سجل هذا المورد'],
+  duplicate_invoice: ['Possible duplicate invoice', 'احتمال فاتورة مكررة'],
+  near_approval_threshold: ['Amount just under an approval threshold', 'مبلغ أقل بقليل من حد الاعتماد'],
+  weekend_posting: ['Posted on a weekend', 'تم الترحيل في عطلة نهاية الأسبوع'],
+  fast_new_vendor_payment: ['Payment to a brand-new vendor, very soon after setup', 'دفعة لمورد جديد تمامًا بعد وقت قصير من إضافته'],
+}
+
+function AnomalyDialog({ suggestion, onClose, onDone }: { suggestion: any; onClose: () => void; onDone: () => void }) {
+  const { t } = useLang()
+  const { run, busy } = useAction()
+  const sd = suggestion.suggested_data || {}
+  const label = ANOMALY_LABELS[sd.anomaly_type]
+  const escalate = async () => {
+    if (await run(() => post(`/ai-suggestions/${suggestion.id}/escalate/`), t('Flagged as a confirmed issue', 'تم وضع علامة كمشكلة مؤكدة'))) onDone()
+  }
+  const dismiss = async () => {
+    if (await run(() => post(`/ai-suggestions/${suggestion.id}/reject/`), t('Dismissed', 'تم الرفض'))) onDone()
+  }
+  return (
+    <Modal title={t('Review anomaly flag', 'مراجعة مؤشر الشذوذ')} onClose={onClose}
+      footer={<>
+        <button className="danger" disabled={busy} onClick={dismiss}>{t('Dismiss (false positive)', 'رفض (إنذار كاذب)')}</button>
+        <span style={{ flex: 1 }} />
+        <button className="primary" disabled={busy} onClick={escalate}>{t('Escalate (confirmed issue)', 'تصعيد (مشكلة مؤكدة)')}</button>
+      </>}>
+      <div className="alert warn">{label ? t(label[0], label[1]) : sd.anomaly_type}</div>
+      <p>{sd.narrative || t('AI explanation unavailable -- showing raw statistics below.', 'شرح الذكاء الاصطناعي غير متاح -- الإحصاءات الخام أدناه.')}</p>
+      <div className="grid form">
+        {Object.entries(sd.stats || {}).map(([k, v]) => (
+          <Field key={k} label={k.replace(/_/g, ' ')}><input readOnly value={String(v)} /></Field>
+        ))}
+      </div>
     </Modal>
   )
 }

@@ -23,6 +23,7 @@ const MODULE_BY_PATH: Record<string, string> = {
   '/company-deactivations': 'core', '/team-activity': 'iam',
   '/group-reports': 'ledger',
   '/ai-review': 'ai',
+  '/ai-chat': 'ai',
 }
 const NAV: [string, string, Item[]][] = [
   ['Overview', 'نظرة عامة', [
@@ -76,6 +77,7 @@ const NAV: [string, string, Item[]][] = [
   ]],
   ['AI', 'الذكاء الاصطناعي', [
     { to: '/ai-review', label: 'AI Review', label_ar: 'مراجعة الذكاء الاصطناعي', ico: '✨', perm: 'ai.suggestion.view' },
+    { to: '/ai-chat', label: 'AI Chat', label_ar: 'محادثة الذكاء الاصطناعي', ico: '💬', perm: 'ai.chat.use' },
   ]],
   ['Administration', 'الإدارة', [
     { to: '/settings', label: 'Accounting Setup', label_ar: 'إعدادات الحسابات', ico: '⚙', perm: ['ledger.account.manage', 'ledger.tax.manage', 'core.company.manage'] },

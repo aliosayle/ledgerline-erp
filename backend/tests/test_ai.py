@@ -9,9 +9,9 @@ from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
-from apps.ai import services
+from apps.ai import anomaly, services
 from apps.ai.client import AiNotConfigured, call_claude
-from apps.ai.models import AiSuggestion, AiUsageLog
+from apps.ai.models import AiChatMessage, AiChatThread, AiSuggestion, AiUsageLog
 from apps.billing.models import Invoice
 from apps.core.models import Attachment, CompanyModule
 from apps.ledger import services as gl
@@ -57,8 +57,8 @@ class Usage:
 
 
 class Block:
-    def __init__(self, type, input=None):
-        self.type, self.input = type, input
+    def __init__(self, type, input=None, *, text=None, id=None, name=None):
+        self.type, self.input, self.text, self.id, self.name = type, input, text, id, name
 
 
 class Resp:
@@ -286,3 +286,247 @@ def test_extract_document_endpoint_links_the_upload_so_it_can_be_previewed(env, 
     # pending suggestion is read-only, same tier as listing it.
     dl2 = client(env, env.clerk).get(f"/api/attachments/{attachment.pk}/download/")
     assert dl2.status_code == 200
+
+
+# --- anomaly detection: plain statistics against the company's own history, no API key needed -
+
+from apps.billing import services as billing  # noqa: E402
+from apps.billing.models import InvoiceLine  # noqa: E402
+
+
+def post_bill(env, date_, amount, partner=None):
+    bill = Invoice.objects.create(company=env.c, move_type="in_invoice", partner=partner or env.vendor,
+                                  currency_id="USD", date=date_, created_by=env.accountant)
+    InvoiceLine.objects.create(invoice=bill, description="x", account=env.A["520201"], quantity=1,
+                               unit_price=amount, tax=env.exempt_p)
+    return billing.post_invoice(bill, env.accountant)
+
+
+def _get_outlier_flag():
+    return AiSuggestion.objects.get(kind=AiSuggestion.Kind.ANOMALY_FLAG,
+                                    suggested_data__anomaly_type="amount_outlier")
+
+
+def test_detect_amount_outliers_flags_a_bill_far_outside_vendor_history(env):
+    # History dated well before the 7-day scan window (which starts at today - 7 = June 3), so
+    # these count as history rather than also being scanned as "recent" themselves.
+    for d, amount in zip(range(25, 30), [95, 100, 105, 98, 102]):
+        post_bill(env, env.d(5, d), amount)
+    outlier = post_bill(env, env.d(6, 10), 5000)
+    # >=1, not ==1: other detectors (e.g. weekend-posting) may also legitimately fire on these
+    # same dates depending on which real-world weekday June 10 happens to be this year -- this
+    # test only cares that the amount-outlier detector itself fired, not that it's the only one.
+    created = anomaly.run(env.c, env.d(6, 10))
+    assert created >= 1
+    flag = _get_outlier_flag()
+    assert flag.suggested_data["object_id"] == outlier.pk
+    assert flag.suggested_data["narrative"] is None  # no API key configured in this test
+
+
+def test_detect_runs_do_not_duplicate_flags_across_runs(env):
+    # History dated well before the 7-day scan window (which starts at today - 7 = June 3), so
+    # these count as history rather than also being scanned as "recent" themselves.
+    for d, amount in zip(range(25, 30), [95, 100, 105, 98, 102]):
+        post_bill(env, env.d(5, d), amount)
+    post_bill(env, env.d(6, 10), 5000)
+    first = anomaly.run(env.c, env.d(6, 10))
+    second = anomaly.run(env.c, env.d(6, 10))
+    assert first >= 1 and second == 0
+    assert AiSuggestion.objects.filter(kind=AiSuggestion.Kind.ANOMALY_FLAG).count() == first
+
+
+def test_detect_anomalies_works_with_no_api_key_and_no_ai_module(env, settings):
+    settings.ANTHROPIC_API_KEY = ""
+    # History dated well before the 7-day scan window (which starts at today - 7 = June 3), so
+    # these count as history rather than also being scanned as "recent" themselves.
+    for d, amount in zip(range(25, 30), [95, 100, 105, 98, 102]):
+        post_bill(env, env.d(5, d), amount)
+    post_bill(env, env.d(6, 10), 5000)
+    created = anomaly.run(env.c, env.d(6, 10))
+    assert created >= 1
+    assert _get_outlier_flag().suggested_data["narrative"] is None
+
+
+def test_detect_anomalies_adds_a_narrative_when_ai_is_configured(env, settings, monkeypatch):
+    settings.ANTHROPIC_API_KEY = "sk-test"
+    enable_ai(env)
+    mock_claude(monkeypatch, lambda kwargs: Resp([Block("text", text="This bill is far above this vendor's usual amount.")]))
+    # History dated well before the 7-day scan window (which starts at today - 7 = June 3), so
+    # these count as history rather than also being scanned as "recent" themselves.
+    for d, amount in zip(range(25, 30), [95, 100, 105, 98, 102]):
+        post_bill(env, env.d(5, d), amount)
+    post_bill(env, env.d(6, 10), 5000)
+    anomaly.run(env.c, env.d(6, 10))
+    assert _get_outlier_flag().suggested_data["narrative"] == "This bill is far above this vendor's usual amount."
+
+
+def test_detect_anomalies_narration_failure_still_creates_the_flag(env, settings, monkeypatch):
+    settings.ANTHROPIC_API_KEY = "sk-test"
+    enable_ai(env)
+
+    def boom(kwargs):
+        raise RuntimeError("upstream exploded")
+    mock_claude(monkeypatch, boom)
+    # History dated well before the 7-day scan window (which starts at today - 7 = June 3), so
+    # these count as history rather than also being scanned as "recent" themselves.
+    for d, amount in zip(range(25, 30), [95, 100, 105, 98, 102]):
+        post_bill(env, env.d(5, d), amount)
+    post_bill(env, env.d(6, 10), 5000)
+    created = anomaly.run(env.c, env.d(6, 10))
+    assert created >= 1
+    assert _get_outlier_flag().suggested_data["narrative"] is None
+
+
+def test_escalate_requires_anomaly_flag_kind(env):
+    suggestion = AiSuggestion.objects.create(company=env.c, kind=AiSuggestion.Kind.DOCUMENT_EXTRACTION,
+                                             status=AiSuggestion.Status.PENDING, suggested_data={})
+    r = client(env, env.accountant).post(f"/api/ai-suggestions/{suggestion.pk}/escalate/", {}, format="json")
+    assert r.status_code == 422 and r.json()["error"] == "wrong_kind"
+
+
+def test_escalate_sets_accepted_without_creating_any_record(env):
+    suggestion = AiSuggestion.objects.create(
+        company=env.c, kind=AiSuggestion.Kind.ANOMALY_FLAG, status=AiSuggestion.Status.PENDING,
+        suggested_data={"anomaly_type": "amount_outlier", "object_type": "billing.invoice", "object_id": 1, "stats": {}})
+    before = Invoice.objects.count()
+    r = client(env, env.accountant).post(f"/api/ai-suggestions/{suggestion.pk}/escalate/", {}, format="json")
+    assert r.status_code == 200
+    suggestion.refresh_from_db()
+    assert suggestion.status == AiSuggestion.Status.ACCEPTED
+    assert suggestion.result_object_type == ""  # escalate never creates a record, unlike accept
+    assert Invoice.objects.count() == before
+
+
+def test_accept_still_refuses_an_anomaly_flag(env):
+    suggestion = AiSuggestion.objects.create(
+        company=env.c, kind=AiSuggestion.Kind.ANOMALY_FLAG, status=AiSuggestion.Status.PENDING,
+        suggested_data={"anomaly_type": "amount_outlier"})
+    r = client(env, env.accountant).post(f"/api/ai-suggestions/{suggestion.pk}/accept/", {}, format="json")
+    # The view wraps accept_suggestion's ValueError (any kind other than document_extraction) as
+    # a DRF ValidationError, which renders as 400, not the BusinessError 422 shape.
+    assert r.status_code == 400
+
+
+def test_anomaly_flags_are_listable_without_the_ai_module_enabled(env):
+    # ai module intentionally left OFF -- anomaly flags must still be visible/reviewable, since
+    # listing/escalating/dismissing one never calls Claude (see AiSuggestionViewSet's comment).
+    AiSuggestion.objects.create(company=env.c, kind=AiSuggestion.Kind.ANOMALY_FLAG,
+                                suggested_data={"anomaly_type": "amount_outlier"})
+    r = client(env, env.accountant).get("/api/ai-suggestions/")
+    assert r.status_code == 200 and r.json()["count"] == 1
+
+
+# --- financial Q&A / commentary chat: tool-use loop, read-only, company-scoped ----------------
+
+def test_chat_tool_loop_calls_trial_balance_and_answers(env, settings, monkeypatch):
+    settings.ANTHROPIC_API_KEY = "sk-test"
+    enable_ai(env)
+    calls = []
+
+    def responder(kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return Resp([Block("tool_use", {"date_from": "2026-01-01", "date_to": "2026-12-31"},
+                               id="t1", name="trial_balance")])
+        return Resp([Block("text", text="The trial balance is balanced.")])
+    mock_claude(monkeypatch, responder)
+
+    thread = AiChatThread.objects.create(company=env.c, created_by=env.accountant)
+    msg = services.chat(env.c, env.accountant, thread=thread, user_message="Is our trial balance balanced?", mode="qa")
+    assert msg.content == "The trial balance is balanced."
+    assert msg.tool_calls == [{"tool": "trial_balance", "input": {"date_from": "2026-01-01", "date_to": "2026-12-31"}}]
+    assert len(calls) == 2
+    assert AiUsageLog.objects.filter(feature="ai_chat").count() == 2
+
+
+def test_chat_tool_dispatch_refuses_a_tool_the_users_role_cant_otherwise_see(env, settings, monkeypatch):
+    settings.ANTHROPIC_API_KEY = "sk-test"
+    enable_ai(env)
+    calls = []
+
+    def responder(kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return Resp([Block("tool_use", {"budget_name": "FY Budget", "date_from": "2026-01-01",
+                                            "date_to": "2026-12-31"}, id="t1", name="budget_vs_actual")])
+        # Second call: the tool_result Claude is shown must be an error, never real budget data.
+        result_content = kwargs["messages"][-1]["content"][0]
+        assert result_content["is_error"] is True
+        assert "Missing permission" in result_content["content"]
+        return Resp([Block("text", text="I don't have access to that.")])
+    mock_claude(monkeypatch, responder)
+
+    # System Administrator (env.admin) holds no ledger/planning .view permission at all --
+    # ADMIN is a standalone bundle, not built on VIEW_ALL.
+    thread = AiChatThread.objects.create(company=env.c, created_by=env.admin)
+    msg = services.chat(env.c, env.admin, thread=thread, user_message="What's our budget variance?", mode="qa")
+    assert msg.content == "I don't have access to that."
+    assert len(calls) == 2
+
+
+def test_chat_general_ledger_tool_never_trusts_an_account_code_from_claude(env, settings, monkeypatch):
+    settings.ANTHROPIC_API_KEY = "sk-test"
+    enable_ai(env)
+    calls = []
+
+    def responder(kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return Resp([Block("tool_use", {"account_code": "NOT-A-REAL-CODE", "date_from": "2026-01-01",
+                                            "date_to": "2026-12-31"}, id="t1", name="general_ledger")])
+        result_content = kwargs["messages"][-1]["content"][0]
+        assert result_content["is_error"] is True
+        return Resp([Block("text", text="I couldn't find that account.")])
+    mock_claude(monkeypatch, responder)
+
+    thread = AiChatThread.objects.create(company=env.c, created_by=env.accountant)
+    services.chat(env.c, env.accountant, thread=thread, user_message="Show me the GL for account XYZ", mode="qa")
+    assert len(calls) == 2
+
+
+def test_commentary_mode_logs_a_distinct_usage_feature(env, settings, monkeypatch):
+    settings.ANTHROPIC_API_KEY = "sk-test"
+    enable_ai(env)
+    mock_claude(monkeypatch, lambda kwargs: Resp([Block("text", text="Revenue grew, driven by...")]))
+    thread = AiChatThread.objects.create(company=env.c, created_by=env.accountant, mode="commentary")
+    services.chat(env.c, env.accountant, thread=thread, user_message="Draft commentary", mode="commentary")
+    assert AiUsageLog.objects.get().feature == "ai_chat_commentary"
+
+
+def test_chat_degrades_cleanly_when_ai_not_configured(env, settings):
+    settings.ANTHROPIC_API_KEY = ""
+    thread = AiChatThread.objects.create(company=env.c, created_by=env.accountant)
+    with pytest.raises(AiNotConfigured):
+        services.chat(env.c, env.accountant, thread=thread, user_message="Hi", mode="qa")
+    assert not AiChatMessage.objects.filter(role=AiChatMessage.Role.ASSISTANT).exists()
+
+
+def test_chat_endpoint_requires_ai_chat_use_permission(env, settings):
+    settings.ANTHROPIC_API_KEY = "sk-test"
+    enable_ai(env)
+    # Clerk holds every .view permission (VIEW_ALL) but ai.chat.use is only granted from
+    # Accountant up.
+    r = client(env, env.clerk).post("/api/ai-chat-threads/send/", {"message": "hi"}, format="json")
+    assert r.status_code == 403
+
+
+def test_chat_thread_list_only_shows_the_requesting_users_own_threads(env):
+    enable_ai(env)
+    AiChatThread.objects.create(company=env.c, created_by=env.accountant, title="mine")
+    AiChatThread.objects.create(company=env.c, created_by=env.senior, title="not mine")
+    r = client(env, env.accountant).get("/api/ai-chat-threads/")
+    assert r.status_code == 200
+    assert r.json()["count"] == 1
+    assert r.json()["results"][0]["title"] == "mine"
+
+
+def test_chat_send_endpoint_creates_a_thread_and_appends_messages(env, settings, monkeypatch):
+    settings.ANTHROPIC_API_KEY = "sk-test"
+    enable_ai(env)
+    mock_claude(monkeypatch, lambda kwargs: Resp([Block("text", text="Answer.")]))
+    r = client(env, env.accountant).post("/api/ai-chat-threads/send/", {"message": "Hi", "mode": "qa"}, format="json")
+    assert r.status_code == 200
+    data = r.json()
+    assert len(data["messages"]) == 2
+    assert data["messages"][0]["role"] == "user" and data["messages"][0]["content"] == "Hi"
+    assert data["messages"][1]["role"] == "assistant" and data["messages"][1]["content"] == "Answer."

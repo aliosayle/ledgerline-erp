@@ -8,14 +8,17 @@ whole app that creates a real ledger/document record, and it's only ever called 
 accept endpoint, gated on `ai.suggestion.review`.
 """
 import base64
+import json
 
 from apps.core import audit
 from apps.ledger.models import Account, CostCenter, JournalLine, Tax
 
+from . import tools as ai_tools
 from .client import AiNotConfigured, call_claude
-from .models import AiSuggestion
+from .models import AiChatMessage, AiSuggestion
 
 HISTORY_LIMIT = 20
+MAX_TOOL_ROUNDS = 6  # hard cap so a confused tool-use loop can't run away on cost/latency
 
 
 def _line_result(line, source, confidence):
@@ -254,3 +257,68 @@ def accept_suggestion(suggestion, user, *, edited_data=None):
     suggestion.save(update_fields=["status", "reviewed_by", "reviewed_at", "result_object_type", "result_object_id"])
     audit.record("ai_accept", suggestion, {"result": f"billing.invoice:{invoice.pk}"})
     return invoice
+
+
+QA_SYSTEM = (
+    "You answer questions about this company's own real financial data by calling the report "
+    "tools available to you -- never state a figure you haven't gotten from a tool call, and "
+    "never guess or estimate one. If a tool call fails (a date, account code, or budget name you "
+    "don't have), say so plainly and ask the user for a narrower or corrected question rather "
+    "than making something up."
+)
+
+COMMENTARY_SYSTEM = (
+    "You write a short, plain-English narrative explaining this company's real financial "
+    "performance, suitable for a board report. Call the report tools available to you to get the "
+    "real numbers first -- never state a figure you haven't gotten from a tool call -- then "
+    "explain what moved and why, in a few short paragraphs."
+)
+
+
+def chat(company, user, *, thread, user_message, mode="qa"):
+    """Runs the tool-use loop for one exchange in a chat thread: Claude may call any of
+    apps.ai.tools.TOOLS, each scoped to `company` and gated on that data's own normal view
+    permission (see apps.ai.tools's module docstring) -- never anything trusted from Claude's own
+    tool-call arguments. Purely read-only end-to-end: nothing here ever writes a ledger/document
+    record, so unlike AiSuggestion there is no review/accept step -- the answer is the feature.
+
+    "commentary" mode (auto-drafted financial narrative) is the exact same loop and tool catalog
+    as "qa", just with a different system prompt and AiUsageLog `feature` value -- there is
+    nothing architecturally different between "answer a question" and "produce a narrative"."""
+    AiChatMessage.objects.create(company=company, created_by=user, thread=thread,
+                                 role=AiChatMessage.Role.USER, content=user_message)
+    system = COMMENTARY_SYSTEM if mode == "commentary" else QA_SYSTEM
+    feature = "ai_chat_commentary" if mode == "commentary" else "ai_chat"
+    tool_specs = [spec for _, spec in ai_tools.TOOLS.values()]
+
+    # Prior turns plus the user message just created above (already the latest by created_at) --
+    # reconstructed as plain text per turn; only *this* turn's tool-use detail is persisted
+    # (AiChatMessage.tool_calls), which keeps thread replay simple and robust across turns.
+    messages = [{"role": "assistant" if m.role == AiChatMessage.Role.ASSISTANT else "user", "content": m.content}
+                for m in thread.messages.order_by("created_at")]
+
+    tool_log = []
+    text = "I wasn't able to finish answering that within the allowed number of steps -- try a narrower question."
+    for _ in range(MAX_TOOL_ROUNDS):
+        resp = call_claude(feature, company, user, system=system, messages=messages, tools=tool_specs)
+        tool_uses = [b for b in resp.content if b.type == "tool_use"]
+        if not tool_uses:
+            text = "".join(b.text for b in resp.content if b.type == "text")
+            break
+        messages.append({"role": "assistant", "content": [
+            {"type": "text", "text": b.text} if b.type == "text" else
+            {"type": "tool_use", "id": b.id, "name": b.name, "input": b.input}
+            for b in resp.content
+        ]})
+        results = []
+        for call in tool_uses:
+            result, err = ai_tools.dispatch(call.name, call.input, company=company, user=user)
+            tool_log.append({"tool": call.name, "input": call.input})
+            results.append({"type": "tool_result", "tool_use_id": call.id,
+                            "content": json.dumps(err or result, default=str), "is_error": bool(err)})
+        messages.append({"role": "user", "content": results})
+
+    msg = AiChatMessage.objects.create(company=company, created_by=user, thread=thread,
+                                       role=AiChatMessage.Role.ASSISTANT, content=text, tool_calls=tool_log)
+    thread.save(update_fields=["updated_at"])
+    return msg

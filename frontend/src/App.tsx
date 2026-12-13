@@ -29,6 +29,7 @@ import TeamActivity from './pages/TeamActivity'
 import GroupReports from './pages/GroupReports'
 import Backups from './pages/Backups'
 import AiReview from './pages/AiReview'
+import AiChat from './pages/AiChat'
 
 function CompanyChooser({ companies, onChoose }: { companies: Company[]; onChoose: (id: number) => void }) {
   const { t } = useLang()
@@ -132,6 +133,7 @@ function Routed() {
         <Route path="/group-reports" element={<GroupReports />} />
         <Route path="/backups" element={<Backups />} />
         <Route path="/ai-review" element={<AiReview />} />
+        <Route path="/ai-chat" element={<AiChat />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
     </Layout>

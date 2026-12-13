@@ -36,7 +36,7 @@ from apps.inventory.views import LandedCostViewSet
 from apps.ledger.period_views import ChecklistView, ImportView, RevaluationView
 from apps.manufacturing.api import (BomViewSet, ManufacturingOrderViewSet, WorkCenterCalendarExceptionViewSet,
                                     WorkCenterViewSet)
-from apps.ai.views import AiSuggestionViewSet, ExtractDocumentView, SuggestCodingView
+from apps.ai.views import AiChatThreadViewSet, AiSuggestionViewSet, ExtractDocumentView, SuggestCodingView
 from apps.messaging.views import OutboundEmailViewSet
 from apps.planning.api import BudgetViewSet, RecurringViewSet
 
@@ -109,6 +109,7 @@ r.register("notifications", NotificationViewSet, basename="notification")
 r.register("push-subscriptions", PushSubscriptionViewSet, basename="push-subscription")
 r.register("outbound-emails", OutboundEmailViewSet, basename="outbound-email")
 r.register("ai-suggestions", AiSuggestionViewSet, basename="ai-suggestion")
+r.register("ai-chat-threads", AiChatThreadViewSet, basename="ai-chat-thread")
 
 auth = [
     path("login/", auth_views.LoginView.as_view()),

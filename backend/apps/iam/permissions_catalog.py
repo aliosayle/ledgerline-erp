@@ -111,7 +111,8 @@ CATALOG = {
     # real record are two separate grants; see apps.ai.services.accept_suggestion.
     "ai.suggestion.view": "View AI suggestions/extractions awaiting review",
     "ai.suggestion.use": "Request an AI suggestion or document extraction",
-    "ai.suggestion.review": "Accept or reject an AI suggestion into the real records",
+    "ai.suggestion.review": "Accept or reject a suggestion, or confirm/dismiss an anomaly flag",
+    "ai.chat.use": "Ask the AI chat about this company's own financial data",
 }
 
 # audit.log.view is deliberately excluded from this auto-generated "every *.view code" bundle --
@@ -133,6 +134,9 @@ ACCOUNTANT = CLERK + [
     # accept_suggestion only ever produces a draft bill, same as billing.bill.create above --
     # not held by CLERK, since document extraction spends the company's own AI quota per call.
     "ai.suggestion.use", "ai.suggestion.review",
+    # Same reasoning: chat spends the company's own AI quota per message, so it sits at
+    # Accountant and up (inherited by Senior/Controller/CFO below), not CLERK.
+    "ai.chat.use",
 ]
 SENIOR = ACCOUNTANT + [
     "ledger.entry.reverse", "partners.partner.manage", "inventory.product.manage", "inventory.stock.adjust",

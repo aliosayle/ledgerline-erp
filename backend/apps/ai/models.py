@@ -15,6 +15,7 @@ class AiSuggestion(CompanyScoped):
 
     class Kind(models.TextChoices):
         DOCUMENT_EXTRACTION = "document_extraction", "Document extraction (bill/receipt)"
+        ANOMALY_FLAG = "anomaly_flag", "Anomaly flag"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending review"
@@ -35,6 +36,41 @@ class AiSuggestion(CompanyScoped):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class AiChatThread(CompanyScoped):
+    """One conversation with the financial Q&A / commentary chat (apps.ai.chat). A personal
+    working conversation -- only `created_by` can see or continue it (see
+    AiChatThreadViewSet.get_queryset) -- though every exchange is still visible company-wide via
+    the audit log for oversight, same as any other user action."""
+
+    class Mode(models.TextChoices):
+        QA = "qa", "Q&A"
+        COMMENTARY = "commentary", "Commentary"
+
+    title = models.CharField(max_length=140, blank=True)
+    mode = models.CharField(max_length=12, choices=Mode.choices, default=Mode.QA)
+
+    class Meta:
+        ordering = ["-updated_at"]
+
+
+class AiChatMessage(CompanyScoped):
+    class Role(models.TextChoices):
+        USER = "user", "User"
+        ASSISTANT = "assistant", "Assistant"
+
+    thread = models.ForeignKey(AiChatThread, on_delete=models.CASCADE, related_name="messages")
+    role = models.CharField(max_length=10, choices=Role.choices)
+    content = models.TextField()
+    # Assistant messages only: which report tools were called and with what (sanitized) input,
+    # for audit -- e.g. [{"tool": "trial_balance", "input": {...}}]. Never includes the raw
+    # tool_result payload (that's the report data itself, already visible wherever the report
+    # screen that reuses the same function shows it) -- just what was *asked for*.
+    tool_calls = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
 
 
 class AiUsageLog(CompanyScoped):
