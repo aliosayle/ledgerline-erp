@@ -35,6 +35,13 @@ TYPES = {
                               lambda o: o.state == "reconciled"),
     "inventory.landedcost": ("inventory.LandedCost", ["inventory.valuation.view"], ["inventory.landed_cost.manage"],
                              lambda o: o.state == "posted"),
+    # Source image/PDF for an AI document-extraction suggestion (apps.ai.views.ExtractDocumentView
+    # creates the Attachment directly, with object_id = the AiSuggestion's pk, rather than through
+    # this viewset's own create() -- the upload is a single all-or-nothing call together with the
+    # extraction itself). Used only so the existing download/evidence-retention machinery here can
+    # be reused for the AI Review screen's image preview.
+    "ai.aisuggestion": ("ai.AiSuggestion", ["ai.suggestion.view"], ["ai.suggestion.review"],
+                       lambda o: o.status != "pending"),
 }
 SIGNATURES = {"pdf": [b"%PDF"], "png": [b"\x89PNG"], "jpg": [b"\xff\xd8\xff"], "jpeg": [b"\xff\xd8\xff"],
               "xlsx": [b"PK\x03\x04"], "docx": [b"PK\x03\x04"], "xls": [b"\xd0\xcf\x11\xe0"], "csv": None, "txt": None}

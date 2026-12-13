@@ -36,6 +36,7 @@ from apps.inventory.views import LandedCostViewSet
 from apps.ledger.period_views import ChecklistView, ImportView, RevaluationView
 from apps.manufacturing.api import (BomViewSet, ManufacturingOrderViewSet, WorkCenterCalendarExceptionViewSet,
                                     WorkCenterViewSet)
+from apps.ai.views import AiSuggestionViewSet, ExtractDocumentView, SuggestCodingView
 from apps.messaging.views import OutboundEmailViewSet
 from apps.planning.api import BudgetViewSet, RecurringViewSet
 
@@ -107,6 +108,7 @@ r.register("team-activity", TeamActivityViewSet, basename="team-activity")
 r.register("notifications", NotificationViewSet, basename="notification")
 r.register("push-subscriptions", PushSubscriptionViewSet, basename="push-subscription")
 r.register("outbound-emails", OutboundEmailViewSet, basename="outbound-email")
+r.register("ai-suggestions", AiSuggestionViewSet, basename="ai-suggestion")
 
 auth = [
     path("login/", auth_views.LoginView.as_view()),
@@ -136,6 +138,8 @@ urlpatterns = [
     path("api/close-checklist/", ChecklistView.as_view()),
     path("api/fx-revaluation/", RevaluationView.as_view()),
     path("api/imports/<slug:kind>/", ImportView.as_view()),
+    path("api/ai/suggest-coding/", SuggestCodingView.as_view()),
+    path("api/ai/extract-document/", ExtractDocumentView.as_view()),
     path("api/", include(r.urls)),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema")),

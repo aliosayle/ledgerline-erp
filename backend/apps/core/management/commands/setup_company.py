@@ -287,7 +287,10 @@ def setup(company, vat, year, egypt=None):
     # provisioning wizard, via DEFAULT_MODULES_BY_TYPE) call set_modules() again afterward to
     # restrict it. Without this, a company created here would have zero CompanyModule rows and
     # get PermissionDenied from every module-gated ViewSet (apps.iam.access.ErpPermission).
+    # "ai" is the one deliberate exception -- see its comment in MODULE_REGISTRY: it sends
+    # company data to a third party, so even this bootstrap must leave it off; a Controller/CFO
+    # enables it explicitly afterward via POST /companies/{id}/modules/.
     from apps.core.modules import MODULE_REGISTRY
     from apps.core.services import set_modules
-    set_modules(company, list(MODULE_REGISTRY))
+    set_modules(company, [m for m in MODULE_REGISTRY if m != "ai"])
     return acc, J, taxes

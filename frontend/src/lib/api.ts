@@ -128,6 +128,17 @@ export async function downloadAuthed(path: string, filename: string) {
   URL.revokeObjectURL(a.href)
 }
 
+/** Authenticated file fetch for inline display (e.g. <img src={url}>) rather than a save-to-disk
+ * download -- caller must URL.revokeObjectURL(url) once done with it (e.g. on unmount). */
+export async function fetchBlobUrl(path: string): Promise<string> {
+  const doFetch = () => fetch(`/api${path}`, { headers: { ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...(session.company() ? { 'X-Company': session.company()! } : {}) } })
+  let r = await doFetch()
+  if (r.status === 401 && session.hasRefresh() && await refresh()) r = await doFetch()
+  if (r.status === 401) onUnauthorized()
+  if (!r.ok) throw new ApiError(r.status, null)
+  return URL.createObjectURL(await r.blob())
+}
+
 /** POST a JSON body and download the response as a file (used for server-generated exports, e.g. Excel). */
 export async function postDownload(path: string, filename: string, body: any) {
   const doFetch = () => fetch(`/api${path}`, {

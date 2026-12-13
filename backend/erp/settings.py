@@ -88,6 +88,7 @@ INSTALLED_APPS = [
     "apps.banking",
     "apps.planning",
     "apps.manufacturing",
+    "apps.ai",
 ]
 
 MIDDLEWARE = [
@@ -238,6 +239,14 @@ ERP_PASSWORD_MAX_AGE_DAYS = int(env("ERP_PASSWORD_MAX_AGE_DAYS", "90"))
 WEBPUSH_PUBLIC_KEY = env("ERP_WEBPUSH_PUBLIC_KEY", "")
 WEBPUSH_PRIVATE_KEY = env("ERP_WEBPUSH_PRIVATE_KEY", "")
 WEBPUSH_CONTACT_EMAIL = env("ERP_WEBPUSH_CONTACT_EMAIL", "admin@example.com")
+
+# --- AI features (apps.ai: document capture, coding suggestions) -----------
+# Empty by default -- apps.ai.client.call_claude refuses with AiNotConfigured until a key is
+# set here. Even with a key set, a given company must still separately opt in via its own "ai"
+# CompanyModule (off by default -- see apps.core.modules.MODULE_REGISTRY) before any of its data
+# is ever sent to Anthropic's API.
+ANTHROPIC_API_KEY = env("ERP_ANTHROPIC_API_KEY", "")
+AI_MODEL = env("ERP_AI_MODEL", "claude-sonnet-5-5")
 
 # --- Outbound email (invoice/statement sending, item: email sending) -------
 # Console backend in dev/test (prints to stdout, nothing to configure); SMTP in prod. Actual

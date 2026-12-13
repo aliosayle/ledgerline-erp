@@ -22,9 +22,12 @@ def test_setup_enables_every_module_by_default(env):
     """env fixture's setup() call (conftest.py) must provision a CompanyModule row, enabled, for
     every registered module -- otherwise every module-gated endpoint would 403 for every test
     fixture company and the standalone setup_company CLI command, which never calls set_modules()
-    itself."""
+    itself. "ai" is the one deliberate exception: it sends company data to a third party, so even
+    this bootstrap leaves it off (see apps.core.modules.MODULE_REGISTRY and
+    apps.core.management.commands.setup_company.setup) -- a Controller/CFO must opt in explicitly."""
     codes = {m.module_code: m.enabled for m in CompanyModule.objects.filter(company=env.c)}
-    assert codes == {c: True for c in MODULE_REGISTRY}
+    assert codes == {c: True for c in MODULE_REGISTRY if c != "ai"}
+    assert "ai" not in codes
 
 
 def test_sales_order_list_blocked_when_sales_disabled(env, api):

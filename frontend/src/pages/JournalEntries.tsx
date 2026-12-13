@@ -68,6 +68,12 @@ export function EntryEditor({ entry, onClose, onChanged }: { entry: any; onClose
   const totC = lines.reduce((s, l) => s + num(l.credit), 0)
   const diff = Math.round((totD - totC) * 10000) / 10000
   const setLine = (i: number, k: keyof Line, v: any) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, [k]: v, ...(k === 'debit' && v ? { credit: '' } : {}), ...(k === 'credit' && v ? { debit: '' } : {}) } : l))
+  const suggest = async (i: number) => {
+    const l = lines[i]
+    if (!l.description.trim()) return
+    const r = await run(() => post('/ai/suggest-coding/', { description: l.description, partner_id: l.partner }))
+    if (r?.account_id) setLines((ls) => ls.map((x, j) => j === i ? { ...x, account: r.account_id, cost_center: r.cost_center_id ?? x.cost_center } : x))
+  }
   const foreign = h.currency && h.currency !== company?.base_currency
 
   const body = () => ({ ...h, rate: foreign && h.rate ? h.rate : undefined, lines: lines.filter((l) => l.account && (num(l.debit) || num(l.credit))).map((l) => ({ ...l, debit: l.debit || '0', credit: l.credit || '0' })) })
@@ -123,7 +129,8 @@ export function EntryEditor({ entry, onClose, onChanged }: { entry: any; onClose
                 <tr key={i}>
                   <td><AccountSelect value={l.account} onChange={(v) => setLine(i, 'account', v)} disabled={!editable} /></td>
                   <td>{(a?.reconcilable || l.partner) ? <PartnerSelect value={l.partner} onChange={(v) => setLine(i, 'partner', v)} disabled={!editable} allowEmpty /> : <span className="muted">—</span>}</td>
-                  <td><input value={l.description} onChange={(ev) => setLine(i, 'description', ev.target.value)} disabled={!editable} /></td>
+                  <td><div className="row"><input value={l.description} onChange={(ev) => setLine(i, 'description', ev.target.value)} disabled={!editable} />
+                    {editable && can('ai.suggestion.use') && <button type="button" className="sm" disabled={busy || !l.description.trim()} title={t('Suggest account from this description', 'اقترح حسابًا من هذا الوصف')} onClick={() => suggest(i)}>✨</button>}</div></td>
                   <td><CostCenterSelect value={l.cost_center} onChange={(v) => setLine(i, 'cost_center', v)} disabled={!editable} /></td>
                   <td><ProjectSelect value={l.project} onChange={(v) => setLine(i, 'project', v)} disabled={!editable} /></td>
                   <td><SectorSelect value={l.sector} onChange={(v) => setLine(i, 'sector', v)} disabled={!editable} /></td>

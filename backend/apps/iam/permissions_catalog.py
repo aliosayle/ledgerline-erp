@@ -107,6 +107,11 @@ CATALOG = {
     "approvals.request.view": "View approval requests",
     "approvals.request.decide": "Approve or reject requests (within limit)",
     "approvals.rule.manage": "Configure approval rules",
+    # AI features (apps.ai) -- split so asking the AI for help and letting its output become a
+    # real record are two separate grants; see apps.ai.services.accept_suggestion.
+    "ai.suggestion.view": "View AI suggestions/extractions awaiting review",
+    "ai.suggestion.use": "Request an AI suggestion or document extraction",
+    "ai.suggestion.review": "Accept or reject an AI suggestion into the real records",
 }
 
 # audit.log.view is deliberately excluded from this auto-generated "every *.view code" bundle --
@@ -125,6 +130,9 @@ ACCOUNTANT = CLERK + [
     "sales.order.confirm", "purchasing.order.confirm", "inventory.stock.move", "approvals.request.decide",
     "billing.cheque.manage", "banking.statement.manage", "einvoice.document.submit", "manufacturing.order.manage",
     "billing.invoice.email", "billing.bill.email", "partners.statement.email",
+    # accept_suggestion only ever produces a draft bill, same as billing.bill.create above --
+    # not held by CLERK, since document extraction spends the company's own AI quota per call.
+    "ai.suggestion.use", "ai.suggestion.review",
 ]
 SENIOR = ACCOUNTANT + [
     "ledger.entry.reverse", "partners.partner.manage", "inventory.product.manage", "inventory.stock.adjust",

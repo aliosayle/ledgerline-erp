@@ -15,6 +15,11 @@ MODULE_REGISTRY = {
     "banking": "Bank statements and reconciliation",
     "einvoice": "Egyptian Tax Authority e-invoicing",
     "planning": "Budgets and recurring entries",
+    # Deliberately absent from every DEFAULT_MODULES_BY_TYPE list below -- this is the one module
+    # that sends company data to a third party (the Anthropic API), so it's opt-in only: a
+    # Controller/CFO enables it explicitly via POST /companies/{id}/modules/, same endpoint as
+    # any other module. See apps.ai.client.call_claude.
+    "ai": "AI-assisted document capture and coding suggestions (sends data to Anthropic's API)",
 }
 
 CORE_MODULES = ["ledger", "billing", "partners", "inventory", "banking", "einvoice", "planning"]

@@ -22,6 +22,7 @@ const MODULE_BY_PATH: Record<string, string> = {
   '/recurring': 'planning', '/company-provisioning': 'core', '/company-approvals': 'core',
   '/company-deactivations': 'core', '/team-activity': 'iam',
   '/group-reports': 'ledger',
+  '/ai-review': 'ai',
 }
 const NAV: [string, string, Item[]][] = [
   ['Overview', 'نظرة عامة', [
@@ -72,6 +73,9 @@ const NAV: [string, string, Item[]][] = [
     { to: '/assets', label: 'Fixed Assets', label_ar: 'الأصول الثابتة', ico: '▦', perm: 'assets.asset.view' },
     { to: '/leases', label: 'Leases', label_ar: 'عقود الإيجار', ico: '⌾', perm: 'assets.lease.view' },
     { to: '/eta', label: 'E-Invoicing (ETA)', label_ar: 'الفاتورة الإلكترونية (مصلحة الضرائب)', ico: '⎙', perm: 'einvoice.document.view' },
+  ]],
+  ['AI', 'الذكاء الاصطناعي', [
+    { to: '/ai-review', label: 'AI Review', label_ar: 'مراجعة الذكاء الاصطناعي', ico: '✨', perm: 'ai.suggestion.view' },
   ]],
   ['Administration', 'الإدارة', [
     { to: '/settings', label: 'Accounting Setup', label_ar: 'إعدادات الحسابات', ico: '⚙', perm: ['ledger.account.manage', 'ledger.tax.manage', 'core.company.manage'] },

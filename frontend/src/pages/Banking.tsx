@@ -65,11 +65,15 @@ function StatementView({ id, onClose }: { id: number; onClose: () => void }) {
   const [line, setLine] = useState<any>(null)
   const [mode, setMode] = useState<'match' | 'entry' | null>(null)
   const [entry, setEntry] = useState<any>({ account: null, partner: null, description: '' })
-  const { run } = useAction()
+  const { run, busy } = useAction()
   const edit = can('banking.statement.manage') && st?.state === 'open'
   const openMatch = async (l: any) => { setLine(l); setMode('match'); setCands(await get(`/bank-statements/${id}/candidates/`)) }
   const doMatch = async (jl: number) => { const r = await run(() => post(`/bank-statements/${id}/match/`, { line: line.id, journal_line: jl }), t('Matched', 'تمت المطابقة')); if (r) { setData(r); setMode(null) } }
   const doEntry = async () => { const r = await run(() => post(`/bank-statements/${id}/create-entry/`, { line: line.id, ...entry }), t('Entry posted and matched', 'تم ترحيل القيد ومطابقته')); if (r) { setData(r); setMode(null) } }
+  const suggestEntryAccount = async () => {
+    const r = await run(() => post('/ai/suggest-coding/', { description: entry.description, partner_id: entry.partner }))
+    if (r?.account_id) setEntry((e: any) => ({ ...e, account: r.account_id }))
+  }
   if (!st) return null
   return (
     <Modal wide title={t(`${st.journal_code} statement ${fmtDate(st.date_from)} – ${fmtDate(st.date_to)}`, `كشف ${st.journal_code} ${fmtDate(st.date_from)} – ${fmtDate(st.date_to)}`)} onClose={onClose}
@@ -89,7 +93,10 @@ function StatementView({ id, onClose }: { id: number; onClose: () => void }) {
       </Modal>}
       {mode === 'entry' && <Modal title={t('Post entry for statement line', 'ترحيل قيد لسطر الكشف')} onClose={() => setMode(null)} footer={<button className="primary" disabled={!entry.account} onClick={doEntry}>{t('Post & match', 'ترحيل ومطابقة')}</button>}>
         <div className="muted">{fmtDate(line.date)} · {line.description} · <b>{money(line.amount)}</b></div>
-        <Field label={t('Counter account', 'الحساب المقابل')} hint={t('e.g. Bank charges, Interest income, or a receivable/payable for direct debits', 'مثل المصاريف البنكية، إيرادات الفوائد، أو ذمة مدينة/دائنة للخصم المباشر')}><AccountSelect value={entry.account} onChange={(v) => setEntry({ ...entry, account: v })} /></Field>
+        <Field label={t('Counter account', 'الحساب المقابل')} hint={t('e.g. Bank charges, Interest income, or a receivable/payable for direct debits', 'مثل المصاريف البنكية، إيرادات الفوائد، أو ذمة مدينة/دائنة للخصم المباشر')}>
+          <div className="row"><AccountSelect value={entry.account} onChange={(v) => setEntry({ ...entry, account: v })} />
+            {can('ai.suggestion.use') && <button type="button" className="sm" disabled={busy || !entry.description?.trim()} title={t('Suggest account from this description', 'اقترح حسابًا من هذا الوصف')} onClick={suggestEntryAccount}>✨</button>}</div>
+        </Field>
         <Field label={t('Partner (only for receivable/payable)', 'الطرف (فقط للذمم المدينة/الدائنة)')}><PartnerSelect allowEmpty value={entry.partner} onChange={(v) => setEntry({ ...entry, partner: v })} /></Field>
         <Field label={t('Description', 'الوصف')}><input value={entry.description} onChange={(e) => setEntry({ ...entry, description: e.target.value })} /></Field>
       </Modal>}
