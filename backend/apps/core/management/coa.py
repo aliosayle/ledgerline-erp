@@ -41,6 +41,18 @@ CHART = [
                 ("110302", "Inventory — Raw Materials", "مخزون الخامات", "inventory", C),
                 ("110303", "Goods in Transit", "بضاعة بالطريق", "inventory"),
                 ("110304", "Work in Progress", "إنتاج تحت التشغيل", "wip", C),
+                # FC screen-review item #2 (2026-12-13): a separate stage for an intermediate
+                # product consumed by a later manufacturing order, distinct from 110301 (ready to
+                # sell) and 110304 (still mid-production in one order). Assign a "Semi-Finished
+                # Goods" product category to this account (see setup_company.py) -- no other
+                # wiring needed, since inventory/manufacturing already resolve the GL account
+                # purely from the product's own category.
+                ("110305", "Inventory — Semi-Finished Goods", "مخزون منتج نصف مصنع", "inventory", C),
+                # FC screen-review item #1 (2026-12-13): our own stock physically held at a
+                # partner's premises on consignment-out (see inventory.models.Warehouse,
+                # inventory.services.transfer) -- separated here from 110301 so it no longer looks
+                # like ordinary on-hand stock on the balance sheet.
+                ("110306", "Inventory — Held on Consignment (Out)", "مخزون لدى الغير بالأمانة", "inventory", C),
             ]),
             ("1104", "Prepayments and Tax Assets", "مصروفات مدفوعة مقدماً وأرصدة ضريبية", "group", [
                 ("110401", "Prepaid Expenses", "مصروفات مدفوعة مقدماً", "prepayment"),
@@ -266,5 +278,5 @@ DEFAULT_ACCOUNTS = {
     "cheque_bounce_fee_account": "520306", "vat_input_unmatched_account": "110405",
     "salaries_expense_account": "520101", "social_insurance_expense_account": "520103",
     "social_insurance_payable_account": "210203", "payroll_tax_payable_account": "210305",
-    "accrued_salaries_account": "210201",
+    "accrued_salaries_account": "210201", "consignment_out_account": "110306",
 }

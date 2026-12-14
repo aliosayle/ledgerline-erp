@@ -276,6 +276,17 @@ def setup(company, vat, year, egypt=None):
     ProductCategory.objects.get_or_create(company=company, name="Finished Goods", defaults=dict(
         cost_method="average", inventory_account=acc["110301"], cogs_account=acc["510101"],
         income_account=acc["410101"], expense_account=acc["520301"]))
+    # FC screen-review item #2 (2026-12-13): an intermediate production stage, distinct from both
+    # Raw Materials and Finished Goods -- e.g. a sub-assembly produced by one manufacturing order
+    # and consumed as a component by another. No extra wiring needed beyond the account itself:
+    # apps.manufacturing.services.produce() already posts finished output via
+    # stock.receive(mo.product, ...), which resolves the GL account purely from
+    # mo.product.category.inventory_account, and apps.manufacturing.models.BomComponent.product
+    # already allows referencing a product that itself has its own BOM -- assign a product to this
+    # category and nested/multi-stage BOMs work exactly like any other manufactured item.
+    ProductCategory.objects.get_or_create(company=company, name="Semi-Finished Goods", defaults=dict(
+        cost_method="average", inventory_account=acc["110305"], cogs_account=acc["510101"],
+        income_account=acc["410101"], expense_account=acc["520301"]))
     ProductCategory.objects.get_or_create(company=company, name="Services", defaults=dict(
         cost_method="average", income_account=acc["410102"], expense_account=acc["520303"]))
     from apps.assets.services import ensure_default_categories, ensure_default_lease_category

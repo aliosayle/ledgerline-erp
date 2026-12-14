@@ -70,6 +70,12 @@ ACCOUNT_TYPES = {
 # both correct and sufficient.
 ACCOUNT_TYPE_CHOICES = [(k, k.replace("_", " ").title()) for k in ACCOUNT_TYPES]
 PL_CLASSES = {AccountClass.INCOME, AccountClass.EXPENSE}
+# FC screen-review item #4 (2026-12-13): apps.core.management.coa's own module docstring already
+# documents "Standard 4-level chart of accounts (1=class, 2=group, 3=sub-group, 4=postable ledger
+# account)" -- every seeded code already fits this (codes are 1, 2, 4 or 6 digits), but nothing
+# enforced it, so a 5th or 6th level could silently be created, undermining max_level-based report
+# grouping (apps.ledger.reports) that assumes this depth. See Account.clean() below.
+MAX_ACCOUNT_LEVEL = 4
 
 
 @audited
@@ -141,6 +147,9 @@ class Account(CompanyScoped):
                 errors["account_class"] = "Account class must match its parent's class."
             elif not self.code.startswith(p.code) or self.code == p.code:
                 errors["code"] = f"Code must start with the parent code '{p.code}' and be longer."
+            elif p.level + 1 > MAX_ACCOUNT_LEVEL:
+                errors["parent"] = (f"Chart of accounts is limited to {MAX_ACCOUNT_LEVEL} levels "
+                                    "(1=class, 2=group, 3=sub-group, 4=postable account).")
             # cycle check
             node, seen = p, set()
             while node is not None:
@@ -442,6 +451,13 @@ class ClosedPeriodPostingRequest(CompanyScoped):
     consumed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
                                     related_name="+")
     consumed_at = models.DateTimeField(null=True, blank=True)
+    # FC screen-review item #6 (2026-12-13): which JournalEntry this override actually authorised,
+    # so reports.post_close_entries() can list real post-close postings instead of only the
+    # override requests themselves. Set by services.check_posting_date() at the same moment as
+    # consumed_by/consumed_at, above. Nullable/SET_NULL: older rows predate this field, and a
+    # deleted-but-unlikely entry must not block deleting the request.
+    entry = models.ForeignKey("JournalEntry", null=True, blank=True, on_delete=models.SET_NULL,
+                              related_name="closed_period_override")
 
     class Meta:
         ordering = ["-id"]
@@ -477,6 +493,11 @@ class AccountingSettings(models.Model):
     production_scrap_account = models.ForeignKey(Account, null=True, on_delete=models.PROTECT, related_name="+")
     subcontracting_clearing_account = models.ForeignKey(Account, null=True, on_delete=models.PROTECT,
                                                          related_name="+")
+    # FC screen-review item #1 (2026-12-13): where inventory.services.transfer() reclasses our own
+    # stock's value when it crosses into/out of a consignment-out warehouse (a partner's premises,
+    # goods we still own) -- see transfer()'s docstring for why this needs separating from the
+    # product's normal inventory account.
+    consignment_out_account = models.ForeignKey(Account, null=True, on_delete=models.PROTECT, related_name="+")
     # Item #11 -- a vendor bill's input VAT is parked here at posting time (instead of the real
     # input-VAT account) until a Controller signs off on the matching ETA e-invoice; see
     # billing.services.post_invoice and einvoice.services.signoff_match.

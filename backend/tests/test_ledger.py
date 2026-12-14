@@ -8,7 +8,7 @@ from apps.core.exceptions import BusinessError
 from apps.core.models import AuditLog
 from apps.ledger import reports
 from apps.ledger import services as gl
-from apps.ledger.models import FiscalPeriod, JournalEntry, JournalLine, PeriodState
+from apps.ledger.models import Account, FiscalPeriod, JournalEntry, JournalLine, PeriodState
 
 from .conftest import D
 
@@ -48,6 +48,60 @@ def test_group_account_and_control_account_rejected(env):
     assert "control account" in str(ex.value.details)
 
 
+# FC screen-review item #4 (2026-12-13): coa.py's own module docstring already documents a
+# 4-level chart of accounts -- Account.clean() now enforces it.
+def test_account_depth_capped_at_four_levels(api, env):
+    level3 = Account.objects.get(company=env.c, code="1103")  # Inventories sub-group, level 3
+    assert level3.level == 3
+    # A 5th-level account needs a level-4 GROUP parent to get past the pre-existing "parent must
+    # be a group (non-postable)" check first -- none exist in the real seed (every level-4 account
+    # is a postable leaf), so this test builds one to reach the depth check itself.
+    deep_group = Account.objects.create(company=env.c, code="110399", name="Extra group",
+                                        account_class=level3.account_class, account_type="group",
+                                        parent=level3)
+    assert deep_group.level == 4
+    r = api(env.cfo).post("/api/accounts/",
+                          {"code": "11039901", "name": "Too deep", "parent": deep_group.pk,
+                           "account_class": deep_group.account_class, "account_type": "current_asset"},
+                          format="json")
+    assert r.status_code == 400
+    assert "4 levels" in str(r.data)
+
+
+# FC screen-review items #3/#6 (2026-12-13): dedicated related-party accounts now require a
+# partner on every line, and the balance can be broken out per related company.
+def test_intercompany_account_requires_a_partner(env):
+    with pytest.raises(BusinessError) as ex:
+        gl.post_entry(entry(env, "110207", "110110", 100), env.cfo)
+    assert "related-company partner is required" in str(ex.value.details)
+
+
+def test_intercompany_pl_accounts_do_not_require_a_partner(env):
+    # 410105/510104 etc. are intercompany P&L accounts too (is_intercompany=True), but an ordinary
+    # invoice's revenue/COGS line never carries a partner by design -- see consolidation.py's
+    # docstring. Only current_asset/current_liability IC accounts require one.
+    acc = Account.objects.get(company=env.c, code="410105")
+    assert acc.is_intercompany and acc.account_type == "revenue"
+    e = gl.post_entry(entry(env, "110110", "410105", 50), env.cfo)
+    assert e.state == "posted"
+
+
+def test_related_party_balances_report_groups_by_partner(env):
+    gl.post_entry(entry(env, "110207", "110110", 100, partner=env.customer), env.cfo)
+    e2 = gl.create_entry(env.c, env.J["GEN"], env.d(3, 15), [
+        gl.LineSpec(account=env.A["110110"], debit=D(40)),
+        gl.LineSpec(account=env.A["210106"], credit=D(40), partner=env.vendor),
+    ], user=env.cfo)
+    gl.post_entry(e2, env.cfo)
+
+    data = reports.related_party_balances(env.c, env.d(3, 31))
+    by_account = {r["account"]: r for r in data["rows"]}
+    assert by_account["110207"]["partner"] == env.customer.name
+    assert D(by_account["110207"]["balance"]) == D(100)
+    assert by_account["210106"]["partner"] == env.vendor.name
+    assert D(by_account["210106"]["balance"]) == D(-40)
+
+
 def test_closed_and_locked_periods(env):
     p = FiscalPeriod.objects.get(company=env.c, start_date=env.d(2, 1))
     gl.set_period_state(FiscalPeriod.objects.get(company=env.c, start_date=env.d(1, 1)), PeriodState.CLOSED,
@@ -85,6 +139,32 @@ def test_closed_and_locked_periods(env):
         gl.post_entry(entry(env, "520201", "110110", 10, on=env.d(2, 11)), env.cfo)
     with pytest.raises(BusinessError, match="cannot be reopened"):
         gl.set_period_state(p, PeriodState.OPEN, env.cfo)
+
+
+# FC screen-review item #6 (2026-12-13): the ClosedPeriodPostingRequest this override consumed
+# now links to the entry it actually authorised, so a controller can see real post-close postings.
+def test_post_close_entries_report_links_the_consumed_override_to_its_entry(env):
+    p = FiscalPeriod.objects.get(company=env.c, start_date=env.d(2, 1))
+    gl.set_period_state(FiscalPeriod.objects.get(company=env.c, start_date=env.d(1, 1)), PeriodState.CLOSED,
+                        env.controller)
+    gl.set_period_state(p, PeriodState.CLOSED, env.controller)
+    from apps.approvals.models import ApprovalRequest
+    from apps.approvals.services import decide
+
+    req = gl.request_closed_period_posting(p, env.controller, reason="late vendor bill")
+    approval = ApprovalRequest.objects.get(document_id=req.pk, document_type="closed_period_posting")
+    decide(approval, env.cfo, True)
+    e = gl.post_entry(entry(env, "520201", "110110", 10, on=env.d(2, 10)), env.controller)
+
+    req.refresh_from_db()
+    assert req.entry_id == e.pk
+
+    data = reports.post_close_entries(env.c, env.d(2, 1), env.d(2, 28))
+    row = next(r for r in data["rows"] if r["entry_id"] == e.pk)
+    assert row["period"] == p.name
+    assert row["reason"] == "late vendor bill"
+    assert row["posted_by"] == (env.controller.get_full_name() or env.controller.username)
+    assert D(row["amount"]) == D(10)
 
 
 def test_company_lock_date(env):

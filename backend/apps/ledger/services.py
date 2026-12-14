@@ -120,7 +120,7 @@ def find_period(company, on_date) -> FiscalPeriod:
     return period
 
 
-def check_posting_date(company, on_date, user, *, closing=False) -> FiscalPeriod:
+def check_posting_date(company, on_date, user, *, closing=False, entry=None) -> FiscalPeriod:
     if company.lock_date and on_date <= company.lock_date:
         raise BusinessError(f"Books are locked up to {company.lock_date}.", "lock_date")
     period = find_period(company, on_date)
@@ -146,7 +146,10 @@ def check_posting_date(company, on_date, user, *, closing=False) -> FiscalPeriod
         override.state = "done"
         override.consumed_by = user
         override.consumed_at = timezone.now()
-        override.save(update_fields=["state", "consumed_by", "consumed_at"])
+        # FC screen-review item #6 (2026-12-13): record which entry this override actually
+        # authorised, so reports.post_close_entries() can list real postings, not just requests.
+        override.entry = entry
+        override.save(update_fields=["state", "consumed_by", "consumed_at", "entry"])
         audit.record("consume_closed_period_posting", override, {"period": period.pk}, company_id=company.pk)
     # Item #36 -- future-dated document control, opt-in per company (default "allow" leaves prior
     # behaviour untouched). Checked after the existing lock/period rules so those take precedence.
@@ -447,6 +450,17 @@ def post_entry(entry, user, *, allow_control=False, closing=False) -> JournalEnt
                 errors.append(f"{tag}: '{acc.name}' is a control account; use invoices/payments/stock operations.")
         if acc.reconcilable and not ln.partner_id:
             errors.append(f"{tag}: a customer/vendor is required on receivable/payable accounts.")
+        # FC screen-review item #3 (2026-12-13): without a partner tag, 110207/210106 balances
+        # can never be broken out per related company -- see reports.related_party_balances(),
+        # which reuses the same partner filter general_ledger() already applies generically.
+        # Scoped to current_asset/current_liability (mirrors consolidation.BS_IC_TYPES) -- NOT
+        # every is_intercompany account: 410105/510104/420106/530106 are intercompany P&L
+        # accounts whose line, on an ordinary invoice, never carries a partner by design (see
+        # consolidation.py's docstring, mechanism 1 vs. 2), and 120401/120402/310301 are the
+        # investment/NCI accounts consolidation.py deliberately excludes from this tradeable-
+        # balance reasoning entirely.
+        if acc.is_intercompany and acc.account_type in ("current_asset", "current_liability") and not ln.partner_id:
+            errors.append(f"{tag}: a related-company partner is required on intercompany accounts.")
         if acc.requires_cost_center and not ln.cost_center_id:
             errors.append(f"{tag}: a cost center is required for this account.")
         if acc.currency_id and acc.currency_id != entry.currency_id:
@@ -464,7 +478,7 @@ def post_entry(entry, user, *, allow_control=False, closing=False) -> JournalEnt
         raise BusinessError("The entry cannot be posted.", "invalid_entry", {"errors": errors})
     check_imprest(entry, lines, user)
 
-    period = check_posting_date(company, entry.date, user, closing=closing)
+    period = check_posting_date(company, entry.date, user, closing=closing, entry=entry)
     fy = period.fiscal_year
     entry.number = Sequence.next_number(company, f"journal:{entry.journal.code}", fy.start_date.year,
                                         entry.journal.code)

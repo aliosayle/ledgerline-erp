@@ -12,6 +12,7 @@ const REPORTS: [string, string, string][] = [
   ['vat-return', 'VAT Return', 'إقرار ضريبة القيمة المضافة'], ['withholding', 'WHT Form 41', 'نموذج 41 ضريبة الخصم والإضافة'], ['withholding-customers', 'WHT by Customers', 'ضريبة الخصم والإضافة بحسب العملاء'],
   ['subledger-reconciliation', 'Reconciliation', 'التسوية'], ['inventory-valuation', 'Inventory Valuation', 'تقييم المخزون'],
   ['liquidity', 'Liquidity', 'السيولة'], ['ecl-receivables', 'ECL Receivables', 'مخصص خسائر العملاء المتوقعة'], ['petty-cash', 'Petty Cash', 'المصروفات النثرية'],
+  ['related-parties', 'Related Parties', 'الأطراف ذات العلاقة'], ['post-close-entries', 'Post-Close Entries', 'قيود بعد الإقفال'],
 ]
 
 export default function Reports() {
@@ -20,7 +21,7 @@ export default function Reports() {
   const r = sp.get('r') || 'trial-balance'
   const set = (k: string, v: string) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); setSp(n) }
   const p = { date_from: sp.get('date_from') || yearStart(), date_to: sp.get('date_to') || today(), as_of: sp.get('as_of') || today(), level: sp.get('level') || '', account: sp.get('account') || '', horizon_days: sp.get('horizon_days') || '30' }
-  const pointInTime = ['balance-sheet', 'ar-aging', 'ap-aging', 'subledger-reconciliation', 'liquidity', 'ecl-receivables', 'petty-cash'].includes(r)
+  const pointInTime = ['balance-sheet', 'ar-aging', 'ap-aging', 'subledger-reconciliation', 'liquidity', 'ecl-receivables', 'petty-cash', 'related-parties'].includes(r)
   const query: any = pointInTime ? { as_of: p.as_of } : { date_from: p.date_from, date_to: p.date_to }
   if (['trial-balance', 'balance-sheet', 'income-statement'].includes(r) && p.level) query.level = p.level
   if (r === 'general-ledger') query.account = p.account
@@ -245,6 +246,24 @@ function Report({ r, d, onDrill }: { r: string; d: any; onDrill: (id: number) =>
         <tbody>{d.rows.map((x: any) => <tr key={x.partner_id}><td>{x.code} {x.partner}</td>{buckets.map((b) => <td key={b} className="num">{num(x.buckets[b].provision) ? M(x.buckets[b].provision) : '—'}</td>)}<td className="num">{M(x.total_balance)}</td><td className="num"><b>{M(x.total_provision)}</b></td></tr>)}</tbody>
         <tfoot><tr><td>{t('Total', 'الإجمالي')}</td>{buckets.map((b) => <td key={b} />)}<td className="num">{M(d.total_balance)}</td><td className="num">{M(d.total_provision)}</td></tr></tfoot></table>
       <p className="muted">{t('Provision = each AR aging bucket × its ECL rate (Settings → Default accounts). Rates default to 0%, so an all-zero provision means no rates have been set yet.', 'المخصص = كل فئة عمرية لذمم العملاء × نسبة الخسائر المتوقعة الخاصة بها (الإعدادات ← الحسابات الافتراضية). النسب الافتراضية 0٪، فمخصص صفري بالكامل يعني أن النسب لم تُحدد بعد.')}</p>
+    </>
+  }
+  if (r === 'related-parties') {
+    const cols = ['account', 'account_name', 'partner', 'balance'].map((k) => ({ key: k, title: label(k) }))
+    return <>
+      <div className="row" style={{ marginBottom: 10 }}><span className="muted">{t(`Due from/to related companies as of ${fmtDate(d.as_of)}`, `مستحق من/إلى شركات ذات علاقة كما في ${fmtDate(d.as_of)}`)}</span><span style={{ flex: 1 }} /><Export name="related-parties" rows={d.rows} cols={cols} /></div>
+      <table className="data"><thead><tr><th>{t('Account', 'الحساب')}</th><th>{t('Related company', 'الشركة ذات العلاقة')}</th><th className="num">{t('Balance', 'الرصيد')}</th></tr></thead>
+        <tbody>{d.rows.map((x: any, i: number) => <tr key={i}><td className="mono">{x.account} {x.account_name}</td><td>{x.partner}</td><td className="num">{M(x.balance)}</td></tr>)}</tbody></table>
+      {!d.rows.length && <p className="muted">{t('No related-party balances found. Postings to these accounts need a related-company partner on the line to show up here.', 'لا توجد أرصدة أطراف ذات علاقة. يجب تحديد الشركة ذات العلاقة على السطر حتى تظهر هنا.')}</p>}
+    </>
+  }
+  if (r === 'post-close-entries') {
+    const cols = ['period', 'entry_number', 'entry_date', 'narration', 'amount', 'reason', 'requested_by', 'posted_by'].map((k) => ({ key: k, title: label(k) }))
+    return <>
+      <div className="row" style={{ marginBottom: 10 }}><span className="muted">{t('Entries posted into a period after it was closed, requiring an approved posting-override request.', 'قيود رُحّلت إلى فترة بعد إقفالها، بموجب طلب تجاوز معتمد.')}</span><span style={{ flex: 1 }} /><Export name="post-close-entries" rows={d.rows} cols={cols} /></div>
+      <table className="data"><thead><tr><th>{t('Period', 'الفترة')}</th><th>{t('Entry', 'القيد')}</th><th>{t('Date', 'التاريخ')}</th><th>{t('Narration', 'البيان')}</th><th className="num">{t('Amount', 'المبلغ')}</th><th>{t('Reason', 'السبب')}</th><th>{t('Requested by', 'طلب بواسطة')}</th><th>{t('Posted by', 'رحّل بواسطة')}</th></tr></thead>
+        <tbody>{d.rows.map((x: any) => <tr key={x.entry_id}><td>{x.period}</td><td className="mono">{x.entry_number}</td><td>{fmtDate(x.entry_date)}</td><td>{x.narration}</td><td className="num">{M(x.amount)}</td><td>{x.reason}</td><td>{x.requested_by}</td><td>{x.posted_by}</td></tr>)}</tbody></table>
+      {!d.rows.length && <p className="muted">{t('No post-close postings in this date range.', 'لا توجد قيود بعد الإقفال في هذا النطاق الزمني.')}</p>}
     </>
   }
   return null

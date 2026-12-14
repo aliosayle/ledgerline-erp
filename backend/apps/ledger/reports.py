@@ -423,6 +423,59 @@ def petty_cash_register(company, as_of):
     return {"as_of": as_of, "rows": rows}
 
 
+def related_party_balances(company, as_of):
+    """FC screen-review item #3/#6 (2026-12-13): per-related-company breakdown of the dedicated
+    related-party accounts (110207 Due from / 210106 Due to Related Companies -- any
+    Account.is_intercompany account of type current_asset/current_liability), for this single
+    company's own Reports tab. Deliberately distinct from intercompany_reconciliation() below,
+    which is a GLOBAL, cross-company report restricted to central/group roles and covers a
+    different balance entirely (mechanism 2: ordinary AR/AP tagged with an intercompany Partner,
+    never these dedicated accounts -- see apps.ledger.consolidation's module docstring).
+
+    This is only as complete as services.post_entry's partner requirement on these accounts is
+    followed going forward -- a line posted before that check existed, or without is_intercompany
+    set, has no partner to group by and lands in the "(no partner tagged)" row rather than being
+    silently dropped."""
+    agg = (JournalLine.objects.filter(company=company, posted=True, date__lte=as_of,
+                                      account__is_intercompany=True,
+                                      account__account_type__in=("current_asset", "current_liability"))
+          .values("account__code", "account__name", "partner_id", "partner__name")
+          .annotate(d=Sum("debit"), c=Sum("credit")))
+    rows = []
+    for r in agg:
+        balance = (r["d"] or ZERO) - (r["c"] or ZERO)
+        if balance == 0:
+            continue
+        rows.append({"account": r["account__code"], "account_name": r["account__name"],
+                     "partner_id": r["partner_id"], "partner": r["partner__name"] or "(no partner tagged)",
+                     "balance": str(balance)})
+    rows.sort(key=lambda r: (r["account"], r["partner"]))
+    return {"as_of": as_of, "rows": rows}
+
+
+def post_close_entries(company, date_from, date_to):
+    """FC screen-review item #6 (2026-12-13): every posting actually made into a period that was
+    CLOSED at the time it was posted (not periods that are merely closed *now* -- an entry posted
+    while its period was still open, then closed afterward as normal, is not a post-close entry).
+    Sourced from ClosedPeriodPostingRequest.entry, set by services.check_posting_date() the moment
+    it consumes an approved override -- see request_closed_period_posting for the approval side."""
+    from .models import ClosedPeriodPostingRequest
+    reqs = (ClosedPeriodPostingRequest.objects.filter(company=company, state="done",
+                                                      entry__date__gte=date_from, entry__date__lte=date_to)
+           .select_related("entry", "period", "consumed_by", "created_by").order_by("entry__date"))
+    rows = []
+    for r in reqs:
+        rows.append({
+            "period": r.period.name, "entry_id": r.entry_id, "entry_number": r.entry.number,
+            "entry_date": r.entry.date, "narration": r.entry.narration, "amount": str(r.entry.total_debit),
+            "reason": r.reason,
+            "requested_by": (r.created_by.get_full_name() or r.created_by.username) if r.created_by else "",
+            "posted_by": (r.consumed_by.get_full_name() or r.consumed_by.username) if r.consumed_by else "",
+            "posted_at": r.consumed_at,
+        })
+    return {"date_from": date_from, "date_to": date_to, "rows": rows}
+
+
 def intercompany_reconciliation(as_of, company=None):
     """Every intercompany partner link (Partner.is_intercompany + linked_company), shown from
     both sides: the open AR/AP balance this company carries against the partner record that

@@ -305,12 +305,19 @@ def apply_count(count, user):
     return count
 
 
+def _is_consignment_out(warehouse):
+    return warehouse.is_consignment and warehouse.consignment_direction == ConsignmentDirection.OUT
+
+
 @transaction.atomic
 def transfer(company, product, src, dst, qty, on_date, user, reference=""):
-    """Move stock between warehouses. Valuation is company-wide, so no GL impact. A consignment-out
-    warehouse (our own goods held at a partner's premises) is a perfectly normal destination here --
-    we still own the stock. A consignment-in warehouse (a partner's goods held at our premises) is
-    not, since this company never owns that stock; see consignment_receive/consignment_return."""
+    """Move stock between warehouses. Valuation is company-wide, so no GL impact -- UNLESS the move
+    crosses into or out of a consignment-out warehouse (our own goods held at a partner's premises;
+    we still own the stock, so it's a perfectly normal destination here, unlike consignment-in). FC
+    screen-review item #1 (2026-12-13): without this, consignment-out stock was indistinguishable
+    from ordinary on-hand stock on the balance sheet. A consignment-in warehouse (a partner's goods
+    held at our premises) is not a valid destination at all, since this company never owns that
+    stock; see consignment_receive/consignment_return."""
     _check(company, product, src, qty)
     if dst.is_consignment and dst.consignment_direction == ConsignmentDirection.IN:
         raise BusinessError(f"{dst.code} holds goods on consignment that we don't own; use "
@@ -333,6 +340,21 @@ def transfer(company, product, src, dst, qty, on_date, user, reference=""):
                              move_type=MoveType.TRANSFER_IN, product=product, warehouse=dst, quantity=qty,
                              reference=reference or f"From {src.code}", created_by=user)
     audit.record("stock_transfer", out, {"product": product.sku, "qty": qty, "from": src.code, "to": dst.code})
+    entering = _is_consignment_out(dst) and not _is_consignment_out(src)
+    leaving = _is_consignment_out(src) and not _is_consignment_out(dst)
+    if entering or leaving:
+        valuation = _lock_valuation(company, product)
+        value = round_to(qty * valuation.average_cost, gl.base_decimals(company))
+        if value:
+            cons_acc = gl.require_account(company.accounting.consignment_out_account,
+                                          "consignment-out inventory")
+            inv_acc = _inventory_account(product)
+            out.value = value
+            out.save(update_fields=["value"])
+            debit_acc, credit_acc = (cons_acc, inv_acc) if entering else (inv_acc, cons_acc)
+            desc = (f"Reclass to consignment-out at {dst.code}" if entering
+                    else f"Reclass from consignment-out at {src.code}")
+            _post(company, out, debit_acc, credit_acc, user, description=desc)
     return out
 
 

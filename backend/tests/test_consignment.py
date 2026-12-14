@@ -54,11 +54,68 @@ def test_transfer_into_consignment_out_warehouse_works_normally(env):
 
     assert StockQuant.objects.get(company=env.c, product=env.fifo_prod, warehouse=env.wh).quantity == D("6")
     assert StockQuant.objects.get(company=env.c, product=env.fifo_prod, warehouse=cons_out).quantity == D("4")
-    # transfer() never touches valuation (it's company-wide, not per-warehouse) -- a consignment-out
-    # warehouse is no exception, since we still own the stock.
+    # transfer() never touches *company-wide* valuation (it's company-wide, not per-warehouse) --
+    # a consignment-out warehouse is no exception, since we still own the stock. What DOES change
+    # (FC screen-review item #1, 2026-12-13) is which GL account that value sits in -- see the
+    # reclassification tests below.
     valuation_after = ProductValuation.objects.get(company=env.c, product=env.fifo_prod)
     assert valuation_after.quantity == valuation_before.quantity
     assert valuation_after.value == valuation_before.value
+
+
+# ---------------------------------- GL reclassification (FC screen-review item #1, 2026-12-13) --
+
+def test_ordinary_transfer_between_two_normal_warehouses_still_posts_nothing(env):
+    other_wh = Warehouse.objects.create(company=env.c, code="WH2", name="Second Warehouse")
+    receive_main(env, env.fifo_prod, 10, D("5"))
+
+    move = stock.transfer(env.c, env.fifo_prod, env.wh, other_wh, 4, env.d(5, 2), env.cfo)
+
+    assert move.value == 0
+    assert move.journal_entry_id is None
+
+
+def test_transfer_into_consignment_out_reclasses_value_out_of_inventory(env):
+    cons_out = make_cons_warehouse(env, "COUT6", ConsignmentDirection.OUT, partner=env.customer)
+    receive_main(env, env.fifo_prod, 10, D("5"))  # 10 @ 5 = 50 in 110301
+
+    move = stock.transfer(env.c, env.fifo_prod, env.wh, cons_out, 4, env.d(5, 2), env.cfo)
+
+    assert move.value == D("20")  # 4 @ average cost 5
+    entry = move.journal_entry
+    lines = {ln.account.code: (ln.debit, ln.credit) for ln in entry.lines.all()}
+    assert lines["110306"] == (D("20"), D("0"))  # debit: consignment-out account
+    assert lines["110301"] == (D("0"), D("20"))  # credit: normal inventory account
+    # Company-wide valuation is untouched -- only the GL classification moved.
+    valuation = ProductValuation.objects.get(company=env.c, product=env.fifo_prod)
+    assert valuation.value == D("50")
+
+
+def test_transfer_out_of_consignment_out_reverses_the_reclass(env):
+    cons_out = make_cons_warehouse(env, "COUT7", ConsignmentDirection.OUT, partner=env.customer)
+    receive_main(env, env.fifo_prod, 10, D("5"))
+    stock.transfer(env.c, env.fifo_prod, env.wh, cons_out, 4, env.d(5, 2), env.cfo)
+
+    move = stock.transfer(env.c, env.fifo_prod, cons_out, env.wh, 4, env.d(5, 6), env.cfo)
+
+    assert move.value == D("20")
+    lines = {ln.account.code: (ln.debit, ln.credit) for ln in move.journal_entry.lines.all()}
+    assert lines["110301"] == (D("20"), D("0"))  # debit: back into normal inventory
+    assert lines["110306"] == (D("0"), D("20"))  # credit: out of consignment-out
+
+
+def test_transfer_between_two_consignment_out_warehouses_posts_nothing(env):
+    # Neither side of the crossing is "entering" or "leaving" consignment-out -- both are already
+    # consignment-out, so no reclass is needed.
+    cons_out_a = make_cons_warehouse(env, "COUT8", ConsignmentDirection.OUT, partner=env.customer)
+    cons_out_b = make_cons_warehouse(env, "COUT9", ConsignmentDirection.OUT, partner=env.vendor)
+    receive_main(env, env.fifo_prod, 10, D("5"))
+    stock.transfer(env.c, env.fifo_prod, env.wh, cons_out_a, 4, env.d(5, 2), env.cfo)
+
+    move = stock.transfer(env.c, env.fifo_prod, cons_out_a, cons_out_b, 4, env.d(5, 3), env.cfo)
+
+    assert move.value == 0
+    assert move.journal_entry_id is None
 
 
 def test_consignment_receive_tracks_quantity_only_no_valuation_impact(env):

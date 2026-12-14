@@ -425,6 +425,14 @@ class ReportView(APIView):
             return Response(ecl_aged_receivables(company, parse_date(q.get("as_of"), today, "as_of")))
         if name == "petty-cash":
             return Response(reports.petty_cash_register(company, parse_date(q.get("as_of"), today, "as_of")))
+        # FC screen-review items #3/#6 (2026-12-13): company-scoped reports Ibrahim's review
+        # found missing from this tab (distinct from the GLOBAL intercompany-reconciliation
+        # report on GlobalReportView below, which covers a different balance -- see
+        # reports.related_party_balances's docstring).
+        if name == "related-parties":
+            return Response(reports.related_party_balances(company, parse_date(q.get("as_of"), today, "as_of")))
+        if name == "post-close-entries":
+            return Response(reports.post_close_entries(company, dfrom, dto))
         raise drf_serializers.ValidationError({"report": "Unknown report."})
 
 
