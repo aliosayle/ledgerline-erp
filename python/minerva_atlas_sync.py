@@ -893,15 +893,31 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
             ibc.execute("SELECT ITEM, SITE, STTYPE, QTY FROM SITES")
             scols = [d[0].upper() for d in ibc.description]
             site_rows = [dict(zip(scols, r)) for r in ibc.fetchall()]
+            # Prefer ALLSTOCK (Minerva Facture / SITE labels). Fall back to Dolphin.
             try:
-                ibc.execute(
-                    "SELECT WAREHOUSE_CODE, WAREHOUSE_NAME, MINERVA_CODE "
-                    "FROM DOLPHIN_BISCOF_WAREHOUSES"
-                )
+                ibc.execute("SELECT ID, SITE, PLACE FROM ALLSTOCK")
                 wcols = [d[0].upper() for d in ibc.description]
-                warehouse_rows = [dict(zip(wcols, r)) for r in ibc.fetchall()]
+                allstock = [dict(zip(wcols, r)) for r in ibc.fetchall()]
+                warehouse_rows = [
+                    {
+                        "MINERVA_CODE": r.get("ID"),
+                        "WAREHOUSE_NAME": r.get("SITE"),
+                        "WAREHOUSE_CODE": r.get("PLACE"),
+                    }
+                    for r in allstock
+                ]
+                log(f"[stock] warehouse master ALLSTOCK rows={len(warehouse_rows)}")
             except Exception as e:
-                log(f"[stock] warehouse master skip: {e}")
+                log(f"[stock] ALLSTOCK skip, trying Dolphin: {e}")
+                try:
+                    ibc.execute(
+                        "SELECT WAREHOUSE_CODE, WAREHOUSE_NAME, MINERVA_CODE "
+                        "FROM DOLPHIN_BISCOF_WAREHOUSES"
+                    )
+                    wcols = [d[0].upper() for d in ibc.description]
+                    warehouse_rows = [dict(zip(wcols, r)) for r in ibc.fetchall()]
+                except Exception as e2:
+                    log(f"[stock] warehouse master skip: {e2}")
         ib.close()
 
         cn = atlas_connect()
@@ -1084,7 +1100,7 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
                     """
                     INSERT INTO stock_sites
                       (id, site_code, site_name, warehouse_code, source, is_active, sort_order)
-                    VALUES (%s,%s,%s,%s,'minerva-dolphin',1,%s)
+                    VALUES (%s,%s,%s,%s,'minerva-allstock',1,%s)
                     ON DUPLICATE KEY UPDATE
                       site_name=VALUES(site_name),
                       warehouse_code=VALUES(warehouse_code),
@@ -1527,12 +1543,14 @@ def _insert_sales_item_lines(cur, atlas_id: str, lines: list[dict[str, Any]]) ->
         line_total = (
             _item_num(tot) if tot is not None and str(tot).strip() != "" else total_qty * price
         )
+        wh = nz(ln.get("SITE"), 64)
         cur.execute(
             """
             INSERT INTO sales_order_lines (
               id, sales_order_id, line_no, item_code, description, qty, frac, pack, price,
-              discount_pct, discount2_pct, total_qty, vat_pct, line_total, sort_order, source_id
-            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,%s,%s,%s,%s,%s)
+              discount_pct, discount2_pct, total_qty, vat_pct, line_total, warehouse,
+              sort_order, source_id
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,%s,%s,%s,%s,%s,%s)
             """,
             (
                 str(uuid.uuid4()),
@@ -1548,6 +1566,7 @@ def _insert_sales_item_lines(cur, atlas_id: str, lines: list[dict[str, Any]]) ->
                 total_qty,
                 vatpct,
                 line_total,
+                wh,
                 i,
                 nz(ln.get("ID"), 64),
             ),
@@ -1616,14 +1635,32 @@ def _apply_item_lines(
     if family == "sales":
         n = _insert_sales_item_lines(cur, atlas_id, lines)
         amounts = _amounts_from_item_rows(lines)
-        cur.execute(
-            """
-            UPDATE sales_orders
-            SET subtotal=%s, vat_amt=%s, discount_amt=%s, tax_amt=0, net_amt=%s
-            WHERE id=%s
-            """,
-            (*amounts, atlas_id),
-        )
+        # Prefer first non-blank ITEMS.SITE as header warehouse (Minerva INVOICE.SITE)
+        hdr_wh = None
+        for ln in lines:
+            w = s(ln.get("SITE"))
+            if w:
+                hdr_wh = w[:64]
+                break
+        if hdr_wh:
+            cur.execute(
+                """
+                UPDATE sales_orders
+                SET subtotal=%s, vat_amt=%s, discount_amt=%s, tax_amt=0, net_amt=%s,
+                    warehouse=COALESCE(NULLIF(TRIM(warehouse), ''), %s)
+                WHERE id=%s
+                """,
+                (*amounts, hdr_wh, atlas_id),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE sales_orders
+                SET subtotal=%s, vat_amt=%s, discount_amt=%s, tax_amt=0, net_amt=%s
+                WHERE id=%s
+                """,
+                (*amounts, atlas_id),
+            )
     else:
         n = _insert_purchase_item_lines(cur, atlas_id, lines)
         amounts = _amounts_from_item_rows(lines)
@@ -1654,7 +1691,7 @@ def _fetch_items_for_mids(
         ibc.execute(
             f"""
             SELECT MID, FTYPE, ITEM, QTY, FRAC, PACK, PRICE, DISCOUNT, VAT,
-                   ALLQTY, TOTAL, NOVTOTAL, VATAMOUNT, EXTRANOTE, ID
+                   ALLQTY, TOTAL, NOVTOTAL, VATAMOUNT, EXTRANOTE, ID, SITE
             FROM ITEMS
             WHERE FTYPE IN ({ftype_list}) AND MID IN ({placeholders})
             """,
