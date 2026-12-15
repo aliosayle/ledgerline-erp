@@ -13,6 +13,9 @@ export const PrintColors = {
   ruleSoft: '#9ca3af',
   headerBg: '#e5e7eb',
   band: '#f3f4f6',
+  /** Minerva-style note emphasis (not loud). */
+  note: '#9f1239',
+  depot: '#1d4ed8',
 } as const;
 
 export type PrintCol = {
