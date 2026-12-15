@@ -90,6 +90,20 @@ export function fitText(
   return `${t}…`;
 }
 
+/** Split an oversized token so it never overflows a cell width. */
+function breakToken(doc: PDFKit.PDFDocument, token: string, width: number): string[] {
+  if (doc.widthOfString(token) <= width) return [token];
+  const parts: string[] = [];
+  let rest = token;
+  while (rest.length) {
+    let take = rest.length;
+    while (take > 1 && doc.widthOfString(rest.slice(0, take)) > width) take -= 1;
+    parts.push(rest.slice(0, take));
+    rest = rest.slice(take);
+  }
+  return parts.length ? parts : [token];
+}
+
 export function wrapLines(
   doc: PDFKit.PDFDocument,
   text: string,
@@ -100,7 +114,7 @@ export function wrapLines(
   const raw = pdfSafe(text).replace(/\s+/g, ' ').trim();
   if (!raw) return [] as string[];
   doc.font('Helvetica').fontSize(fontSize);
-  const words = raw.split(' ');
+  const words = raw.split(' ').flatMap((w) => breakToken(doc, w, width));
   const out: string[] = [];
   let cur = '';
   for (const w of words) {
@@ -115,7 +129,7 @@ export function wrapLines(
   if (out.length < maxLines && cur) out.push(cur);
   if (out.length === maxLines) {
     const joined = out.join(' ');
-    if (joined !== raw) {
+    if (joined !== raw || words.length > out.length) {
       let last = out[maxLines - 1];
       while (last.length > 1 && doc.widthOfString(`${last}…`) > width) last = last.slice(0, -1);
       out[maxLines - 1] = `${last}…`;

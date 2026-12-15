@@ -26,9 +26,13 @@ import {
   wrapLines,
 } from './printPdfHelpers';
 
-const HEADER_ROW_H = 18;
-const DATA_ROW_H = 15;
-const META_H = 48;
+const HEADER_ROW_H = 22;
+const DATA_ROW_H = 26;
+const META_H = 62;
+/** Description wrap: more lines + taller line pitch so long text never overlaps. */
+const DESC_MAX_LINES = 5;
+const DESC_LINE_H = 12;
+const DESC_FONT = 7.5;
 
 type PrintLine = {
   lineNo: number;
@@ -281,16 +285,23 @@ export async function buildSalesInvoicePrintPdf(id: string): Promise<{
     return y + HEADER_ROW_H;
   };
 
+  const descPad = 6;
+  const wrapDesc = (text: string) =>
+    wrapLines(doc, text, cols[2].w - descPad, DESC_FONT, DESC_MAX_LINES);
+
   const estimateRowH = (line: PrintLine) => {
-    const descLines = wrapLines(doc, line.description, cols[2].w - 6, 7.5, 3);
-    return Math.max(DATA_ROW_H, 4 + Math.max(1, descLines.length) * 9);
+    const descLines = wrapDesc(line.description);
+    const linesUsed = Math.max(1, descLines.length);
+    return Math.max(DATA_ROW_H, 8 + linesUsed * DESC_LINE_H);
   };
 
   const drawDataRow = (y: number, line: PrintLine) => {
-    const descLines = wrapLines(doc, line.description, cols[2].w - 6, 7.5, 3);
-    const rowH = Math.max(DATA_ROW_H, 4 + Math.max(1, descLines.length) * 9);
+    const descLines = wrapDesc(line.description);
+    const linesUsed = Math.max(1, descLines.length);
+    const rowH = Math.max(DATA_ROW_H, 8 + linesUsed * DESC_LINE_H);
     doc
       .rect(innerL, y, innerW, rowH)
+      .fill('white')
       .strokeColor(C.ruleSoft)
       .lineWidth(0.45)
       .stroke();
@@ -299,7 +310,7 @@ export async function buildSalesInvoicePrintPdf(id: string): Promise<{
     const values: Array<{ text: string; align: PrintCol['align'] }> = [
       { text: String(line.lineNo || ''), align: 'center' },
       { text: line.itemCode, align: 'left' },
-      { text: line.description, align: 'left' },
+      { text: '', align: 'left' }, // description drawn via wrapDesc below
       { text: qtyFmt(line.qty), align: 'right' },
       { text: money(line.unitPrice, 3), align: 'right' },
       { text: line.discountPct ? money(line.discountPct, 2) : '—', align: 'right' },
@@ -307,19 +318,22 @@ export async function buildSalesInvoicePrintPdf(id: string): Promise<{
       { text: money(line.lineTotal, 3), align: 'right' },
     ];
 
+    const textTop = y + Math.max(4, (rowH - linesUsed * DESC_LINE_H) / 2);
+
     values.forEach((v, i) => {
-      if (i === 2 && descLines.length > 1) {
-        descLines.forEach((ln, li) => {
-          drawCellText(doc, ln, xs[i], y + 3 + li * 9, cols[i].w, {
+      if (i === 2) {
+        const lines = descLines.length ? descLines : [''];
+        lines.forEach((ln, li) => {
+          drawCellText(doc, ln, xs[i], textTop + li * DESC_LINE_H, cols[i].w, {
             align: 'left',
-            size: 7.5,
+            size: DESC_FONT,
           });
         });
         return;
       }
       drawCellText(doc, v.text, xs[i], y + (rowH - 10) / 2, cols[i].w, {
         align: v.align,
-        size: 7.5,
+        size: DESC_FONT,
       });
     });
     return y + rowH;
