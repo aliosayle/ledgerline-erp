@@ -12,4 +12,7 @@ python/__pycache__/
 uploads/
 .vite/
 python/_cache_*.csv
+python/_depot_export/
+python/_import_minerva_depots_out.json
+python/_apply_depot_export_itglpi_out.json
 python/_import_movements_log.txt

@@ -716,15 +716,31 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
             ibc.execute("SELECT ITEM, SITE, STTYPE, QTY FROM SITES")
             scols = [d[0].upper() for d in ibc.description]
             site_rows = [dict(zip(scols, r)) for r in ibc.fetchall()]
+            # Prefer ALLSTOCK (Minerva Facture / SITE labels). Fall back to Dolphin.
             try:
-                ibc.execute(
-                    "SELECT WAREHOUSE_CODE, WAREHOUSE_NAME, MINERVA_CODE "
-                    "FROM DOLPHIN_BISCOF_WAREHOUSES"
-                )
+                ibc.execute("SELECT ID, SITE, PLACE FROM ALLSTOCK")
                 wcols = [d[0].upper() for d in ibc.description]
-                warehouse_rows = [dict(zip(wcols, r)) for r in ibc.fetchall()]
+                allstock = [dict(zip(wcols, r)) for r in ibc.fetchall()]
+                warehouse_rows = [
+                    {
+                        "MINERVA_CODE": r.get("ID"),
+                        "WAREHOUSE_NAME": r.get("SITE"),
+                        "WAREHOUSE_CODE": r.get("PLACE"),
+                    }
+                    for r in allstock
+                ]
+                log(f"[stock] warehouse master ALLSTOCK rows={len(warehouse_rows)}")
             except Exception as e:
-                log(f"[stock] warehouse master skip: {e}")
+                log(f"[stock] ALLSTOCK skip, trying Dolphin: {e}")
+                try:
+                    ibc.execute(
+                        "SELECT WAREHOUSE_CODE, WAREHOUSE_NAME, MINERVA_CODE "
+                        "FROM DOLPHIN_BISCOF_WAREHOUSES"
+                    )
+                    wcols = [d[0].upper() for d in ibc.description]
+                    warehouse_rows = [dict(zip(wcols, r)) for r in ibc.fetchall()]
+                except Exception as e2:
+                    log(f"[stock] warehouse master skip: {e2}")
         ib.close()
 
         cn = atlas_connect()
@@ -901,18 +917,19 @@ def run_stock(dry_run: bool, include_sites: bool) -> SliceResult:
                 )
                 if cur.fetchone():
                     name = f"{sname} ({scode})"
+                # Live schema uses id PK (site_code UNIQUE). Prefer ALLSTOCK source label.
                 cur.execute(
                     """
                     INSERT INTO stock_sites
-                      (site_code, site_name, warehouse_code, source, is_active, sort_order)
-                    VALUES (%s,%s,%s,'minerva-dolphin',1,%s)
+                      (id, site_code, site_name, warehouse_code, source, is_active, sort_order)
+                    VALUES (%s,%s,%s,%s,'minerva-allstock',1,%s)
                     ON DUPLICATE KEY UPDATE
                       site_name=VALUES(site_name),
                       warehouse_code=VALUES(warehouse_code),
                       source=VALUES(source),
                       sort_order=VALUES(sort_order)
                     """,
-                    (scode, name, wcode, (i + 1) * 10),
+                    (str(uuid.uuid4()), scode, name, wcode, (i + 1) * 10),
                 )
                 sites_master += 1
 
