@@ -128,7 +128,7 @@ export function EntryEditor({ entry, onClose, onChanged }: { entry: any; onClose
               return (
                 <tr key={i}>
                   <td><AccountSelect value={l.account} onChange={(v) => setLine(i, 'account', v)} disabled={!editable} /></td>
-                  <td>{(a?.reconcilable || l.partner) ? <PartnerSelect value={l.partner} onChange={(v) => setLine(i, 'partner', v)} disabled={!editable} allowEmpty /> : <span className="muted">—</span>}</td>
+                  <td>{(a?.reconcilable || a?.is_intercompany || l.partner) ? <PartnerSelect value={l.partner} onChange={(v) => setLine(i, 'partner', v)} disabled={!editable} allowEmpty /> : <span className="muted">—</span>}</td>
                   <td><div className="row"><input value={l.description} onChange={(ev) => setLine(i, 'description', ev.target.value)} disabled={!editable} />
                     {editable && can('ai.suggestion.use') && <button type="button" className="sm" disabled={busy || !l.description.trim()} title={t('Suggest account from this description', 'اقترح حسابًا من هذا الوصف')} onClick={() => suggest(i)}>✨</button>}</div></td>
                   <td><CostCenterSelect value={l.cost_center} onChange={(v) => setLine(i, 'cost_center', v)} disabled={!editable} /></td>
