@@ -312,99 +312,91 @@ export async function buildSalesInvoicePrintPdf(id: string): Promise<{
 
   const paintChrome = () => {
     strokePageFrame(doc, layout);
-    const letterheadTitle =
-      model.docType === 'sales_invoice'
-        ? 'Facture'
-        : model.docType === 'sales_return'
-          ? 'Avoir'
-          : 'Bon de commande';
-    let y = paintCompanyLetterhead(doc, layout, company, letterheadTitle, { height: 84 });
+    // Letterhead carries doc title (Facture de vente) — no extra title box.
+    let y = paintCompanyLetterhead(doc, layout, company, model.docTitle, { height: 78 });
 
-    // Title + invoice number band
-    const titleH = 24;
-    doc.rect(innerL, y, innerW, titleH).fill(C.band);
+    // Single dense meta band (first-iteration style): no nested boxes.
+    const bandH = 44;
+    doc.rect(innerL, y, innerW, bandH).fill(C.band);
     doc
-      .rect(innerL, y, innerW, titleH)
-      .strokeColor(C.ruleSoft)
-      .lineWidth(0.6)
+      .moveTo(innerL, y + bandH)
+      .lineTo(innerR, y + bandH)
+      .strokeColor(C.rule)
+      .lineWidth(0.8)
       .stroke();
-    drawCellText(doc, model.docTitle, innerL + 4, y + 6, innerW * 0.55, {
-      font: 'Helvetica-Bold',
-      size: 11,
-      color: C.navy,
-    });
-    drawCellText(doc, 'N°', innerL + innerW * 0.55, y + 7, 28, {
-      font: 'Helvetica-Bold',
-      size: 8,
+
+    const midX = innerL + innerW * 0.56;
+    // Left — client (compact inline)
+    drawCellText(doc, 'Client', innerL + 4, y + 5, 40, {
+      size: 7,
       color: C.mute,
-    });
-    drawCellText(doc, model.docNo, innerL + innerW * 0.55 + 28, y + 5, innerW * 0.45 - 36, {
       font: 'Helvetica-Bold',
-      size: 12,
+    });
+    const clientName = model.customerName || model.customerCode || '—';
+    drawCellText(doc, clientName, innerL + 42, y + 4, midX - innerL - 50, {
+      size: 9,
+      font: 'Helvetica-Bold',
       color: C.ink,
     });
-    y += titleH + 8;
-
-    // Client box
-    const boxH = 58;
-    doc.rect(innerL, y, innerW, boxH).strokeColor(C.rule).lineWidth(0.9).stroke();
-    const midX = innerL + innerW * 0.58;
-    doc
-      .moveTo(midX, y)
-      .lineTo(midX, y + boxH)
-      .strokeColor(C.ruleSoft)
-      .lineWidth(0.5)
-      .stroke();
-
-    const leftRows: Array<[string, string]> = [
-      ['Code Client', model.customerCode || '—'],
-      ['Nom de Client', model.customerName || '—'],
-      ['Adress', model.address || '—'],
-    ];
-    let ly = y + 6;
-    for (const [lab, val] of leftRows) {
-      drawCellText(doc, lab, innerL + 6, ly, 78, {
+    const clientBits = [
+      model.customerCode ? `Code: ${model.customerCode}` : '',
+      model.address ? model.address : '',
+      model.phone ? `Tél: ${model.phone}` : '',
+    ]
+      .filter(Boolean)
+      .join('   ·   ');
+    if (clientBits) {
+      drawCellText(doc, clientBits, innerL + 4, y + 18, midX - innerL - 10, {
         size: 7.5,
         color: C.mute,
+      });
+    }
+    const leftBottom = [
+      model.saleType ? `Type: ${model.saleType}` : '',
+      model.currencyLabel ? `Currency: ${model.currencyLabel}` : '',
+    ]
+      .filter(Boolean)
+      .join('   ·   ');
+    if (leftBottom) {
+      drawCellText(doc, leftBottom, innerL + 4, y + 30, midX - innerL - 10, {
+        size: 7.5,
+        color: C.ink,
         font: 'Helvetica-Bold',
       });
-      drawCellText(doc, val, innerL + 84, ly, midX - innerL - 92, {
-        size: 9,
+    }
+
+    // Right — N° prominent + place/date (no separate number box)
+    drawCellText(doc, 'N°', midX + 4, y + 5, 22, {
+      size: 7,
+      color: C.mute,
+      font: 'Helvetica-Bold',
+    });
+    drawCellText(doc, model.docNo, midX + 24, y + 3, innerR - midX - 30, {
+      size: 11,
+      font: 'Helvetica-Bold',
+      color: C.ink,
+    });
+    if (model.placeDate) {
+      drawCellText(doc, model.placeDate, midX + 4, y + 18, innerR - midX - 10, {
+        size: 8,
         font: 'Helvetica-Bold',
         color: C.ink,
       });
-      ly += 16;
+    }
+    const rightBits = [
+      model.dueDate ? `Échéance: ${fmtDate(model.dueDate)}` : '',
+      model.refNo ? `Réf: ${model.refNo}` : '',
+    ]
+      .filter(Boolean)
+      .join('   ·   ');
+    if (rightBits) {
+      drawCellText(doc, rightBits, midX + 4, y + 30, innerR - midX - 10, {
+        size: 7.5,
+        color: C.mute,
+      });
     }
 
-    const rightRows: Array<[string, string]> = [];
-    if (model.placeDate) rightRows.push(['', model.placeDate]);
-    rightRows.push(['Type', model.saleType]);
-    rightRows.push(['Currency', model.currencyLabel]);
-    if (model.refNo) rightRows.push(['Réf', model.refNo]);
-    let ry = y + 8;
-    for (const [lab, val] of rightRows) {
-      if (lab) {
-        drawCellText(doc, lab, midX + 8, ry, 56, {
-          size: 7.5,
-          color: C.mute,
-          font: 'Helvetica-Bold',
-        });
-        drawCellText(doc, val, midX + 64, ry, innerR - midX - 72, {
-          size: 9,
-          font: 'Helvetica-Bold',
-          color: C.ink,
-        });
-      } else {
-        drawCellText(doc, val, midX + 8, ry, innerR - midX - 16, {
-          size: 9,
-          font: 'Helvetica-Bold',
-          color: C.ink,
-        });
-      }
-      ry += 14;
-    }
-
-    return y + boxH + 8;
+    return y + bandH + 6;
   };
 
   const drawTableHeader = (y: number) => {
@@ -438,11 +430,12 @@ export async function buildSalesInvoicePrintPdf(id: string): Promise<{
     const descLines = wrapArticle(line.description || line.itemCode);
     const linesUsed = Math.max(1, descLines.length);
     const rowH = Math.max(DATA_ROW_H, 8 + linesUsed * DESC_LINE_H);
+    // fill then re-stroke — PDFKit drops the path after fill()
+    doc.rect(innerL, y, innerW, rowH).fill('white');
     doc
       .rect(innerL, y, innerW, rowH)
-      .fill('white')
       .strokeColor(C.ruleSoft)
-      .lineWidth(0.45)
+      .lineWidth(0.55)
       .stroke();
     drawVLines(doc, xs, tableRight, y, y + rowH);
 
