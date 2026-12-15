@@ -136,6 +136,7 @@ export function SalesOrderForm({
   const [loading, setLoading] = useState(Boolean(orderId));
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [currentId, setCurrentId] = useState<string | null>(orderId || null);
   const [postedJournalId, setPostedJournalId] = useState<string | null>(null);
   const [postedAt, setPostedAt] = useState<string | null>(null);
@@ -548,6 +549,35 @@ export function SalesOrderForm({
   }, [defaultCurrencyId]);
 
   /** Save + post to statement (posted ATLAS docs reverse then re-post). */
+  const printPdf = async () => {
+    const id = currentId || orderId;
+    if (!id) {
+      toast.message('Save the document before printing');
+      return;
+    }
+    setPrinting(true);
+    try {
+      const { blob, filename } = await apiService.downloadSalesDocPrintPdf(String(id));
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(
+        docType === 'sales_invoice'
+          ? 'Facture PDF downloaded'
+          : docType === 'sales_return'
+            ? 'Avoir PDF downloaded'
+            : 'PDF downloaded'
+      );
+    } catch (e: any) {
+      toast.error(e?.message || 'Print failed');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   const save = async () => {
     if (editorsLocked) {
       toast.message('No permission to edit this document');
@@ -1174,6 +1204,21 @@ export function SalesOrderForm({
                 Cancel
               </button>
             ) : null}
+            <button
+              type="button"
+              disabled={printing || !(currentId || orderId)}
+              onClick={() => void printPdf()}
+              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-slate-50 disabled:opacity-50"
+              title={
+                docType === 'sales_invoice'
+                  ? 'Download Facture PDF'
+                  : docType === 'sales_return'
+                    ? 'Download Avoir PDF'
+                    : 'Download PDF'
+              }
+            >
+              {printing ? 'PDF…' : 'Print PDF'}
+            </button>
             {canSave || (isPosted && editorsLocked) ? (
               <button
                 type="button"

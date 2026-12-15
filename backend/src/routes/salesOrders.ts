@@ -8,6 +8,7 @@ import {
   postSalesOrder,
   updateSalesOrder,
 } from '../services/salesOrderService';
+import { buildSalesInvoicePrintPdf } from '../services/salesInvoicePrintPdfService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
@@ -33,6 +34,40 @@ router.get(
       limit: req.query.limit ? Number(req.query.limit) : 200,
     });
     res.json({ success: true, data });
+  })
+);
+
+router.get(
+  '/:id/print.pdf',
+  requireSalesDocVerb('view_detail', 'existing'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await buildSalesInvoicePrintPdf(req.params.id);
+      await writeAuditLog({
+        userId: req.user?.id,
+        username: req.user?.username,
+        action: 'export',
+        actionCategory: 'sales_orders',
+        entityType: 'sales_order',
+        entityId: req.params.id,
+        entityReference: result.docNo,
+        page: 'sales-orders',
+        newValue: { kind: 'sales_doc_pdf', docTitle: result.docTitle },
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${result.filename.replace(/"/g, '')}"`
+      );
+      res.send(result.buffer);
+    } catch (err: any) {
+      const status = Number(err?.status) || 500;
+      res.status(status).json({
+        success: false,
+        error: err?.message || 'Failed to generate sales PDF',
+        code: err?.code,
+      });
+    }
   })
 );
 

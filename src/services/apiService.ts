@@ -392,6 +392,24 @@ class ApiService {
     );
   }
 
+  async downloadSalesDocPrintPdf(id: string) {
+    const headers: Record<string, string> = {};
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const res = await fetch(
+      `${API_BASE}/sales-orders/${encodeURIComponent(id)}/print.pdf`,
+      { headers }
+    );
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      throw new Error((json as any).error || `Print failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename="([^"]+)"/i.exec(disposition);
+    const filename = match?.[1] || `facture-${id}.pdf`;
+    return { blob, filename };
+  }
+
   createSalesOrder(body: any) {
     return this.request<{ success: boolean; data: any }>('/sales-orders', {
       method: 'POST',
