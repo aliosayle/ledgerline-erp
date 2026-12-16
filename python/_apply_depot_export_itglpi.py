@@ -80,6 +80,23 @@ SET so.warehouse = t.warehouse
 WHERE so.doc_type='sales_invoice'
   AND (so.warehouse IS NULL OR TRIM(so.warehouse)='');
 
+CREATE TABLE IF NOT EXISTS tmp_si_hdr_wh_src (
+  source_id VARCHAR(64) NOT NULL PRIMARY KEY,
+  warehouse VARCHAR(64) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+TRUNCATE TABLE tmp_si_hdr_wh_src;
+LOAD DATA LOCAL INFILE '$DIR/si_header_warehouse_by_source.csv'
+INTO TABLE tmp_si_hdr_wh_src
+FIELDS TERMINATED BY ',' ENCLOSED BY '"'
+IGNORE 1 LINES
+(source_id, warehouse);
+
+UPDATE sales_orders so
+JOIN tmp_si_hdr_wh_src t ON t.source_id COLLATE utf8mb4_unicode_ci = so.source_id
+SET so.warehouse = t.warehouse
+WHERE so.doc_type='sales_invoice'
+  AND (so.warehouse IS NULL OR TRIM(so.warehouse)='');
+
 CREATE TABLE IF NOT EXISTS tmp_si_line_wh (
   id VARCHAR(36) NOT NULL PRIMARY KEY,
   warehouse VARCHAR(64) NOT NULL
@@ -96,10 +113,37 @@ JOIN tmp_si_line_wh t ON t.id COLLATE utf8mb4_unicode_ci = sol.id
 SET sol.warehouse = t.warehouse
 WHERE sol.warehouse IS NULL OR TRIM(sol.warehouse)='';
 
+CREATE TABLE IF NOT EXISTS tmp_si_line_wh_src (
+  source_id VARCHAR(64) NOT NULL PRIMARY KEY,
+  warehouse VARCHAR(64) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+TRUNCATE TABLE tmp_si_line_wh_src;
+LOAD DATA LOCAL INFILE '$DIR/si_line_warehouse_by_source.csv'
+INTO TABLE tmp_si_line_wh_src
+FIELDS TERMINATED BY ',' ENCLOSED BY '"'
+IGNORE 1 LINES
+(source_id, warehouse);
+
+UPDATE sales_order_lines sol
+JOIN tmp_si_line_wh_src t ON t.source_id COLLATE utf8mb4_unicode_ci = sol.source_id
+SET sol.warehouse = t.warehouse
+WHERE sol.warehouse IS NULL OR TRIM(sol.warehouse)='';
+
+-- Inherit header depot onto blank Minerva-sourced lines (stale ITEMS.ID)
+UPDATE sales_order_lines sol
+JOIN sales_orders so ON so.id = sol.sales_order_id
+SET sol.warehouse = so.warehouse
+WHERE so.doc_type='sales_invoice'
+  AND so.source_id IS NOT NULL AND TRIM(so.source_id) <> ''
+  AND so.warehouse IS NOT NULL AND TRIM(so.warehouse) <> ''
+  AND (sol.warehouse IS NULL OR TRIM(sol.warehouse)='');
+
 SELECT 'stock_sites', COUNT(*) FROM stock_sites;
 SELECT CONCAT('src:', IFNULL(source,'NULL')), COUNT(*) FROM stock_sites GROUP BY source;
 SELECT 'si_hdr_filled', SUM(warehouse IS NOT NULL AND TRIM(warehouse)<>'') FROM sales_orders WHERE doc_type='sales_invoice';
 SELECT 'si_hdr_blank', SUM(warehouse IS NULL OR TRIM(warehouse)='') FROM sales_orders WHERE doc_type='sales_invoice';
+SELECT 'si_hdr_blank_native', SUM(CASE WHEN source_id IS NULL OR TRIM(source_id)='' THEN 1 ELSE 0 END)
+  FROM sales_orders WHERE doc_type='sales_invoice' AND (warehouse IS NULL OR TRIM(warehouse)='');
 SELECT 'si_line_filled', SUM(sol.warehouse IS NOT NULL AND TRIM(sol.warehouse)<>'')
   FROM sales_order_lines sol JOIN sales_orders so ON so.id=sol.sales_order_id WHERE so.doc_type='sales_invoice';
 SELECT 'si_line_blank', SUM(sol.warehouse IS NULL OR TRIM(sol.warehouse)='')
@@ -112,7 +156,9 @@ def main() -> None:
     files = [
         EXPORT / "stock_sites.csv",
         EXPORT / "si_header_warehouse.csv",
+        EXPORT / "si_header_warehouse_by_source.csv",
         EXPORT / "si_line_warehouse.csv",
+        EXPORT / "si_line_warehouse_by_source.csv",
     ]
     for p in files:
         if not p.is_file():

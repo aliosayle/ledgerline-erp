@@ -11,6 +11,7 @@ Usage (from ledgerline-erp root on DESKTOP-PDTR5PI):
   python python/minerva_atlas_sync.py --slice movements
   python python/minerva_atlas_sync.py --slice masters,stock
   python python/minerva_atlas_sync.py --slice stock --sites   # STOCK + SITES qty
+  python python/minerva_atlas_sync.py --slice depots          # ALLSTOCK + SI warehouse rematch
   python python/minerva_atlas_sync.py --slice stock_moves     # STMOVE history
   python python/minerva_atlas_sync.py --slice stock_moves --delta
   python python/minerva_atlas_sync.py --slice movements --since-id 777874011
@@ -2515,6 +2516,7 @@ def run_voucher_amounts(dry_run: bool, limit: int | None) -> SliceResult:
 SLICES = (
     "masters",
     "stock",
+    "depots",
     "stock_moves",
     "movements",
     "docs",
@@ -2523,11 +2525,92 @@ SLICES = (
 )
 
 
+def run_depots(dry_run: bool, limit: int | None = None) -> SliceResult:
+    """ALLSTOCK → stock_sites + rematch SI header/line warehouse from Minerva SITE.
+
+    Lightweight rematch used by the header Sync button so ATLAS depots stay
+    aligned with Minerva without a full stock/SITES qty pass.
+    """
+    t0 = time.time()
+    name = "depots"
+    try:
+        # Local import keeps one-off depot helpers out of the hot sync path.
+        # Use the depot module's pymysql connector (helpers call cur.connection.commit).
+        from _import_minerva_depots import (
+            atlas_connect as depot_atlas_connect,
+            backfill_inherit_header_warehouse,
+            backfill_si_headers,
+            backfill_si_lines,
+            counts,
+            ensure_schema,
+            leftover_breakdown,
+            upsert_allstock,
+        )
+
+        ib = connect_readonly(timeout=300)
+        ibc = ib.cursor()
+        cn = depot_atlas_connect()
+        cur = cn.cursor()
+        ensure_schema(cur)
+
+        before = counts(cur)
+        log(
+            f"[{name}] before sites={before['stock_sites']} "
+            f"si_hdr_blank={before['si_headers']['blank']} "
+            f"si_line_blank={before['si_lines']['blank']}"
+        )
+
+        ibc.execute("SELECT ID, SITE, PLACE, SIDNO FROM ALLSTOCK")
+        cols = [d[0].upper() for d in ibc.description]
+        allstock = [dict(zip(cols, r)) for r in ibc.fetchall()]
+        site_stats = upsert_allstock(cur, allstock, dry_run)
+        if not dry_run:
+            cn.commit()
+        log(f"[{name}] ALLSTOCK upsert {site_stats}")
+
+        hdr = backfill_si_headers(ibc, cur, dry_run=dry_run, limit=limit)
+        log(f"[{name}] SI headers {hdr}")
+        lines = backfill_si_lines(ibc, cur, dry_run=dry_run, limit=limit)
+        log(f"[{name}] SI lines {lines}")
+        inherit = backfill_inherit_header_warehouse(cur, dry_run=dry_run, limit=limit)
+        log(f"[{name}] SI inherit {inherit}")
+
+        after = counts(cur)
+        leftovers = leftover_breakdown(cur)
+        log(
+            f"[{name}] after sites={after['stock_sites']} "
+            f"si_hdr_blank={after['si_headers']['blank']} "
+            f"si_line_blank={after['si_lines']['blank']} "
+            f"native_hdr_blank={leftovers['blank_headers_native']}"
+        )
+
+        ib.close()
+        cur.close()
+        cn.close()
+        return SliceResult(
+            name=name,
+            ok=True,
+            stats={
+                "sites": site_stats,
+                "si_headers": hdr,
+                "si_lines": lines,
+                "si_inherit": inherit,
+                "before": before,
+                "after": after,
+                "leftovers": leftovers,
+            },
+            elapsed_s=time.time() - t0,
+        )
+    except Exception as e:
+        return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+
+
 def parse_slices(raw: str) -> list[str]:
     raw = (raw or "all").strip().lower()
     if raw in ("all", "*"):
         # stock_moves / voucher_amounts opt-in when large; default keeps prior slices + doc_lines
-        return ["masters", "stock", "movements", "docs", "doc_lines"]
+        # depots rematch keeps ALLSTOCK + SI warehouse aligned with Minerva
+        return ["masters", "stock", "depots", "movements", "docs", "doc_lines"]
     parts = [p.strip() for p in raw.split(",") if p.strip()]
     bad = [p for p in parts if p not in SLICES]
     if bad:
@@ -2542,7 +2625,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--slice",
         default="all",
-        help="Comma list: masters,stock,stock_moves,movements,docs,doc_lines,voucher_amounts or all",
+        help="Comma list: masters,stock,depots,stock_moves,movements,docs,doc_lines,voucher_amounts or all",
     )
     ap.add_argument(
         "--since-id",
@@ -2614,6 +2697,9 @@ def main(argv: list[str] | None = None) -> int:
     if "stock" in slices:
         log("--- stock ---")
         results.append(run_stock(args.dry_run, include_sites=args.sites))
+    if "depots" in slices:
+        log("--- depots ---")
+        results.append(run_depots(args.dry_run, args.limit))
     if "stock_moves" in slices:
         log("--- stock_moves ---")
         results.append(
