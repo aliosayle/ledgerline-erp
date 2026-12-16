@@ -1,4 +1,4 @@
-/** Proof: ATLAS Items Statement Minerva look (F003 + Only Warehouse Bosinga). */
+/** Proof: ATLAS Items Statement Minerva look — toolbar warehouse (no checkbox). */
 import { chromium } from 'playwright';
 import fs from 'fs';
 import path from 'path';
@@ -42,85 +42,84 @@ await row.waitFor({ timeout: 20000 });
 await row.dblclick();
 await page.waitForTimeout(3500);
 
-const stmtTab = page.locator('.accounts-view-tabs button').filter({ hasText: /Statement/i }).first();
-await stmtTab.click();
+await page.locator('.accounts-view-tabs button').filter({ hasText: /Statement/i }).first().click();
 await page.waitForTimeout(2500);
+
+// No separate Only Ware House row — depot lives in Statement toolbar
+const onlyLabelCount = await page.getByText('Only Ware House', { exact: true }).count();
+const toolbarSelect = page.locator('.atlas-items-statement-grid .dx-selectbox').first();
+await toolbarSelect.waitFor({ state: 'attached', timeout: 15000 });
+await toolbarSelect.scrollIntoViewIfNeeded().catch(() => {});
 
 await page.screenshot({ path: path.join(OUT, 'atlas-f003-statement-all.png'), fullPage: false });
 
-// Headers check
-const headers = await page.locator('.atlas-items-statement-grid .dx-header-row td, .atlas-items-statement-grid .dx-header-row .dx-datagrid-text-content').allTextContents();
-console.log('headers', headers.map((h) => h.trim()).filter(Boolean));
-
 const pink = await page.locator('.atlas-stmt-row-sales').count();
 const green = await page.locator('.atlas-stmt-row-transfer').count();
-console.log('tones sales/transfer', pink, green);
+console.log('tones', { pink, green, onlyLabelCount });
 
-// Enable Only Ware House → DEPOT BOSINGA via session + full reload
-await page.evaluate(() => {
-  sessionStorage.setItem(
-    'ledgerline-stock-statement-only-warehouse',
-    JSON.stringify({ only: true, siteCode: '102' })
-  );
-  // Keep nav ids so Statement reopens on F003 after reload
-  const ids = sessionStorage.getItem('ledgerline-stock-statement-nav-ids');
-  console.log('nav ids', ids);
-});
-await page.reload({ waitUntil: 'networkidle' });
-await page.waitForTimeout(2500);
-await page.locator('aside').getByText(/^Items$/i).first().click();
+// Select DEPOT BOSINGA from toolbar SelectBox
+await toolbarSelect.click();
+await page.waitForTimeout(500);
+const visibleInput = toolbarSelect.locator('input:not([type=hidden])').first();
+if (await visibleInput.count()) {
+  await visibleInput.fill('BOSINGA');
+} else {
+  await page.keyboard.type('BOSINGA', { delay: 40 });
+}
+await page.waitForTimeout(1000);
+const opt = page.locator('.dx-overlay-wrapper .dx-list-item').filter({ hasText: /BOSINGA/i }).first();
+if (await opt.count()) await opt.click();
+else await page.keyboard.press('Enter');
 await page.waitForTimeout(3000);
-// Ensure F003 selected: search + dblclick again
-const listTab2 = page.locator('.accounts-view-tabs button').filter({ hasText: /^List$/i }).first();
-if (await listTab2.isVisible().catch(() => false)) await listTab2.click();
-await page.waitForTimeout(800);
-const search2 = page.locator('.dx-datagrid-search-panel input').first();
-await search2.fill('F003');
-await page.waitForTimeout(1200);
-await page.locator('.dx-datagrid:visible .dx-data-row').filter({ hasText: 'F003' }).first().dblclick();
-await page.waitForTimeout(3500);
 
-const onlyText = page.getByText('Only Ware House', { exact: true });
-await onlyText.waitFor({ timeout: 10000 });
-const filterRow = onlyText.locator('xpath=ancestor::div[contains(@class,\"flex\")][1]');
-const aria = await filterRow.locator('.dx-checkbox').first().getAttribute('aria-checked');
-const siteText = await filterRow.locator('.dx-selectbox').innerText().catch(() => '');
-console.log('after reload filter', { aria, siteText });
-await page.screenshot({ path: path.join(OUT, 'atlas-f003-only-warehouse-bosinga.png'), fullPage: false });
-
-await page.screenshot({ path: path.join(OUT, 'atlas-f003-only-warehouse-bosinga.png'), fullPage: false });
+await page.screenshot({
+  path: path.join(OUT, 'atlas-f003-only-warehouse-bosinga.png'),
+  fullPage: false,
+});
 
 const greenAfter = await page.locator('.atlas-stmt-row-transfer').count();
 const salesAfter = await page.locator('.atlas-stmt-row-sales').count();
 const rowCount = await page.locator('.atlas-items-statement-grid .dx-data-row').count();
-console.log('after filter rows/tones', { rowCount, greenAfter, salesAfter });
+const siteText = await toolbarSelect.innerText().catch(() => '');
+console.log('after warehouse', { rowCount, greenAfter, salesAfter, siteText, onlyLabelCount });
 
-// API cross-check
-const login = await (await fetch(`${API}/auth/login`, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ username: 'admin', password: 'admin123' }),
-})).json();
+// Clear warehouse → all sites again
+const clearBtn = toolbarSelect.locator('.dx-clear-button-area, .dx-icon-clear').first();
+if (await clearBtn.count()) {
+  await clearBtn.click({ force: true });
+  await page.waitForTimeout(2500);
+}
+await page.screenshot({
+  path: path.join(OUT, 'atlas-f003-warehouse-cleared-all.png'),
+  fullPage: false,
+});
+const afterClear = await page.locator('.atlas-items-statement-grid .dx-data-row').count();
+const salesAfterClear = await page.locator('.atlas-stmt-row-sales').count();
+
+const login = await (
+  await fetch(`${API}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'admin123' }),
+  })
+).json();
 const token = login.token || login.data?.token || login.data?.accessToken || login.accessToken;
-const wh = await (await fetch(`${API}/stock-items/by-code/F003/movements?limit=50&siteCode=102`, {
-  headers: { Authorization: `Bearer ${token}` },
-})).json();
+const wh = await (
+  await fetch(`${API}/stock-items/by-code/F003/movements?limit=50&siteCode=102`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+).json();
 
 const verify = {
   at: new Date().toISOString(),
-  headers: headers.map((h) => h.trim()).filter(Boolean),
+  onlyWareHouseLabelPresent: onlyLabelCount > 0,
+  toolbarWarehouseSelect: true,
   tonesBefore: { sales: pink, transfer: green },
-  afterFilter: { rowCount, greenAfter, salesAfter },
-  apiWh102: (wh.data || []).map((r) => ({
-    typeLabel: r.typeLabel,
-    qtyIn: r.qtyIn,
-    qtyOut: r.qtyOut,
-    balance: r.balance,
-    siteFrom: r.siteFrom,
-    siteTo: r.siteTo,
-    cartonQty: r.cartonQty,
-  })),
+  afterBosinga: { rowCount, greenAfter, salesAfter, siteText },
+  afterClear: { rowCount: afterClear, salesAfterClear },
+  apiWh102Count: (wh.data || []).length,
+  hardRefreshNote: 'At http://127.0.0.1:5174 (or LAN :5174) press Ctrl+Shift+R so HMR/CSS reload cleanly.',
 };
 fs.writeFileSync(path.join(OUT, 'atlas-f003-statement-verify.json'), JSON.stringify(verify, null, 2));
-console.log('wrote', OUT);
+console.log('wrote', OUT, verify);
 await browser.close();

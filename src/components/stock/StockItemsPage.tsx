@@ -23,8 +23,6 @@ import DataGrid, {
 import type { DataGridRef } from 'devextreme-react/data-grid';
 import { Item as FormItem, Label, RequiredRule, EmptyItem, GroupItem } from 'devextreme-react/form';
 import { Popup as DxPopup } from 'devextreme-react/popup';
-import { CheckBox } from 'devextreme-react/check-box';
-import { SelectBox as DxSelectBox } from 'devextreme-react/select-box';
 import SelectBox from 'devextreme/ui/select_box';
 import CustomStore from 'devextreme/data/custom_store';
 import query from 'devextreme/data/query';
@@ -100,36 +98,45 @@ function remountGridDims(ref: RefObject<DataGridRef | null>) {
 }
 
 const LIST_STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
-/** v5 — Minerva columns (Account, Carton, bal C, …) + Only Warehouse filter. */
+/** v5 — Minerva columns (Account, Carton, bal C, …) + toolbar warehouse filter. */
 const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v5';
 const SITES_STORAGE_KEY = 'ledgerline-stock-items-sites-grid-v1';
 const SITE_PRICES_STORAGE_KEY = 'ledgerline-stock-items-site-prices-grid-v1';
 const PENDING_STORAGE_KEY = 'ledgerline-stock-items-pending-grid-v1';
 /** Filtered List item ids for Statement Prev/Next (same page + session backup). */
 const STATEMENT_NAV_IDS_KEY = 'ledgerline-stock-statement-nav-ids';
-const STATEMENT_WH_KEY = 'ledgerline-stock-statement-only-warehouse';
+/** Selected depot code for Statement; empty = all sites (no checkbox). */
+const STATEMENT_WH_KEY = 'ledgerline-stock-statement-warehouse';
 const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
 
-function readStoredWarehouseFilter(): { only: boolean; siteCode: string } {
+function readStoredWarehouseSiteCode(): string {
   try {
     const raw = sessionStorage.getItem(STATEMENT_WH_KEY);
-    if (!raw) return { only: false, siteCode: '' };
-    const parsed = JSON.parse(raw) as { only?: boolean; siteCode?: string };
-    return {
-      only: Boolean(parsed?.only),
-      siteCode: String(parsed?.siteCode || '').trim(),
-    };
+    if (!raw) {
+      // Migrate prior { only, siteCode } shape if present.
+      const legacy = sessionStorage.getItem('ledgerline-stock-statement-only-warehouse');
+      if (!legacy) return '';
+      const parsed = JSON.parse(legacy) as { only?: boolean; siteCode?: string };
+      const code = parsed?.only ? String(parsed?.siteCode || '').trim() : '';
+      if (code) sessionStorage.setItem(STATEMENT_WH_KEY, code);
+      return code;
+    }
+    // Plain string or JSON string
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw) as { siteCode?: string };
+      return String(parsed?.siteCode || '').trim();
+    }
+    return String(raw || '').trim();
   } catch {
-    return { only: false, siteCode: '' };
+    return '';
   }
 }
 
-function writeStoredWarehouseFilter(only: boolean, siteCode: string) {
+function writeStoredWarehouseSiteCode(siteCode: string) {
   try {
-    sessionStorage.setItem(
-      STATEMENT_WH_KEY,
-      JSON.stringify({ only: Boolean(only), siteCode: String(siteCode || '').trim() })
-    );
+    const code = String(siteCode || '').trim();
+    if (code) sessionStorage.setItem(STATEMENT_WH_KEY, code);
+    else sessionStorage.removeItem(STATEMENT_WH_KEY);
   } catch {
     /* ignore */
   }
@@ -262,9 +269,7 @@ export function StockItemsPage() {
   const [priceHistoryAll, setPriceHistoryAll] = useState(false);
   /** Ordered item ids from the filtered List when Statement was opened (Prev/Next). */
   const [statementNavIds, setStatementNavIds] = useState<string[]>(() => readStoredStatementNavIds());
-  const initialWh = useMemo(() => readStoredWarehouseFilter(), []);
-  const [onlyWarehouse, setOnlyWarehouse] = useState(initialWh.only);
-  const [warehouseSiteCode, setWarehouseSiteCode] = useState(initialWh.siteCode);
+  const [warehouseSiteCode, setWarehouseSiteCode] = useState(() => readStoredWarehouseSiteCode());
   const statementSiteStore = useMemo(() => makeStatementSiteStore(), []);
 
   const listRef = useRef<DataGridRef>(null);
@@ -339,12 +344,14 @@ export function StockItemsPage() {
   }, []);
 
   const loadMovements = useCallback(
-    async (itemCode: string, opts?: { only?: boolean; siteCode?: string }) => {
-      const only = opts?.only ?? onlyWarehouse;
-      const siteCode = String(opts?.siteCode ?? warehouseSiteCode ?? '').trim();
+    async (itemCode: string, opts?: { siteCode?: string | null }) => {
+      const siteCode =
+        opts && 'siteCode' in opts
+          ? String(opts.siteCode || '').trim()
+          : String(warehouseSiteCode || '').trim();
       try {
         const res = await apiService.getStockItemMovements(itemCode, 2000, {
-          siteCode: only && siteCode ? siteCode : null,
+          siteCode: siteCode || null,
         });
         setMovements(res.data || []);
       } catch (e: any) {
@@ -352,17 +359,16 @@ export function StockItemsPage() {
         setMovements([]);
       }
     },
-    [onlyWarehouse, warehouseSiteCode]
+    [warehouseSiteCode]
   );
 
   const applyWarehouseFilter = useCallback(
-    (only: boolean, siteCode: string) => {
+    (siteCode: string) => {
       const code = String(siteCode || '').trim();
-      setOnlyWarehouse(only);
       setWarehouseSiteCode(code);
-      writeStoredWarehouseFilter(only, code);
+      writeStoredWarehouseSiteCode(code);
       if (selected?.itemCode) {
-        void loadMovements(selected.itemCode, { only, siteCode: code });
+        void loadMovements(selected.itemCode, { siteCode: code });
       }
     },
     [loadMovements, selected?.itemCode]
@@ -638,6 +644,28 @@ export function StockItemsPage() {
       onClick: () => selected?.itemCode && void loadMovements(selected.itemCode),
     }),
     [loadMovements, selected]
+  );
+
+  /** Depot filter on Statement toolbar — selecting a site = warehouse-only; clear = all. */
+  const warehouseToolbarOptions = useMemo(
+    () => ({
+      dataSource: statementSiteStore,
+      value: warehouseSiteCode || null,
+      valueExpr: 'code',
+      displayExpr: siteDisplay,
+      searchEnabled: true,
+      searchTimeout: 200,
+      showClearButton: true,
+      width: 220,
+      height: 28,
+      stylingMode: 'outlined' as const,
+      placeholder: 'Warehouse…',
+      elementAttr: { 'aria-label': 'Warehouse filter' },
+      onValueChanged: (e: { value?: string | null }) => {
+        applyWarehouseFilter(String(e.value || ''));
+      },
+    }),
+    [statementSiteStore, warehouseSiteCode, applyWarehouseFilter]
   );
 
   const prevStatementToolbar = useMemo(
@@ -1194,32 +1222,6 @@ export function StockItemsPage() {
         {...(!showStatement ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
         aria-hidden={!showStatement}
       >
-        <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-3 py-1.5">
-          <label className="flex items-center gap-2 text-[13px] text-slate-700">
-            <CheckBox
-              value={onlyWarehouse}
-              onValueChanged={(e) => applyWarehouseFilter(Boolean(e.value), warehouseSiteCode)}
-            />
-            <span>Only Ware House</span>
-          </label>
-          <DxSelectBox
-            dataSource={statementSiteStore}
-            value={warehouseSiteCode || null}
-            valueExpr="code"
-            displayExpr={siteDisplay}
-            searchEnabled
-            searchTimeout={200}
-            showClearButton
-            width={240}
-            height={28}
-            stylingMode="outlined"
-            disabled={!onlyWarehouse}
-            placeholder="Select warehouse…"
-            onValueChanged={(e) =>
-              applyWarehouseFilter(onlyWarehouse, String(e.value || ''))
-            }
-          />
-        </div>
         {!statementLayout.layoutReady ? (
           <div className="min-h-0 flex-1" />
         ) : (
@@ -1255,6 +1257,12 @@ export function StockItemsPage() {
             <Toolbar>
               <GridItem widget="dxButton" location="before" options={prevStatementToolbar} />
               <GridItem widget="dxButton" location="before" options={nextStatementToolbar} />
+              <GridItem
+                widget="dxSelectBox"
+                location="before"
+                locateInMenu="auto"
+                options={warehouseToolbarOptions}
+              />
               <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
