@@ -116,7 +116,13 @@ export function startMinervaAtlasSync(opts: StartOpts): SyncJob {
     }
   }
 
-  const slice = (opts.slice || 'movements,docs').trim() || 'movements,docs';
+  // Always rematch ALLSTOCK + SI warehouse (depots) so Sync stays Minerva-aligned
+  // even when older clients still POST movements,docs without depots.
+  let slice = (opts.slice || 'movements,docs').trim() || 'movements,docs';
+  const parts = slice.split(',').map((p) => p.trim()).filter(Boolean);
+  if (!parts.includes('depots')) {
+    slice = ['depots', ...parts].join(',');
+  }
   const job: SyncJob = {
     id: randomUUID(),
     phase: 'queued',
