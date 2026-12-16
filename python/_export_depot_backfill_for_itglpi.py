@@ -66,6 +66,24 @@ def main() -> None:
             w.writerow(row)
             n_hdr += 1
 
+    # source_id map — survives UUID drift between DESKTOP dump and it-glpi
+    hdr_src_path = OUT / "si_header_warehouse_by_source.csv"
+    with hdr_src_path.open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["source_id", "warehouse"])
+        cur.execute(
+            """
+            SELECT source_id, warehouse FROM sales_orders
+            WHERE doc_type='sales_invoice'
+              AND source_id IS NOT NULL AND TRIM(source_id) <> ''
+              AND warehouse IS NOT NULL AND TRIM(warehouse) <> ''
+            """
+        )
+        n_hdr_src = 0
+        for row in cur.fetchall():
+            w.writerow(row)
+            n_hdr_src += 1
+
     line_path = OUT / "si_line_warehouse.csv"
     with line_path.open("w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
@@ -89,11 +107,35 @@ def main() -> None:
             if n_line % 200000 < 20000:
                 print(f"lines exported {n_line}")
 
+    line_src_path = OUT / "si_line_warehouse_by_source.csv"
+    with line_src_path.open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["source_id", "warehouse"])
+        cur.execute(
+            """
+            SELECT sol.source_id, sol.warehouse
+            FROM sales_order_lines sol
+            JOIN sales_orders so ON so.id = sol.sales_order_id
+            WHERE so.doc_type='sales_invoice'
+              AND sol.source_id IS NOT NULL AND TRIM(sol.source_id) <> ''
+              AND sol.warehouse IS NOT NULL AND TRIM(sol.warehouse) <> ''
+            """
+        )
+        n_line_src = 0
+        while True:
+            rows = cur.fetchmany(20000)
+            if not rows:
+                break
+            w.writerows(rows)
+            n_line_src += len(rows)
+
     print(
         {
             "sites": n_sites,
             "headers": n_hdr,
+            "headers_by_source": n_hdr_src,
             "lines": n_line,
+            "lines_by_source": n_line_src,
             "out": str(OUT),
         }
     )

@@ -119,7 +119,10 @@ export function Header() {
     setProgressLine('Starting Minerva→ATLAS sync…');
     toastIdRef.current = toast.loading('Starting Minerva→ATLAS sync…');
     try {
-      const res = await apiService.startMinervaSync({ slice: 'movements,docs' });
+      // depots first: ALLSTOCK → stock_sites + rematch SI warehouse from Minerva SITE
+      const res = await apiService.startMinervaSync({
+        slice: 'depots,movements,docs',
+      });
       const job = res.data as SyncJob;
       if (job?.lastLine) setProgressLine(job.lastLine);
       watchJob(job.id);
@@ -214,7 +217,7 @@ export function Header() {
                 type="button"
                 onClick={onSyncClick}
                 disabled={syncing}
-                title="Sync Minerva → ATLAS (movements + docs, ALIOSS read-only)"
+                title="Sync Minerva → ATLAS (depots + movements + docs, ALIOSS read-only)"
                 className={cn(
                   'inline-flex h-7 items-center gap-1.5 rounded border border-brand-steel/30 bg-slate-50 px-2.5 text-[11px] font-medium tracking-wide text-brand-ink',
                   'hover:bg-slate-100 disabled:cursor-wait disabled:opacity-70'

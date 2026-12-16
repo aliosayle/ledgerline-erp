@@ -261,6 +261,128 @@ def backfill_si_headers(ibc, cur, *, dry_run: bool, limit: int | None) -> dict:
     }
 
 
+def backfill_inherit_header_warehouse(cur, *, dry_run: bool, limit: int | None) -> dict:
+    """Fill blank SI lines from header warehouse when Minerva header SITE is known.
+
+    Covers stale/wrong line source_id (ATLAS ITEMS.ID ≠ live Minerva ID) where
+    INVOICE.SITE was already backfilled onto the header. Does not invent sites
+    for ATLAS-native docs (no source_id on header).
+    """
+    cur.execute(
+        """
+        SELECT COUNT(*)
+        FROM sales_order_lines sol
+        JOIN sales_orders so ON so.id = sol.sales_order_id
+        WHERE so.doc_type = 'sales_invoice'
+          AND so.source_id IS NOT NULL AND TRIM(so.source_id) <> ''
+          AND so.warehouse IS NOT NULL AND TRIM(so.warehouse) <> ''
+          AND (sol.warehouse IS NULL OR TRIM(sol.warehouse) = '')
+        """
+    )
+    needed = int(cur.fetchone()[0])
+    print(f"[si-inherit] blank lines with filled Minerva header: {needed}")
+    if needed == 0:
+        return {"lines_needed": 0, "lines_updated": 0}
+
+    if dry_run:
+        return {"lines_needed": needed, "lines_updated": 0, "lines_would_update": needed}
+
+    if limit:
+        cur.execute(
+            """
+            SELECT sol.id
+            FROM sales_order_lines sol
+            JOIN sales_orders so ON so.id = sol.sales_order_id
+            WHERE so.doc_type = 'sales_invoice'
+              AND so.source_id IS NOT NULL AND TRIM(so.source_id) <> ''
+              AND so.warehouse IS NOT NULL AND TRIM(so.warehouse) <> ''
+              AND (sol.warehouse IS NULL OR TRIM(sol.warehouse) = '')
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        ids = [r[0] for r in cur.fetchall()]
+        updated = 0
+        for i in range(0, len(ids), 500):
+            part = ids[i : i + 500]
+            ph = ",".join(["%s"] * len(part))
+            cur.execute(
+                f"""
+                UPDATE sales_order_lines sol
+                JOIN sales_orders so ON so.id = sol.sales_order_id
+                SET sol.warehouse = so.warehouse
+                WHERE sol.id IN ({ph})
+                """,
+                part,
+            )
+            updated += cur.rowcount
+    else:
+        cur.execute(
+            """
+            UPDATE sales_order_lines sol
+            JOIN sales_orders so ON so.id = sol.sales_order_id
+            SET sol.warehouse = so.warehouse
+            WHERE so.doc_type = 'sales_invoice'
+              AND so.source_id IS NOT NULL AND TRIM(so.source_id) <> ''
+              AND so.warehouse IS NOT NULL AND TRIM(so.warehouse) <> ''
+              AND (sol.warehouse IS NULL OR TRIM(sol.warehouse) = '')
+            """
+        )
+        updated = cur.rowcount
+    cur.connection.commit()
+    return {"lines_needed": needed, "lines_updated": int(updated)}
+
+
+def leftover_breakdown(cur) -> dict:
+    """Classify remaining blank SI warehouses (native vs Minerva-sourced)."""
+    cur.execute(
+        """
+        SELECT
+          SUM(CASE WHEN source_id IS NULL OR TRIM(source_id)='' THEN 1 ELSE 0 END) native,
+          SUM(CASE WHEN source_id IS NOT NULL AND TRIM(source_id)<>'' THEN 1 ELSE 0 END) with_src
+        FROM sales_orders
+        WHERE doc_type='sales_invoice'
+          AND (warehouse IS NULL OR TRIM(warehouse)='')
+        """
+    )
+    hn, hs = cur.fetchone()
+    cur.execute(
+        """
+        SELECT
+          SUM(CASE WHEN so.source_id IS NULL OR TRIM(so.source_id)='' THEN 1 ELSE 0 END) native_hdr,
+          SUM(CASE WHEN so.source_id IS NOT NULL AND TRIM(so.source_id)<>''
+                    AND (sol.source_id IS NULL OR TRIM(sol.source_id)='') THEN 1 ELSE 0 END) minerva_hdr_no_line_src,
+          SUM(CASE WHEN so.source_id IS NOT NULL AND TRIM(so.source_id)<>''
+                    AND sol.source_id IS NOT NULL AND TRIM(sol.source_id)<>'' THEN 1 ELSE 0 END) with_line_src
+        FROM sales_order_lines sol
+        JOIN sales_orders so ON so.id = sol.sales_order_id
+        WHERE so.doc_type='sales_invoice'
+          AND (sol.warehouse IS NULL OR TRIM(sol.warehouse)='')
+        """
+    )
+    ln, lm, ls = cur.fetchone()
+    cur.execute(
+        """
+        SELECT so.doc_no, so.source_id
+        FROM sales_orders so
+        WHERE so.doc_type='sales_invoice'
+          AND (so.warehouse IS NULL OR TRIM(so.warehouse)='')
+          AND (so.source_id IS NULL OR TRIM(so.source_id)='')
+        ORDER BY so.doc_no
+        LIMIT 20
+        """
+    )
+    native_hdrs = [{"doc_no": a, "source_id": b} for a, b in cur.fetchall()]
+    return {
+        "blank_headers_native": int(hn or 0),
+        "blank_headers_with_source_id": int(hs or 0),
+        "blank_lines_native_header": int(ln or 0),
+        "blank_lines_minerva_header_no_line_src": int(lm or 0),
+        "blank_lines_with_line_source_id": int(ls or 0),
+        "native_blank_headers_sample": native_hdrs,
+    }
+
+
 def backfill_si_lines(ibc, cur, *, dry_run: bool, limit: int | None) -> dict:
     """ITEMS.SITE → sales_order_lines.warehouse via temp table (source_id = ITEMS.ID)."""
     cur.execute(
@@ -494,11 +616,19 @@ def main() -> int:
         lines = backfill_si_lines(ibc, cur, dry_run=args.dry_run, limit=args.limit_si)
         stats["si_lines"] = lines
         print("[si-line]", lines)
+        # Stale line source_id → inherit INVOICE.SITE from header
+        inherit = backfill_inherit_header_warehouse(
+            cur, dry_run=args.dry_run, limit=args.limit_si
+        )
+        stats["si_inherit"] = inherit
+        print("[si-inherit]", inherit)
 
     stats["after"] = counts(cur)
+    stats["leftovers"] = leftover_breakdown(cur)
     stats["sample"] = sample_proof(cur)
     stats["elapsed_s"] = round(time.time() - t0, 1)
     print("AFTER", json.dumps(stats["after"], indent=2))
+    print("LEFTOVERS", json.dumps(stats["leftovers"], indent=2, default=str))
     print("SAMPLE", json.dumps(stats["sample"], indent=2, default=str))
 
     Path(args.out).write_text(json.dumps(stats, indent=2, default=str), encoding="utf-8")
