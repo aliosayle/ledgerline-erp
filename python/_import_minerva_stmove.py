@@ -154,6 +154,30 @@ def ensure_schema(cur) -> None:
             cur.execute(
                 "ALTER TABLE stock_documents ADD UNIQUE KEY uq_sd_source (source_id)"
             )
+    # Minerva STMOVE parity extras (SID → Client/Account, price/disc/pack/vat, inv note)
+    for col, ddl in (
+        ("party_account_code", "VARCHAR(64) NULL"),
+        ("unit_price", "DECIMAL(18,6) NULL"),
+        ("discount_pct", "DECIMAL(18,4) NULL"),
+        ("pack_qty", "DECIMAL(18,4) NULL"),
+        ("vat_pct", "DECIMAL(18,4) NULL"),
+        ("lot_qty", "DECIMAL(18,4) NULL"),
+        ("bone", "VARCHAR(64) NULL"),
+        ("inv_auto_no", "VARCHAR(64) NULL"),
+        ("inv_note", "VARCHAR(500) NULL"),
+        ("carton_qty", "DECIMAL(18,4) NULL"),
+    ):
+        cur.execute(
+            """
+            SELECT COUNT(*) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'stock_movements'
+              AND COLUMN_NAME = %s
+            """,
+            (col,),
+        )
+        if cur.fetchone()[0] == 0:
+            cur.execute(f"ALTER TABLE stock_movements ADD COLUMN {col} {ddl}")
 
 
 def atlas_max_source_id(cur) -> int:
@@ -183,6 +207,29 @@ def row_tuple(r: dict[str, Any]) -> tuple | None:
     doc_no = str(r.get("ID") or "").strip()[:64] or None
     site = str(r.get("SITE") or "").strip()[:64] or None
     tsite = str(r.get("TSITE") or "").strip()[:64] or None
+    sid = str(r.get("SID") or "").strip()[:64] or None
+    price = r.get("PRICE")
+    disc = r.get("DISCOUNT")
+    pack = r.get("PACK")
+    vat = r.get("VAT")
+    auto = r.get("AUTONO")
+    auto_s = str(int(auto)) if auto is not None and str(auto).strip() != "" else None
+    try:
+        price_f = float(price) if price is not None else None
+    except (TypeError, ValueError):
+        price_f = None
+    try:
+        disc_f = float(disc) if disc is not None else None
+    except (TypeError, ValueError):
+        disc_f = None
+    try:
+        pack_f = float(pack) if pack is not None else None
+    except (TypeError, ValueError):
+        pack_f = None
+    try:
+        vat_f = float(vat) if vat is not None else None
+    except (TypeError, ValueError):
+        vat_f = None
     return (
         str(uuid.uuid4()),
         item,
@@ -197,6 +244,12 @@ def row_tuple(r: dict[str, Any]) -> tuple | None:
         tsite,
         "minerva STMOVE",
         str(int(id2)),
+        sid,
+        price_f,
+        disc_f,
+        pack_f,
+        vat_f,
+        auto_s,
     )
 
 
@@ -205,8 +258,9 @@ def row_tuple(r: dict[str, Any]) -> tuple | None:
 INSERT_SQL = """
 INSERT IGNORE INTO stock_movements (
   id, item_code, moved_at, qty_in, qty_out, qty_delta,
-  doc_family, doc_type, doc_no, site_from, site_to, note, source_item_id
-) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+  doc_family, doc_type, doc_no, site_from, site_to, note, source_item_id,
+  party_account_code, unit_price, discount_pct, pack_qty, vat_pct, inv_auto_no
+) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
 """
 
 
@@ -220,7 +274,8 @@ def fetch_keyset(
         where.append("FTYPE = ?")
         params.append(ftype)
     sql = (
-        f"SELECT ID2, ID, FTYPE, FDATE, ITEM, SITE, TSITE, DEBITQTY, CREDITQTY "
+        f"SELECT ID2, ID, FTYPE, FDATE, ITEM, SITE, TSITE, DEBITQTY, CREDITQTY, "
+        f"SID, PRICE, DISCOUNT, PACK, VAT, AUTONO "
         f"FROM STMOVE WHERE {' AND '.join(where)} "
         f"ORDER BY ID2 ROWS 1 TO {int(batch)}"
     )

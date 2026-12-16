@@ -471,20 +471,33 @@ class ApiService {
     );
   }
 
-  getStockMovements(opts?: { itemCode?: string; docId?: string; limit?: number }) {
+  getStockMovements(opts?: {
+    itemCode?: string;
+    docId?: string;
+    limit?: number;
+    siteCode?: string;
+  }) {
     const params = new URLSearchParams();
     if (opts?.itemCode) params.set('itemCode', opts.itemCode);
     if (opts?.docId) params.set('docId', opts.docId);
     if (opts?.limit != null) params.set('limit', String(opts.limit));
+    if (opts?.siteCode) params.set('siteCode', opts.siteCode);
     const qs = params.toString();
     return this.request<{ success: boolean; data: any[] }>(
       `/stock-items/movements${qs ? `?${qs}` : ''}`
     );
   }
 
-  getStockItemMovements(itemCode: string, limit = 200) {
+  getStockItemMovements(
+    itemCode: string,
+    limit = 200,
+    opts?: { siteCode?: string | null }
+  ) {
+    const params = new URLSearchParams();
+    params.set('limit', String(limit));
+    if (opts?.siteCode) params.set('siteCode', opts.siteCode);
     return this.request<{ success: boolean; data: any[] }>(
-      `/stock-items/by-code/${encodeURIComponent(itemCode)}/movements?limit=${limit}`
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/movements?${params.toString()}`
     );
   }
 
