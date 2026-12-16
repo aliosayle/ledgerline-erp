@@ -73,6 +73,7 @@ router.get(
       allowedItemCodes,
       viewFrom,
       withRunningBalance: true,
+      siteCode: typeof req.query.siteCode === 'string' ? req.query.siteCode : null,
     });
     res.json({
       success: true,
@@ -98,6 +99,7 @@ router.get(
       allowedItemCodes,
       viewFrom,
       withRunningBalance: true,
+      siteCode: typeof req.query.siteCode === 'string' ? req.query.siteCode : null,
     });
     res.json({
       success: true,
