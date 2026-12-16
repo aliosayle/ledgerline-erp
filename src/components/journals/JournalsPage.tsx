@@ -202,6 +202,7 @@ type JeHeaderCarry = {
 /**
  * Minerva-style new JE line: copy the previous row, swapping Debit↔Credit
  * (and LC / Amount 2 counterparts) so the balancing side is ready to edit.
+ * Acc stays empty (like SI/SO clearing ITEM on append); Cur/Job/etc. still carry.
  */
 function carryForwardFromPrev(prev: JeLine | undefined, header: JeHeaderCarry): Partial<JeLine> {
   const headerDate = header.journalDate || today();
@@ -221,9 +222,10 @@ function carryForwardFromPrev(prev: JeLine | undefined, header: JeHeaderCarry): 
   const prevDebit2 = Number(prev.debit2) || 0;
   const prevCredit2 = Number(prev.credit2) || 0;
   return {
-    accountId: prev.accountId || '',
-    accountCode: prev.accountCode || '',
-    accountName: prev.accountName || '',
+    // Acc empty — SI/SO leave the key lookup blank on append.
+    accountId: '',
+    accountCode: '',
+    accountName: '',
     currencyId: prev.currencyId || '',
     currencyCode: prev.currencyCode || '',
     currRate: prev.currRate ?? header.currRate,
@@ -1079,10 +1081,6 @@ export function JournalsPage({
     const next = [...cur, newLine];
     linesRef.current = next;
     setLines(next);
-    if (carried.accountId) {
-      const cached = accountCacheRef.current.get(String(carried.accountId));
-      if (cached) void refreshAccInfo(cached);
-    }
     window.setTimeout(syncLinesGridDims, 30);
     return cur.length;
   };
