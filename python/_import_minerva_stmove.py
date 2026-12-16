@@ -11,7 +11,11 @@ Modes:
   python python/_import_minerva_stmove.py --dry-run
 
 Also upserts Minerva stock INVOICE headers (FTYPE 14/15/22/23) into
-stock_documents with source_id = INVOICE.ID (confirmed, history-only).
+stock_documents with source_id = INVOICE.ID (confirmed, view-only).
+
+After movements + headers: backfills stock_movements.doc_id from matching
+sales_orders / purchase_orders / stock_documents (source_id|doc_no), and
+hydrates empty stock_document_lines from those movements.
 
 Does NOT write to Firebird. Does NOT recompute stock_item_sites
 (use _import_minerva_sites_qty.py / SITES for on-hand truth).
@@ -364,8 +368,11 @@ def import_stmove(
     inserted = max(0, after_total - before_total)
 
     docs_upserted = 0
+    link_stats: dict[str, Any] = {}
     if not dry_run and not skip_docs:
         docs_upserted = import_stock_docs(ibc, cur, cn)
+        # Scope link/hydrate to rows at/above this run's watermark (avoid full-table UPDATE).
+        link_stats = link_movements_to_docs(cur, cn, since_source_id=watermark)
 
     cur.execute("SELECT COUNT(*) FROM stock_movements")
     total = cur.fetchone()[0]
@@ -391,6 +398,7 @@ def import_stmove(
         "inserted": inserted,
         "skipped": skipped,
         "stock_docs_upserted": docs_upserted,
+        "link_stats": link_stats,
         "movements_total": total,
         "movements_sourced": sourced,
         "max_source_item_id": int(max_sid or 0),
@@ -402,6 +410,145 @@ def import_stmove(
     }
     log(f"DONE {stats}")
     return stats
+
+
+def link_movements_to_docs(
+    cur, cn, *, since_source_id: int = 0, batch: int = 5000
+) -> dict[str, Any]:
+    """Set stock_movements.doc_id from ATLAS headers (batched); hydrate empty stock lines.
+
+    since_source_id scopes the link to STMOVE keys at/above the import watermark so
+    catch-up syncs do not run a multi-million-row UPDATE.
+    """
+    out: dict[str, Any] = {}
+    for family, table in (
+        ("sales", "sales_orders"),
+        ("purchase", "purchase_orders"),
+        ("stock", "stock_documents"),
+    ):
+        linked = 0
+        while True:
+            cur.execute(
+                f"""
+                SELECT m.id, d.id AS doc_uuid
+                FROM stock_movements m
+                INNER JOIN {table} d
+                  ON (d.source_id = m.doc_no OR d.doc_no = m.doc_no)
+                WHERE m.doc_family = %s
+                  AND m.doc_id IS NULL
+                  AND m.doc_no IS NOT NULL
+                  AND m.doc_no <> ''
+                  AND (
+                    %s <= 0
+                    OR (
+                      m.source_item_id REGEXP '^[0-9]+$'
+                      AND CAST(m.source_item_id AS UNSIGNED) > %s
+                    )
+                  )
+                LIMIT %s
+                """,
+                (family, since_source_id, since_source_id, batch),
+            )
+            rows = cur.fetchall()
+            if not rows:
+                break
+            case_parts = []
+            params: list[Any] = []
+            ids: list[str] = []
+            for mid, did in rows:
+                case_parts.append("WHEN %s THEN %s")
+                params.extend([mid, did])
+                ids.append(mid)
+            params.extend(ids)
+            cur.execute(
+                f"""
+                UPDATE stock_movements
+                SET doc_id = CASE id {' '.join(case_parts)} END
+                WHERE id IN ({','.join(['%s'] * len(ids))})
+                """,
+                params,
+            )
+            cn.commit()
+            linked += len(rows)
+            if len(rows) < batch:
+                break
+        out[f"{family}_linked"] = linked
+        log(f"  linked {family}: {linked}")
+
+    # Persist lines for Minerva stock headers that still have none (capped per run).
+    cur.execute(
+        """
+        SELECT sd.id, sd.source_id, sd.doc_no, sd.site_from, sd.site_to
+        FROM stock_documents sd
+        WHERE sd.source_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM stock_document_lines l
+            WHERE l.stock_document_id = sd.id
+          )
+        LIMIT 2000
+        """
+    )
+    docs = cur.fetchall()
+    lines_n = 0
+    docs_filled = 0
+    for doc_id, source_id, doc_no, site_from, site_to in docs:
+        src = str(source_id or doc_no or "").strip()
+        cur.execute(
+            """
+            SELECT
+              m.item_code,
+              ROUND(GREATEST(SUM(m.qty_in), SUM(m.qty_out)), 4) AS qty,
+              COALESCE(
+                NULLIF(MAX(m.site_from), ''),
+                NULLIF(MAX(m.site_to), ''),
+                %s
+              ) AS warehouse,
+              MAX(NULLIF(m.note, '')) AS note
+            FROM stock_movements m
+            WHERE m.doc_id = %s
+               OR (%s <> '' AND m.doc_family = 'stock' AND m.doc_no = %s)
+            GROUP BY m.item_code
+            ORDER BY MIN(m.moved_at), m.item_code
+            """,
+            (site_from or site_to, doc_id, src, src),
+        )
+        rows = cur.fetchall()
+        if not rows:
+            continue
+        i = 0
+        for item_code, qty, warehouse, note in rows:
+            code = str(item_code or "").strip()
+            if not code:
+                continue
+            i += 1
+            cur.execute(
+                """
+                INSERT INTO stock_document_lines
+                  (id, stock_document_id, line_no, item_code, description, qty, warehouse, note, sort_order)
+                VALUES (%s,%s,%s,%s,NULL,%s,%s,%s,%s)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    doc_id,
+                    i,
+                    code,
+                    abs(float(qty or 0)),
+                    warehouse or site_from or site_to,
+                    note,
+                    i,
+                ),
+            )
+            lines_n += 1
+        if i:
+            docs_filled += 1
+        if docs_filled % 200 == 0:
+            cn.commit()
+            log(f"  …stock lines docs_filled={docs_filled} lines={lines_n}")
+    cn.commit()
+    out["stock_docs_lined"] = docs_filled
+    out["stock_lines_inserted"] = lines_n
+    log(f"  stock lines: docs={docs_filled} lines={lines_n}")
+    return out
 
 
 def import_stock_docs(ibc, cur, cn) -> int:

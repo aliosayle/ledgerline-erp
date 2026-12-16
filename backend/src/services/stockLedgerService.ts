@@ -516,7 +516,8 @@ export async function listStockMovements(opts: {
 
   const lim = Math.min(2000, Math.max(1, Number(opts.limit) || 200));
   // Client/Account: prefer STMOVE.SID stored on movement (party_account_code) → accounts.name.
-  // SO/PO join remains a fallback (ship/contact/note); Minerva STMOVE often has doc_id NULL.
+  // SO/PO join remains a fallback (ship/contact/note). Minerva STMOVE often has doc_id NULL —
+  // Statement double-click resolves the ATLAS header via /movements/resolve-document (by doc_no).
   const sql = `
     SELECT
       m.*,
@@ -645,4 +646,129 @@ export async function listStockMovements(opts: {
       siteCode: siteCode || null,
     },
   };
+}
+
+const STOCK_STATEMENT_DOC_LABELS: Record<string, string> = {
+  sales_order: 'Sales Order',
+  sales_invoice: 'Sales Invoice',
+  sales_return: 'Return Sale',
+  purchase_order: 'Order',
+  purchase_invoice: 'Purchase Invoice',
+  purchase_return: 'Return Purchase',
+  stock_adjust_in: 'Adjust In',
+  stock_adjust_out: 'Adjust Out',
+  stock_opening: 'Opening',
+  stock_transfer: 'Transfer',
+};
+
+export type ResolvedStockMovementDoc = {
+  family: 'sales' | 'purchase' | 'stock';
+  docType: string;
+  id: string;
+  docNo: string | null;
+  label: string;
+  sourceId: string | null;
+  editable: boolean;
+};
+
+/** Resolve Statement row → ATLAS form document (doc_id or Minerva doc_no → source_id). */
+export async function resolveStockMovementDocument(opts: {
+  docId?: string | null;
+  docNo?: string | null;
+  docFamily?: string | null;
+  docType?: string | null;
+}): Promise<ResolvedStockMovementDoc | null> {
+  await ensureStockLedgerSchema();
+  const docId = String(opts.docId || '').trim();
+  const docNo = String(opts.docNo || '').trim();
+  const family = String(opts.docFamily || '').trim();
+  const docType = String(opts.docType || '').trim();
+
+  if (family === 'sales' || (!family && docType.startsWith('sales_'))) {
+    const so = await executeQuerySingle<{
+      id: string;
+      doc_type: string;
+      doc_no: string | null;
+      source_id: string | null;
+    }>(
+      `SELECT id, doc_type, doc_no, source_id FROM sales_orders
+       WHERE (? <> '' AND id = ?)
+          OR (? <> '' AND (source_id = ? OR doc_no = ?))
+       ORDER BY (id = ?) DESC, updated_at DESC
+       LIMIT 1`,
+      [docId, docId, docNo, docNo, docNo, docId]
+    );
+    if (so) {
+      return {
+        family: 'sales',
+        docType: so.doc_type,
+        id: so.id,
+        docNo: so.doc_no,
+        label: STOCK_STATEMENT_DOC_LABELS[so.doc_type] || so.doc_type,
+        sourceId: so.source_id || null,
+        editable: true,
+      };
+    }
+  }
+
+  if (family === 'purchase' || (!family && docType.startsWith('purchase_'))) {
+    const po = await executeQuerySingle<{
+      id: string;
+      doc_type: string;
+      doc_no: string | null;
+      source_id: string | null;
+    }>(
+      `SELECT id, doc_type, doc_no, source_id FROM purchase_orders
+       WHERE (? <> '' AND id = ?)
+          OR (? <> '' AND (source_id = ? OR doc_no = ?))
+       ORDER BY (id = ?) DESC, updated_at DESC
+       LIMIT 1`,
+      [docId, docId, docNo, docNo, docNo, docId]
+    );
+    if (po) {
+      return {
+        family: 'purchase',
+        docType: po.doc_type,
+        id: po.id,
+        docNo: po.doc_no,
+        label: STOCK_STATEMENT_DOC_LABELS[po.doc_type] || po.doc_type,
+        sourceId: po.source_id || null,
+        editable: true,
+      };
+    }
+  }
+
+  if (
+    family === 'stock' ||
+    (!family && docType.startsWith('stock_')) ||
+    (!family && !docType && (docId || docNo))
+  ) {
+    const sd = await executeQuerySingle<{
+      id: string;
+      doc_type: string;
+      doc_no: string | null;
+      source_id: string | null;
+    }>(
+      `SELECT id, doc_type, doc_no, source_id FROM stock_documents
+       WHERE (? <> '' AND id = ?)
+          OR (? <> '' AND (source_id = ? OR doc_no = ?))
+       ORDER BY (id = ?) DESC, updated_at DESC
+       LIMIT 1`,
+      [docId, docId, docNo, docNo, docNo, docId]
+    );
+    if (sd) {
+      return {
+        family: 'stock',
+        docType: sd.doc_type,
+        id: sd.id,
+        docNo: sd.doc_no,
+        label: STOCK_STATEMENT_DOC_LABELS[sd.doc_type] || sd.doc_type,
+        sourceId: sd.source_id || null,
+        // Minerva headers: sites qty came from SITES snapshot — reverse/repost unsafe.
+        editable: !sd.source_id,
+      };
+    }
+  }
+
+  return null;
 }

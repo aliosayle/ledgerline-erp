@@ -8,7 +8,10 @@ import {
   searchStockItems,
   updateStockItem,
 } from '../services/stockItemService';
-import { listStockMovements } from '../services/stockLedgerService';
+import {
+  listStockMovements,
+  resolveStockMovementDocument,
+} from '../services/stockLedgerService';
 import {
   listDistinctSiteCodes,
   listItemSites,
@@ -56,6 +59,20 @@ const STOCK_HISTORY = [
   'stock_movements:view_list',
   'stock_movements:view_history',
 ] as const;
+
+router.get(
+  '/movements/resolve-document',
+  requirePermission(...STOCK_HISTORY),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const doc = await resolveStockMovementDocument({
+      docId: typeof req.query.docId === 'string' ? req.query.docId : null,
+      docNo: typeof req.query.docNo === 'string' ? req.query.docNo : null,
+      docFamily: typeof req.query.docFamily === 'string' ? req.query.docFamily : null,
+      docType: typeof req.query.docType === 'string' ? req.query.docType : null,
+    });
+    res.json({ success: true, data: doc });
+  })
+);
 
 router.get(
   '/movements',

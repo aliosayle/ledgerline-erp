@@ -501,6 +501,32 @@ class ApiService {
     );
   }
 
+  resolveStockMovementDocument(opts: {
+    docId?: string | null;
+    docNo?: string | null;
+    docFamily?: string | null;
+    docType?: string | null;
+  }) {
+    const params = new URLSearchParams();
+    if (opts.docId) params.set('docId', opts.docId);
+    if (opts.docNo) params.set('docNo', opts.docNo);
+    if (opts.docFamily) params.set('docFamily', opts.docFamily);
+    if (opts.docType) params.set('docType', opts.docType);
+    const qs = params.toString();
+    return this.request<{
+      success: boolean;
+      data: {
+        family: 'sales' | 'purchase' | 'stock';
+        docType: string;
+        id: string;
+        docNo: string | null;
+        label: string;
+        sourceId: string | null;
+        editable: boolean;
+      } | null;
+    }>(`/stock-items/movements/resolve-document${qs ? `?${qs}` : ''}`);
+  }
+
   getStockItemSites(itemCode: string) {
     return this.request<{ success: boolean; data: any[] }>(
       `/stock-items/by-code/${encodeURIComponent(itemCode)}/sites`

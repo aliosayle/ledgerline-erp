@@ -14,6 +14,37 @@ export type ResolvedDoc = {
   label: string;
 };
 
+/** Tab chrome for Statement → sales / purchase forms (same pages as Account Statement). */
+export function stockStatementDocumentComponent(doc: {
+  family: 'sales' | 'purchase';
+  docType: string;
+  id: string;
+}): React.ReactNode {
+  if (doc.family === 'sales') {
+    return <SalesOrdersPage docType={doc.docType as SalesDocType} documentId={doc.id} />;
+  }
+  return (
+    <PurchasesPage
+      docType={doc.docType as 'purchase_order' | 'purchase_invoice' | 'purchase_return'}
+      documentId={doc.id}
+    />
+  );
+}
+
+export function stockStatementDocumentTabMeta(doc: {
+  family: 'sales' | 'purchase';
+  docType: string;
+  id: string;
+  docNo: string | null;
+  label: string;
+}) {
+  const no = doc.docNo || doc.id.slice(0, 8);
+  return {
+    title: `${doc.label} ${no}`,
+    path: `/stock/statement-doc/${doc.family}/${doc.docType}/${doc.id}`,
+  };
+}
+
 /** Render the ATLAS form for a resolved document, or ledger-line details fallback. */
 export function journalDocumentComponent(
   doc: ResolvedDoc | null,

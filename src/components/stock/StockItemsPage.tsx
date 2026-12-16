@@ -41,10 +41,31 @@ import {
 } from '../../lib/erpDataGrid';
 import { subscribeStockOp, subscribeStockOpClose } from '../../lib/stockOpBus';
 import { canUpdateEntryDate, getUserTimeWindow } from '../../lib/timeWindows';
+import {
+  stockStatementDocumentComponent,
+  stockStatementDocumentTabMeta,
+} from '../../lib/openJournalDocument';
+import { useTabs } from '../../contexts/TabContext';
 import { StockOpModal } from './StockOpModal';
 import type { StockDocType } from './StockDocumentsPage';
 
 type SiteOpt = { id?: string; code: string; name?: string | null };
+
+const STOCK_OP_DOC_TYPES = new Set<string>([
+  'stock_adjust_in',
+  'stock_adjust_out',
+  'stock_opening',
+  'stock_transfer',
+]);
+
+const TRADE_DOC_TYPES = new Set<string>([
+  'sales_order',
+  'sales_invoice',
+  'sales_return',
+  'purchase_order',
+  'purchase_invoice',
+  'purchase_return',
+]);
 
 function siteDisplay(s: SiteOpt | string | null | undefined) {
   if (!s) return '';
@@ -69,13 +90,6 @@ function makeStatementSiteStore() {
     },
   });
 }
-
-const EDITABLE_STOCK_DOC_TYPES = new Set<string>([
-  'stock_adjust_in',
-  'stock_adjust_out',
-  'stock_opening',
-  'stock_transfer',
-]);
 
 function formatPrice(v: number | null | undefined) {
   if (v == null || Number.isNaN(Number(v))) return '—';
@@ -194,6 +208,7 @@ function writeStoredStatementNavIds(ids: string[]) {
 
 export function StockItemsPage() {
   const { hasAnyPermission, user } = useAuth();
+  const { addTab } = useTabs();
   const stockTw = getUserTimeWindow(user, 'stock');
   const canViewStatement = hasAnyPermission([
     'stock_movements:view_list',
@@ -207,6 +222,17 @@ export function StockItemsPage() {
   const canEditStock = hasAnyPermission([
     'stock:create',
     'stock:edit',
+    'stock:write',
+  ] as any);
+  const canViewStockOps = hasAnyPermission([
+    'stock_ops:view_list',
+    'stock_ops:edit',
+    'stock_ops:create',
+    'stock_ops:transfer',
+    'stock_ops:adjust',
+    'stock_ops:opening',
+    'stock:view_list',
+    'stock:read',
     'stock:write',
   ] as any);
   const canEditStockOps = hasAnyPermission([
@@ -491,27 +517,80 @@ export function StockItemsPage() {
     async (row: any) => {
       if (!row) return;
       const docType = String(row.docType || '');
-      if (!EDITABLE_STOCK_DOC_TYPES.has(docType)) {
-        toast.message('Only Transfer / Adjust / Opening stock documents open here');
+      const docFamily = String(row.docFamily || '');
+      const docId = String(row.docId || '').trim();
+      const docNo = String(row.docNo || '').trim();
+
+      if (
+        !STOCK_OP_DOC_TYPES.has(docType) &&
+        !TRADE_DOC_TYPES.has(docType) &&
+        docFamily !== 'sales' &&
+        docFamily !== 'purchase' &&
+        docFamily !== 'stock'
+      ) {
+        toast.message('No ATLAS form for this movement type yet');
         return;
       }
-      const docId = String(row.docId || '').trim();
-      if (!docId) {
+
+      let resolved: {
+        family: 'sales' | 'purchase' | 'stock';
+        docType: string;
+        id: string;
+        docNo: string | null;
+        label: string;
+        sourceId: string | null;
+        editable: boolean;
+      } | null = null;
+
+      try {
+        const res = await apiService.resolveStockMovementDocument({
+          docId: docId || null,
+          docNo: docNo || null,
+          docFamily: docFamily || null,
+          docType: docType || null,
+        });
+        resolved = res.data || null;
+      } catch (e: any) {
+        toast.error(e.message || 'Could not resolve document');
+        return;
+      }
+
+      if (!resolved) {
         toast.message('This movement has no linked ATLAS document (imported history)');
         return;
       }
-      if (!canEditStockOps) {
-        toast.error('No permission to edit stock documents');
+
+      if (resolved.family === 'sales' || resolved.family === 'purchase') {
+        const meta = stockStatementDocumentTabMeta(resolved);
+        addTab({
+          title: meta.title,
+          path: meta.path,
+          component: stockStatementDocumentComponent(resolved),
+          closable: true,
+        });
+        return;
+      }
+
+      // Stock Transfer / Adjust / Opening
+      if (!STOCK_OP_DOC_TYPES.has(resolved.docType)) {
+        toast.message('No ATLAS stock form for this document type yet');
+        return;
+      }
+      if (!canViewStockOps && !canEditStockOps) {
+        toast.error('No permission to open stock documents');
         return;
       }
       // Outside update window: still open (StockOpModal switches to view-only).
-      if (!canUpdateEntryDate(row.movedAt || row.docDate, stockTw.updateMaxAgeDays)) {
+      if (
+        resolved.editable &&
+        !canUpdateEntryDate(row.movedAt || row.docDate, stockTw.updateMaxAgeDays)
+      ) {
         toast.message('Outside update time window — opening view only');
       }
-      setOpDocId(docId);
-      setOpModal(docType as StockDocType);
+      setOpDocId(resolved.id);
+      setOpModal(resolved.docType as StockDocType);
     },
-    [canEditStockOps, stockTw.updateMaxAgeDays]
+    [addTab, canEditStockOps, canViewStockOps, stockTw.updateMaxAgeDays]
   );
 
   const captureStatementNavFromList = useCallback(
@@ -1311,8 +1390,7 @@ export function StockItemsPage() {
             >
               <GridButton
                 icon="edit"
-                hint="Open stock document"
-                disabled={!canEditStockOps}
+                hint="Open linked ATLAS document"
                 onClick={(e) => void openStatementDocument(e.row?.data)}
               />
             </Column>
