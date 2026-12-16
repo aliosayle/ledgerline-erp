@@ -133,6 +133,7 @@ export function SalesOrderForm({
   const jobStore = useMemo(() => masterLookupStore('jobs'), []);
   const contactStore = useMemo(() => masterLookupStore('contacts'), []);
   const departmentStore = useMemo(() => masterLookupStore('departments'), []);
+  const txnStore = useMemo(() => masterLookupStore('transaction_types'), []);
   const warehouseStore = useMemo(() => siteLookupStore(), []);
   const [header, setHeader] = useState({
     docNo: '',
@@ -155,7 +156,7 @@ export function SalesOrderForm({
     shipName: '',
     invAccountId: '' as string,
     vatAccountId: '' as string,
-    transactionType: '',
+    transactionType: 'ALL',
     orderNo: '',
     overCostPct: null as number | null,
     note: '',
@@ -501,7 +502,7 @@ export function SalesOrderForm({
       shipName: header.shipName || null,
       invAccountId: header.invAccountId || null,
       vatAccountId: header.vatAccountId || null,
-      transactionType: header.transactionType || null,
+      transactionType: header.transactionType || 'ALL',
       orderNo: header.orderNo || null,
       overCostPct: header.overCostPct,
       note: header.note || null,
@@ -809,6 +810,21 @@ export function SalesOrderForm({
                 stylingMode: 'outlined',
                 onValueChanged: (e: any) => setField('department', e.value || ''),
               })}
+            />
+          )}
+          {field(
+            'Transaction',
+            <SelectBox
+              dataSource={txnStore}
+              value={header.transactionType || 'ALL'}
+              valueExpr="id"
+              displayExpr={masterLookupDisplay}
+              searchEnabled
+              searchTimeout={200}
+              showClearButton
+              height={24}
+              stylingMode="outlined"
+              onValueChanged={(e) => setField('transactionType', e.value || 'ALL')}
             />
           )}
           {field(

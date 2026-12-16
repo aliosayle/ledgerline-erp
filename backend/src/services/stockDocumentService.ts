@@ -166,7 +166,7 @@ function mapLine(row: any) {
     id: row.id,
     lineNo: Number(row.line_no ?? 1),
     itemCode: row.item_code,
-    description: row.description || null,
+    description: row.description || row.stock_description || null,
     qty: n(row.qty),
     warehouse: row.warehouse || null,
     note: row.note || null,
@@ -326,12 +326,29 @@ export async function getStockDocumentById(id: string) {
   const rows = await executeQuery(`SELECT * FROM stock_documents WHERE id = ? LIMIT 1`, [id]);
   if (!rows[0]) return null;
   let lines = await executeQuery(
-    `SELECT * FROM stock_document_lines WHERE stock_document_id = ? ORDER BY sort_order, line_no`,
+    `SELECT sdl.*,
+            si.description AS stock_description
+     FROM stock_document_lines sdl
+     LEFT JOIN stock_items si ON si.item_code = sdl.item_code
+     WHERE sdl.stock_document_id = ?
+     ORDER BY sdl.sort_order, sdl.line_no`,
     [id]
   );
   // Minerva stock headers were imported without lines — hydrate from STMOVE-linked movements.
   if (!lines.length && (rows[0].source_id || rows[0].doc_no)) {
     lines = await hydrateStockDocumentLinesFromMovements(rows[0]);
+    // Re-read with stock_items join so ITEM shows code — name like SI.
+    if (lines.length) {
+      lines = await executeQuery(
+        `SELECT sdl.*,
+                si.description AS stock_description
+         FROM stock_document_lines sdl
+         LEFT JOIN stock_items si ON si.item_code = sdl.item_code
+         WHERE sdl.stock_document_id = ?
+         ORDER BY sdl.sort_order, sdl.line_no`,
+        [id]
+      );
+    }
   }
   return mapHeader(rows[0], lines);
 }

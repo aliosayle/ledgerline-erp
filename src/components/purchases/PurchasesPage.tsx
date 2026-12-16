@@ -29,7 +29,7 @@ import {
   isStockLineEmpty,
   normalizeStockCode,
   prepareLinesFilterEditors,
-  stockLineDisplayValue,
+  formatStockItemLabel,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
 import {
@@ -825,7 +825,15 @@ export function PurchasesPage({
               dataField="itemCode"
               caption="ITEM"
               minWidth={200}
-              calculateDisplayValue={stockLineDisplayValue}
+              calculateDisplayValue={(rowData: { itemCode?: string | null; description?: string | null }) => {
+                const code = String(rowData?.itemCode || '').trim();
+                if (!code) return '';
+                const cached = stockCacheRef.current.get(code);
+                return formatStockItemLabel(
+                  code,
+                  rowData?.description || cached?.description || null
+                );
+              }}
               selectedFilterOperation="contains"
               filterOperations={['contains', 'startswith', '=']}
               calculateFilterExpression={(filterValue: string, selectedFilterOperation?: string) => {

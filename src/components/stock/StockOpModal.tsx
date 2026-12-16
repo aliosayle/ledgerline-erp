@@ -10,15 +10,15 @@ import { toast } from 'sonner';
 import CustomStore from 'devextreme/data/custom_store';
 import { X } from 'lucide-react';
 import apiService from '../../services/apiService';
-import type { StockItem } from '../../types';
+import type { Account, Currency, StockItem } from '../../types';
 import { showAtlasConfirm } from '../../lib/atlasConfirm';
 import {
   attachLinesArrowOnEditorPreparing,
+  formatStockItemLabel,
   handleLinesArrowKey,
   isStockLineEmpty,
   lineDeleteCancelFlag,
   normalizeStockCode,
-  stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
 import { setStockOpCloseGuard } from '../../lib/stockOpBus';
@@ -35,7 +35,7 @@ import type { StockDocType } from './StockDocumentsPage';
 type SiteOpt = { id: string; code: string; name: string };
 type LookupOpt = { id: string; name: string };
 
-function masterLookupStore(kind: 'jobs' | 'contacts' | 'departments') {
+function masterLookupStore(kind: 'jobs' | 'contacts' | 'departments' | 'transaction_types') {
   return new CustomStore({
     key: 'id',
     useDefaultSearch: false,
@@ -45,6 +45,51 @@ function masterLookupStore(kind: 'jobs' | 'contacts' | 'departments') {
       return (await apiService.getLookups(kind, q || undefined)).data || [];
     },
   });
+}
+
+function accountLookupStore() {
+  return new CustomStore({
+    key: 'id',
+    useDefaultSearch: false,
+    byKey: async (key: string) => {
+      const res = await apiService.getAccount(String(key));
+      return res.data;
+    },
+    load: async (loadOptions) => {
+      const q = String(loadOptions.searchValue ?? '').trim();
+      const res = await apiService.searchAccounts(q, {
+        limit: 40,
+        postableOnly: true,
+        scope: 'transact',
+      });
+      return res.data;
+    },
+  });
+}
+
+function accountDisplay(a: Account | null | undefined) {
+  return a ? `${a.code} — ${a.name}` : '';
+}
+
+/** Resolve Acc stub (id / code / name) to account id for SelectBox value. */
+async function resolveAccountId(raw: string): Promise<string> {
+  const q = String(raw || '').trim();
+  if (!q) return '';
+  try {
+    if (/^[0-9a-f-]{36}$/i.test(q)) {
+      const res = await apiService.getAccount(q);
+      if (res.data?.id) return String(res.data.id);
+    }
+    const rows = (await apiService.searchAccounts(q, { limit: 10, postableOnly: true, scope: 'transact' }))
+      .data || [];
+    const hit =
+      rows.find((r: Account) => String(r.code) === q) ||
+      rows.find((r: Account) => String(r.name).toUpperCase() === q.toUpperCase()) ||
+      rows[0];
+    return hit?.id ? String(hit.id) : '';
+  } catch {
+    return '';
+  }
 }
 
 function siteLookupStore() {
@@ -140,8 +185,10 @@ type Header = {
   siteFrom: string;
   priceCat: string;
   pendingIn: boolean;
-  accName: string;
-  invAcc: string;
+  /** Chart account id for Acc # (Minerva GENERAL STOCK). */
+  accAccountId: string;
+  /** Optional inventory posting account id. */
+  invAccAccountId: string;
   transaction: string;
   carNo: string;
   type: string;
@@ -154,13 +201,13 @@ const emptyHeader = (): Header => ({
   docDate: new Date(),
   job: '',
   department: '',
-  currency: 'US',
+  currency: 'USD',
   contact: '',
   siteFrom: '',
   priceCat: '',
   pendingIn: false,
-  accName: 'GENERAL STOCK',
-  invAcc: '',
+  accAccountId: '',
+  invAccAccountId: '',
   transaction: 'ALL',
   carNo: '',
   type: '',
@@ -178,8 +225,8 @@ function serializeHeader(h: Header, siteToVal: string): string {
     siteFrom: h.siteFrom,
     priceCat: h.priceCat,
     pendingIn: h.pendingIn,
-    accName: h.accName,
-    invAcc: h.invAcc,
+    accAccountId: h.accAccountId,
+    invAccAccountId: h.invAccAccountId,
     transaction: h.transaction,
     carNo: h.carNo,
     type: h.type,
@@ -287,16 +334,26 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
     setEditingId(null);
     setReadOnly(false);
     markPristine(h, '', next);
+    // Default Acc # → GENERAL STOCK (Minerva stock chrome).
+    void resolveAccountId('GENERAL STOCK').then((id) => {
+      if (!id) return;
+      setHeader((prev) => {
+        if (prev.accAccountId) return prev;
+        const nextH = { ...prev, accAccountId: id };
+        markPristine(nextH, siteToRef.current, linesRef.current);
+        return nextH;
+      });
+    });
   }, [markPristine]);
 
   const applyLoadedDoc = useCallback(
-    (doc: any) => {
+    async (doc: any) => {
       const h = emptyHeader();
       h.autoNo = String(doc.docNo || '');
       h.docDate = doc.docDate ? new Date(doc.docDate) : new Date();
       h.siteFrom = String(doc.siteFrom || '');
       h.note = String(doc.note || '');
-      // Light parse of stub bits written on create (Job=… · Depart=… · PendingIn · note)
+      // Light parse of stub bits written on create (Job=… · Depart=… · Acc=… · Txn=… · PendingIn · note)
       const noteRaw = String(doc.note || '');
       const take = (key: string) => {
         const m = noteRaw.match(new RegExp(`${key}=([^·]+)`));
@@ -309,7 +366,10 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
       h.priceCat = take('PriceCat');
       h.carNo = take('Car');
       h.type = take('Type');
+      h.transaction = take('Txn') || take('Transaction') || h.transaction;
       h.pendingIn = /\bPendingIn\b/.test(noteRaw);
+      const accRaw = take('Acc') || take('AccId');
+      const invRaw = take('InvAcc') || take('InvAccId');
       const siteToVal = String(doc.siteTo || '');
       const docLines = Array.isArray(doc.lines) ? doc.lines : [];
       const next: Line[] =
@@ -328,6 +388,34 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
               })
             )
           : [blankLine(1)];
+      for (const l of next) {
+        const code = String(l.itemCode || '').trim();
+        if (!code) continue;
+        stockCacheRef.current.set(code, {
+          itemCode: code,
+          description: l.description || null,
+        } as StockItem);
+      }
+      const [accId, invId] = await Promise.all([
+        resolveAccountId(accRaw || 'GENERAL STOCK'),
+        resolveAccountId(invRaw),
+      ]);
+      h.accAccountId = accId;
+      h.invAccAccountId = invId;
+      // Strip chrome keys from free-text note display
+      const freeNote = noteRaw
+        .split('·')
+        .map((p) => p.trim())
+        .filter(
+          (p) =>
+            p &&
+            !/^(Job|Depart|Curr|Contact|PriceCat|Car|Type|Txn|Transaction|Acc|AccId|InvAcc|InvAccId)=/i.test(
+              p
+            ) &&
+            p !== 'PendingIn'
+        )
+        .join(' · ');
+      h.note = freeNote;
       setHeader(h);
       setSiteTo(siteToVal);
       linesRef.current = next;
@@ -439,7 +527,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
             return;
           }
           // source_id kept for Minerva trace; editability is time-window gated in applyLoadedDoc.
-          applyLoadedDoc(doc);
+          await applyLoadedDoc(doc);
         } catch (e: any) {
           if (!cancelled) {
             toast.error(e.message || 'Failed to load stock document');
@@ -519,6 +607,25 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
   const contactStore = useMemo(() => masterLookupStore('contacts'), []);
   const departStore = useMemo(() => masterLookupStore('departments'), []);
   const jobStore = useMemo(() => masterLookupStore('jobs'), []);
+  const txnStore = useMemo(() => masterLookupStore('transaction_types'), []);
+  const accountStore = useMemo(() => accountLookupStore(), []);
+  const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
+
+  const loadPriceCategories = useCallback(async () => {
+    try {
+      const r = await apiService.getCategories({ kind: 'price', activeOnly: true });
+      setPriceCategories(r.data || []);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void apiService.getCurrencies().then((r) => setCurrencies(r.data || [])).catch(() => undefined);
+    void loadPriceCategories();
+  }, [open, loadPriceCategories]);
 
   const net = useMemo(
     () => lines.reduce((s, l) => s + (Number(recalc(l).total) || 0), 0),
@@ -613,6 +720,9 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
       header.priceCat && `PriceCat=${header.priceCat}`,
       header.carNo && `Car=${header.carNo}`,
       header.type && `Type=${header.type}`,
+      header.transaction && `Txn=${header.transaction}`,
+      header.accAccountId && `Acc=${header.accAccountId}`,
+      header.invAccAccountId && `InvAcc=${header.invAccAccountId}`,
       header.pendingIn && 'PendingIn',
       header.note,
     ]
@@ -786,8 +896,13 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
               />
             </Field>
             <Field label="Currency">
-              <TextBox
-                value={header.currency}
+              <SelectBox
+                dataSource={currencies}
+                value={header.currency || null}
+                valueExpr="code"
+                displayExpr={(c: Currency) => (c ? c.code : '')}
+                searchEnabled
+                showClearButton
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
@@ -847,22 +962,44 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
               </Field>
             ) : (
               <Field label="Price Cat.">
-                <TextBox
-                  value={header.priceCat}
+                <SelectBox
+                  dataSource={priceCategories}
+                  value={header.priceCat || null}
+                  valueExpr="name"
+                  displayExpr="name"
+                  searchEnabled
+                  showClearButton
                   width={editorWidth}
                   height={editorH}
                   stylingMode="outlined"
+                  onFocusIn={() => {
+                    void loadPriceCategories();
+                  }}
+                  onOpened={() => {
+                    void loadPriceCategories();
+                  }}
                   onValueChanged={(e) => setH('priceCat', String(e.value || ''))}
                 />
               </Field>
             )}
             {isTransfer ? (
               <Field label="Price Cat.">
-                <TextBox
-                  value={header.priceCat}
+                <SelectBox
+                  dataSource={priceCategories}
+                  value={header.priceCat || null}
+                  valueExpr="name"
+                  displayExpr="name"
+                  searchEnabled
+                  showClearButton
                   width={editorWidth}
                   height={editorH}
                   stylingMode="outlined"
+                  onFocusIn={() => {
+                    void loadPriceCategories();
+                  }}
+                  onOpened={() => {
+                    void loadPriceCategories();
+                  }}
                   onValueChanged={(e) => setH('priceCat', String(e.value || ''))}
                 />
               </Field>
@@ -877,30 +1014,55 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
 
           <div className="flex min-w-0 flex-col gap-1">
             <Field label="Acc #">
-              <TextBox
-                value={header.accName}
+              <SelectBox
+                dataSource={accountStore}
+                value={header.accAccountId || null}
+                valueExpr="id"
+                displayExpr={accountDisplay}
+                searchEnabled
+                searchExpr={['code', 'name']}
+                searchTimeout={200}
+                showClearButton
+                showDropDownButton
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
-                onValueChanged={(e) => setH('accName', String(e.value || ''))}
+                placeholder="Select account…"
+                onValueChanged={(e) => setH('accAccountId', String(e.value || ''))}
               />
             </Field>
             <Field label="Inv. Acc">
-              <TextBox
-                value={header.invAcc}
+              <SelectBox
+                dataSource={accountStore}
+                value={header.invAccAccountId || null}
+                valueExpr="id"
+                displayExpr={accountDisplay}
+                searchEnabled
+                searchExpr={['code', 'name']}
+                searchTimeout={200}
+                showClearButton
+                showDropDownButton
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
-                onValueChanged={(e) => setH('invAcc', String(e.value || ''))}
+                placeholder="Select account…"
+                onValueChanged={(e) => setH('invAccAccountId', String(e.value || ''))}
               />
             </Field>
             <Field label="Transaction">
-              <TextBox
-                value={header.transaction}
+              <SelectBox
+                dataSource={txnStore}
+                value={header.transaction || 'ALL'}
+                valueExpr="id"
+                displayExpr={(r: LookupOpt) => r?.name || r?.id || ''}
+                searchEnabled
+                searchTimeout={200}
+                showClearButton
+                showDropDownButton
                 width={editorWidth}
                 height={editorH}
                 stylingMode="outlined"
-                onValueChanged={(e) => setH('transaction', String(e.value || ''))}
+                onValueChanged={(e) => setH('transaction', String(e.value || 'ALL'))}
               />
             </Field>
             <Field label="Car No">
@@ -988,9 +1150,17 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
             </Toolbar>
             <Column
               dataField="itemCode"
-              caption="Item"
+              caption="ITEM"
               minWidth={220}
-              calculateDisplayValue={stockLineDisplayValue}
+              calculateDisplayValue={(rowData: Line) => {
+                const code = String(rowData?.itemCode || '').trim();
+                if (!code) return '';
+                const cached = stockCacheRef.current.get(code);
+                return formatStockItemLabel(
+                  code,
+                  rowData?.description || cached?.description || null
+                );
+              }}
               setCellValue={(rowData: Line, value) => applyItem(rowData, value)}
             >
               <Lookup

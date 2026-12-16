@@ -15,8 +15,8 @@ import {
   handleLinesArrowKey,
   isStockLineEmpty,
   lineDeleteCancelFlag,
+  formatStockItemLabel,
   normalizeStockCode,
-  stockLineDisplayValue,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
 import { newClientId } from '../../lib/utils';
@@ -300,7 +300,15 @@ export function StockDocumentsPage({ docType }: Props) {
             dataField="itemCode"
             caption="ITEM"
             minWidth={220}
-            calculateDisplayValue={stockLineDisplayValue}
+            calculateDisplayValue={(rowData: Line) => {
+              const code = String(rowData?.itemCode || '').trim();
+              if (!code) return '';
+              const cached = stockCacheRef.current.get(code);
+              return formatStockItemLabel(
+                code,
+                rowData?.description || cached?.description || null
+              );
+            }}
             setCellValue={(rowData: Line, value) => {
               const code = normalizeStockCode(value);
               rowData.itemCode = code;
