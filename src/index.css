@@ -81,20 +81,74 @@ body {
   left: -9999px !important;
 }
 
-/* Login: ink field + steel edge + faint grid — brand-first */
+/* Login: cool mist + faint ledger grid — light, brand-first, no dark shell */
 .ledger-login-bg {
-  background-color: #141820;
+  background-color: #e8ebf0;
   background-image:
-    linear-gradient(105deg, #141820 0%, #141820 46%, #1c2430 46.2%, #1c2430 100%),
-    linear-gradient(rgba(58, 109, 155, 0.07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(58, 109, 155, 0.07) 1px, transparent 1px);
-  background-size: auto, 40px 40px, 40px 40px;
+    linear-gradient(165deg, #f3f5f8 0%, #e8ebf0 48%, #dde3ea 100%),
+    linear-gradient(rgba(20, 24, 32, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(20, 24, 32, 0.035) 1px, transparent 1px);
+  background-size: auto, 36px 36px, 36px 36px;
+}
+
+.ledger-login-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(64px);
+  opacity: 0.55;
+  animation: ledger-login-drift 14s ease-in-out infinite alternate;
+}
+
+.ledger-login-orb--a {
+  top: -12%;
+  right: -8%;
+  width: min(52vw, 420px);
+  height: min(52vw, 420px);
+  background: rgba(58, 109, 155, 0.14);
+}
+
+.ledger-login-orb--b {
+  bottom: -18%;
+  left: -10%;
+  width: min(60vw, 480px);
+  height: min(60vw, 480px);
+  background: rgba(28, 36, 48, 0.06);
+  animation-delay: -4s;
+  animation-duration: 18s;
+}
+
+.ledger-login-mark {
+  animation: ledger-login-mark-in 0.55s ease-out both;
+}
+
+.ledger-login-field:focus {
+  box-shadow: 0 0 0 3px rgba(58, 109, 155, 0.12);
+}
+
+@keyframes ledger-login-drift {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(12px, -18px, 0);
+  }
+}
+
+@keyframes ledger-login-mark-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @keyframes atlas-fade-up {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -103,7 +157,15 @@ body {
 }
 
 .animate-fade-up {
-  animation: atlas-fade-up 0.4s ease-out both;
+  animation: atlas-fade-up 0.45s ease-out 0.06s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ledger-login-orb,
+  .ledger-login-mark,
+  .animate-fade-up {
+    animation: none !important;
+  }
 }
 
 /* ATLAS Account form — Minerva density (one viewport, no scroll).

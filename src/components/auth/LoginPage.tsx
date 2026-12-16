@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { AtlasMark, AtlasWordmark } from '../brand/AtlasMark';
+import { AtlasMark } from '../brand/AtlasMark';
 
 export function LoginPage() {
   const [username, setUsername] = useState('admin');
@@ -29,36 +29,38 @@ export function LoginPage() {
   if (user) return null;
 
   return (
-    <div className="min-h-screen ledger-login-bg flex items-stretch justify-center">
-      <div className="mx-auto flex w-full max-w-5xl flex-col md:flex-row md:min-h-[560px] md:my-10 md:rounded-brand md:overflow-hidden md:border md:border-white/10 md:shadow-shell animate-fade-up">
-        {/* Brand plane — first viewport signal */}
-        <section className="relative flex flex-1 flex-col justify-between px-8 py-10 md:px-12 md:py-14 text-white">
-          <div>
-            <AtlasMark size={88} className="mb-8" />
-            <h1 className="font-display text-4xl md:text-5xl font-semibold tracking-[0.06em]">
-              ATLAS
-            </h1>
-            <p className="mt-2 font-display text-lg tracking-[0.28em] text-brand-steel uppercase">
-              ERP
-            </p>
-            <div className="mt-6 h-0.5 w-16 bg-brand-steel" />
-            <p className="mt-6 max-w-sm text-sm leading-relaxed text-white/65">
-              Enterprise ledgers, charts of accounts, and operational control — built for teams that
-              live in the numbers.
-            </p>
-          </div>
-          <p className="text-[11px] uppercase tracking-[0.18em] text-white/35">Secure sign-in</p>
-        </section>
+    <div className="ledger-login-bg relative flex min-h-screen items-center justify-center px-5 py-10 sm:px-8">
+      {/* Soft steel wash — atmosphere without a boxed dashboard shell */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 overflow-hidden"
+      >
+        <div className="ledger-login-orb ledger-login-orb--a" />
+        <div className="ledger-login-orb ledger-login-orb--b" />
+      </div>
 
-        {/* Form plane */}
-        <section className="flex w-full md:w-[380px] flex-col justify-center bg-brand-paper px-8 py-10 md:px-10">
-          <div className="mb-6 md:hidden">
-            <AtlasWordmark />
-          </div>
-          <h2 className="font-display text-xl font-semibold text-brand-ink tracking-tight">
+      <div className="relative z-10 flex w-full max-w-[400px] flex-col items-center animate-fade-up">
+        {/* Brand hero — first viewport signal */}
+        <header className="flex flex-col items-center text-center">
+          <AtlasMark size={72} className="ledger-login-mark mb-7 shadow-shell" />
+          <h1 className="font-display text-[2.75rem] font-semibold leading-none tracking-[0.08em] text-brand-ink sm:text-5xl">
+            ATLAS
+          </h1>
+          <p className="mt-2.5 font-display text-sm font-medium uppercase tracking-[0.32em] text-brand-steel">
+            ERP
+          </p>
+          <p className="mt-4 text-[11px] font-medium uppercase tracking-[0.22em] text-brand-slate/80">
+            AFRI-FOOD
+          </p>
+        </header>
+
+        <div className="mt-8 mb-8 h-px w-12 bg-brand-steel/50" aria-hidden />
+
+        <section className="w-full">
+          <h2 className="font-display text-lg font-semibold tracking-tight text-brand-ink">
             Sign in
           </h2>
-          <p className="mt-1 text-sm text-brand-slate">Use your ATLAS ERP credentials</p>
+          <p className="mt-1 text-sm text-brand-slate">Enter your credentials to continue</p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div className="space-y-1.5">
@@ -67,10 +69,11 @@ export function LoginPage() {
               </label>
               <input
                 id="username"
-                className="w-full rounded-brand border border-brand-line bg-white px-3 py-2.5 outline-none focus:border-brand-steel"
+                className="ledger-login-field w-full rounded-brand border border-brand-line bg-white/90 px-3 py-2.5 text-brand-ink outline-none transition focus:border-brand-steel focus:bg-white"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoFocus
+                autoComplete="username"
                 required
               />
             </div>
@@ -81,21 +84,25 @@ export function LoginPage() {
               <input
                 id="password"
                 type="password"
-                className="w-full rounded-brand border border-brand-line bg-white px-3 py-2.5 outline-none focus:border-brand-steel"
+                className="ledger-login-field w-full rounded-brand border border-brand-line bg-white/90 px-3 py-2.5 text-brand-ink outline-none transition focus:border-brand-steel focus:bg-white"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
                 required
               />
             </div>
             {error && (
-              <div className="rounded-brand border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <div
+                role="alert"
+                className="rounded-brand border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+              >
                 {error}
               </div>
             )}
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full rounded-brand bg-brand-ink hover:bg-brand-panel text-white font-medium py-2.5 transition disabled:opacity-60 flex items-center justify-center gap-2"
+              className="mt-1 w-full rounded-brand bg-brand-ink py-2.5 font-medium text-white transition hover:bg-brand-panel disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {isLoading ? (
                 <>
