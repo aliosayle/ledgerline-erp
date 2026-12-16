@@ -22,7 +22,7 @@ import {
   isStockLineEmpty,
   normalizeStockCode,
   prepareLinesFilterEditors,
-  stockLineDisplayValue,
+  formatStockItemLabel,
   stockLookupDisplayExpr,
 } from '../../lib/atlasSoForm';
 import { syncLineDiscount } from '../../lib/lineDiscount';
@@ -407,6 +407,16 @@ export function SalesOrderForm({
           sourceOrderId: o.sourceOrderId || '',
         });
         const ls = (o.lines || []).map((l, i) => recalcLine({ ...l, lineNo: l.lineNo || i + 1 }));
+        // Seed lookup cache so ITEM cells show "CODE — name" even before byKey runs.
+        for (const l of ls) {
+          const code = String(l.itemCode || '').trim();
+          if (!code) continue;
+          stockCacheRef.current.set(code, {
+            itemCode: code,
+            description: l.description || undefined,
+            id: (l as any).itemId || undefined,
+          } as StockItem);
+        }
         setLines(ls.length ? ls : [blankLine(1)]);
       })
       .catch((e: any) => toast.error(e.message || 'Failed to load order'))
@@ -902,7 +912,15 @@ export function SalesOrderForm({
             dataField="itemCode"
             caption="ITEM"
             minWidth={200}
-            calculateDisplayValue={stockLineDisplayValue}
+            calculateDisplayValue={(rowData: { itemCode?: string | null; description?: string | null }) => {
+              const code = String(rowData?.itemCode || '').trim();
+              if (!code) return '';
+              const cached = stockCacheRef.current.get(code);
+              return formatStockItemLabel(
+                code,
+                rowData?.description || cached?.description || null
+              );
+            }}
             selectedFilterOperation="contains"
             filterOperations={['contains', 'startswith', '=']}
             calculateFilterExpression={(filterValue: string, selectedFilterOperation?: string) => {

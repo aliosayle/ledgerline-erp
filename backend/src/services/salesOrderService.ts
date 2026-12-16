@@ -141,12 +141,18 @@ function round4(x: number) {
 }
 
 function mapLine(row: any) {
+  const itemCode = row.item_code || null;
+  // Prefer line snapshot; fall back to stock master so ITEM shows "CODE — name".
+  const description =
+    row.description || row.stock_description || row.item_description || null;
   return {
     id: row.id,
     salesOrderId: row.sales_order_id,
     lineNo: Number(row.line_no ?? 1),
-    itemCode: row.item_code,
-    description: row.description || null,
+    itemCode,
+    /** stock_items.id when the code resolves — informational; line FK is item_code. */
+    itemId: row.stock_item_id || row.item_id || null,
+    description,
     qty: n(row.qty),
     frac: n(row.frac),
     pack: n(row.pack, 1),
@@ -424,10 +430,26 @@ export async function getSalesOrderById(id: string) {
   const rows = await executeQuery(`${SELECT_HEADER} WHERE so.id = ? LIMIT 1`, [id]);
   if (!rows[0]) return null;
   const lines = await executeQuery(
-    `SELECT * FROM sales_order_lines WHERE sales_order_id = ? ORDER BY sort_order ASC, line_no ASC`,
+    `SELECT sol.*,
+            si.id AS stock_item_id,
+            si.description AS stock_description
+     FROM sales_order_lines sol
+     LEFT JOIN stock_items si ON si.item_code = sol.item_code
+     WHERE sol.sales_order_id = ?
+     ORDER BY sol.sort_order ASC, sol.line_no ASC`,
     [id]
   );
   return mapHeader(rows[0], lines);
+}
+
+async function resolveItemDescription(code: string, fallback?: string | null) {
+  const fromLine = String(fallback || '').trim();
+  if (fromLine) return fromLine;
+  const hit = await executeQuerySingle<{ description: string | null }>(
+    `SELECT description FROM stock_items WHERE item_code = ? LIMIT 1`,
+    [code]
+  );
+  return hit?.description ? String(hit.description).trim() || null : null;
 }
 
 async function replaceLines(orderId: string, lines: SalesOrderLineInput[]) {
@@ -438,6 +460,7 @@ async function replaceLines(orderId: string, lines: SalesOrderLineInput[]) {
     const code = String(line.itemCode || '').trim();
     if (!code) continue;
     const t = lineTotals(line);
+    const description = await resolveItemDescription(code, line.description);
     await executeQuery(
       `INSERT INTO sales_order_lines
         (id, sales_order_id, line_no, item_code, description, qty, frac, pack, price,
@@ -448,7 +471,7 @@ async function replaceLines(orderId: string, lines: SalesOrderLineInput[]) {
         orderId,
         line.lineNo ?? i,
         code,
-        line.description || null,
+        description,
         t.qty,
         t.frac,
         t.pack,

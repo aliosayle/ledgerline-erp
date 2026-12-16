@@ -87,7 +87,8 @@ function mapLine(row: any) {
     id: row.id,
     lineNo: Number(row.line_no ?? 1),
     itemCode: row.item_code,
-    description: row.description || null,
+    itemId: row.stock_item_id || row.item_id || null,
+    description: row.description || row.stock_description || null,
     qty: n(row.qty),
     frac: n(row.frac),
     pack: n(row.pack, 1),
@@ -269,10 +270,26 @@ export async function getPurchaseOrderById(id: string) {
   const rows = await executeQuery(`${SELECT} WHERE po.id = ? LIMIT 1`, [id]);
   if (!rows[0]) return null;
   const lines = await executeQuery(
-    `SELECT * FROM purchase_order_lines WHERE purchase_order_id = ? ORDER BY sort_order, line_no`,
+    `SELECT pol.*,
+            si.id AS stock_item_id,
+            si.description AS stock_description
+     FROM purchase_order_lines pol
+     LEFT JOIN stock_items si ON si.item_code = pol.item_code
+     WHERE pol.purchase_order_id = ?
+     ORDER BY pol.sort_order, pol.line_no`,
     [id]
   );
   return mapHeader(rows[0], lines);
+}
+
+async function resolveItemDescription(code: string, fallback?: string | null) {
+  const fromLine = String(fallback || '').trim();
+  if (fromLine) return fromLine;
+  const hit = await executeQuerySingle<{ description: string | null }>(
+    `SELECT description FROM stock_items WHERE item_code = ? LIMIT 1`,
+    [code]
+  );
+  return hit?.description ? String(hit.description).trim() || null : null;
 }
 
 async function replaceLines(orderId: string, lines: any[]) {
@@ -283,6 +300,7 @@ async function replaceLines(orderId: string, lines: any[]) {
     if (!code) continue;
     i += 1;
     const t = lineTotals(line);
+    const description = await resolveItemDescription(code, line.description);
     await executeQuery(
       `INSERT INTO purchase_order_lines
         (id, purchase_order_id, line_no, item_code, description, qty, frac, pack, price,
@@ -293,7 +311,7 @@ async function replaceLines(orderId: string, lines: any[]) {
         orderId,
         line.lineNo ?? i,
         code,
-        line.description || null,
+        description,
         t.qty,
         t.frac,
         t.pack,
