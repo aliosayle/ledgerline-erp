@@ -764,8 +764,8 @@ export async function resolveStockMovementDocument(opts: {
         docNo: sd.doc_no,
         label: STOCK_STATEMENT_DOC_LABELS[sd.doc_type] || sd.doc_type,
         sourceId: sd.source_id || null,
-        // Minerva headers: sites qty came from SITES snapshot — reverse/repost unsafe.
-        editable: !sd.source_id,
+        // Editability is time-window + permission gated on FE/API update, not source_id.
+        editable: true,
       };
     }
   }

@@ -16,6 +16,11 @@ import {
   assertAccountsTransactInScope,
   assertDocMasterFieldsInScope,
 } from '../utils/scopeAssert';
+import {
+  assertCreateBackdate,
+  assertUpdateMaxAge,
+  assertUpdateWithOptionalNewDate,
+} from '../services/timeWindowService';
 
 const router = Router();
 router.use(authenticateToken);
@@ -57,6 +62,9 @@ router.post(
       await assertAccountsTransactInScope(req.access, [String(req.body.customerAccountId)]);
     }
     await assertDocMasterFieldsInScope(req.access, req.body);
+    assertCreateBackdate(req.access, 'accounts', req.body?.orderDate, {
+      label: 'order date',
+    });
     const row = await createSalesOrder(req.body, req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,
@@ -81,6 +89,15 @@ router.put(
       await assertAccountsTransactInScope(req.access, [String(req.body.customerAccountId)]);
     }
     await assertDocMasterFieldsInScope(req.access, req.body);
+    const existing = (req as any).salesDoc || (await getSalesOrderById(req.params.id));
+    if (existing) {
+      assertUpdateWithOptionalNewDate(
+        req.access,
+        'accounts',
+        existing.orderDate,
+        req.body?.orderDate
+      );
+    }
     const row = await updateSalesOrder(req.params.id, req.body);
     await writeAuditLog({
       userId: req.user?.id,
@@ -101,6 +118,13 @@ router.post(
   '/:id/post',
   requireSalesDocVerb('post', 'existing'),
   asyncHandler(async (req: AuthRequest, res: Response) => {
+    const existing = (req as any).salesDoc || (await getSalesOrderById(req.params.id));
+    if (existing) {
+      assertUpdateMaxAge(req.access, 'accounts', existing.orderDate, { label: 'sales document' });
+      assertCreateBackdate(req.access, 'accounts', existing.orderDate, {
+        label: 'order date',
+      });
+    }
     const row = await postSalesOrder(req.params.id, req.user?.username || req.user?.id);
     await writeAuditLog({
       userId: req.user?.id,

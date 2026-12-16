@@ -33,6 +33,7 @@ import {
   siteLookupStore,
   withMasterSelectStability,
 } from '../../lib/masterLookups';
+import { canUpdateEntryDate, getUserTimeWindow } from '../../lib/timeWindows';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
@@ -116,11 +117,12 @@ export function SalesOrderForm({
   onSaved,
   onCancel,
 }: SalesOrderFormProps) {
-  const { hasAnyPermission } = useAuth();
+  const { user, hasAnyPermission } = useAuth();
   const { prefs } = useUserPreferences();
   const dateFmt = prefs.date_display_format;
   const defaultCurrencyId = prefs.default_currency_id || '';
   const docLabel = SALES_DOC_LABELS[docType];
+  const accountsTw = getUserTimeWindow(user, 'accounts');
   const [loading, setLoading] = useState(Boolean(orderId));
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -172,6 +174,12 @@ export function SalesOrderForm({
 
   const isPosted = Boolean(postedJournalId);
   const needsSourceLink = docType === 'sales_invoice';
+  const isExisting = Boolean(currentId || orderId);
+  const canCreate = hasAnyPermission(salesVerbPerms(docType, 'create') as any);
+  const canEdit = hasAnyPermission(salesVerbPerms(docType, 'edit') as any);
+  const withinUpdateWindow = canUpdateEntryDate(header.orderDate, accountsTw.updateMaxAgeDays);
+  /** Posted docs stay editable via reverse+repost when perm + time window allow. */
+  const editorsLocked = !(isExisting ? canEdit : canCreate) || (isExisting && !withinUpdateWindow);
 
   const totals = useMemo(() => sumLines(lines), [lines]);
 
@@ -433,10 +441,14 @@ export function SalesOrderForm({
     }
   }, [defaultCurrencyId]);
 
-  /** Save + post to statement in one action (no separate Post button). */
+  /** Save + post to statement (posted docs reverse then re-post when window allows). */
   const save = async () => {
-    if (isPosted) {
-      toast.message('Already posted to statement');
+    if (editorsLocked) {
+      toast.message(
+        !withinUpdateWindow
+          ? `Outside the ${accountsTw.updateMaxAgeDays}-day update window — view only`
+          : 'No permission to edit this document'
+      );
       return null;
     }
     if (!header.customerAccountId) {
@@ -525,12 +537,8 @@ export function SalesOrderForm({
     return <div className="p-4 text-sm text-slate-500">Loading sales order…</div>;
   }
 
-  const isNew = !(currentId || orderId);
-  const canMutate = hasAnyPermission(
-    salesVerbPerms(docType, isNew ? 'create' : 'edit') as any
-  );
   const canPost = hasAnyPermission(salesVerbPerms(docType, 'post') as any);
-  const canSave = canMutate && canPost && !isPosted;
+  const canSave = !editorsLocked && canPost;
 
   const field = atlasSoField;
 
@@ -545,7 +553,7 @@ export function SalesOrderForm({
   };
 
   const linesArrowOpts = {
-    isPosted,
+    isPosted: editorsLocked,
     leftmostDataField: 'itemCode',
     lookupDataFields: ['itemCode'],
     onAppend: appendLine,
@@ -595,11 +603,11 @@ export function SalesOrderForm({
                   placeholder="Link sales order…"
                   stylingMode="outlined"
                   height={24}
-                  disabled={isPosted}
+                  disabled={editorsLocked}
                   onValueChanged={(e) => {
                     const sid = (e.value as string) || '';
                     setField('sourceOrderId', sid);
-                    if (!sid || isPosted) return;
+                    if (!sid || editorsLocked) return;
                     const src = sourceOrders.find((x) => x.id === sid);
                     if (!src?.lines?.length) {
                       void apiService.getSalesOrder(sid).then((r) => {
@@ -882,9 +890,9 @@ export function SalesOrderForm({
           <AtlasSoLinesFilter />
           <Editing
             mode="cell"
-            allowUpdating={!isPosted}
+            allowUpdating={!editorsLocked}
             allowAdding={false}
-            allowDeleting={!isPosted}
+            allowDeleting={!editorsLocked}
             useIcons
             confirmDelete={false}
             newRowPosition="last"
@@ -908,7 +916,7 @@ export function SalesOrderForm({
             }}
             headerCellRender={() =>
               atlasSoAddLineHeader('ITEM', () => void appendLine(), {
-                disabled: isPosted,
+                disabled: editorsLocked,
                 title: 'Add line',
               })
             }
@@ -1018,15 +1026,23 @@ export function SalesOrderForm({
                 Cancel
               </button>
             ) : null}
-            {canSave || isPosted ? (
+            {canSave || (isPosted && editorsLocked) ? (
               <button
                 type="button"
-                disabled={saving || posting || isPosted || !canSave}
+                disabled={saving || posting || !canSave}
                 onClick={() => void save()}
                 className="rounded bg-brand-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-steel disabled:opacity-50"
-                title="Save and post to account statement"
+                title={
+                  editorsLocked
+                    ? !withinUpdateWindow
+                      ? 'Outside update time window — view only'
+                      : 'View only'
+                    : isPosted
+                      ? 'Save changes and re-post to statement'
+                      : 'Save and post to account statement'
+                }
               >
-                {saving || posting ? 'Saving…' : isPosted ? 'Posted' : 'Save'}
+                {saving || posting ? 'Saving…' : editorsLocked && isPosted ? 'Posted' : 'Save'}
               </button>
             ) : null}
           </div>

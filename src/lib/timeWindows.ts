@@ -4,6 +4,19 @@ export function getUserTimeWindow(
   user: User | null | undefined,
   resource: 'stock' | 'accounts'
 ): TimeWindowLimits {
+  // Match API: admin bypasses all windows (UX must not grey-out editable docs).
+  if (
+    user?.isAdmin === true ||
+    user?.role === 'admin' ||
+    user?.permissions?.includes('admin:all')
+  ) {
+    return {
+      resource,
+      createBackdateDays: null,
+      updateMaxAgeDays: null,
+      viewHistoryDays: null,
+    };
+  }
   const hit = user?.timeWindows?.find((w) => w.resource === resource);
   return (
     hit || {

@@ -438,11 +438,8 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
             onCloseRef.current();
             return;
           }
+          // source_id kept for Minerva trace; editability is time-window gated in applyLoadedDoc.
           applyLoadedDoc(doc);
-          if (doc.sourceId) {
-            setReadOnly(true);
-            toast.message('Imported Minerva stock document — view only (qty came from SITES)');
-          }
         } catch (e: any) {
           if (!cancelled) {
             toast.error(e.message || 'Failed to load stock document');

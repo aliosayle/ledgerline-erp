@@ -386,8 +386,8 @@ export async function createStockDocument(data: StockDocumentWrite, createdBy?: 
 }
 
 /**
- * Undo ledger / site / GL effects of a posted ATLAS stock document and return it to draft.
- * Minerva-imported headers (source_id) are history-only and cannot be reversed safely.
+ * Undo ledger / site / GL effects of a posted stock document and return it to draft.
+ * Minerva imports keep source_id for trace; movements may link by doc_no only.
  */
 async function reversePostedStockEffects(
   doc: NonNullable<Awaited<ReturnType<typeof getStockDocumentById>>>
@@ -397,11 +397,15 @@ async function reversePostedStockEffects(
   if (!meta) {
     throw Object.assign(new Error('Invalid doc type'), { status: 400 });
   }
-  if (doc.sourceId) {
-    throw Object.assign(
-      new Error('Imported Minerva stock documents are history-only and cannot be edited'),
-      { status: 400 }
-    );
+
+  const nos = Array.from(
+    new Set([doc.docNo, doc.sourceId].map((s) => String(s || '').trim()).filter(Boolean))
+  );
+  const moveParams: any[] = [doc.id];
+  let moveWhere = 'doc_id = ?';
+  if (nos.length) {
+    moveWhere += ` OR (COALESCE(doc_id, '') = '' AND doc_no IN (${nos.map(() => '?').join(',')}))`;
+    moveParams.push(...nos);
   }
 
   const aggregates = await executeQuery<{
@@ -417,9 +421,9 @@ async function reversePostedStockEffects(
             COALESCE(SUM(order_delta), 0) AS od,
             COALESCE(SUM(b_qty_delta), 0) AS bd
      FROM stock_movements
-     WHERE doc_id = ?
+     WHERE ${moveWhere}
      GROUP BY item_code`,
-    [doc.id]
+    moveParams
   );
 
   if (!aggregates.length) {
@@ -455,7 +459,7 @@ async function reversePostedStockEffects(
     }
   }
 
-  await executeQuery(`DELETE FROM stock_movements WHERE doc_id = ?`, [doc.id]);
+  await executeQuery(`DELETE FROM stock_movements WHERE ${moveWhere}`, moveParams);
 
   if (doc.postedJournalId) {
     const journalId = Number(doc.postedJournalId);
