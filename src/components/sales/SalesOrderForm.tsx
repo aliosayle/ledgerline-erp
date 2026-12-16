@@ -537,6 +537,7 @@ export function SalesOrderForm({
   const linesArrowOpts = {
     isPosted,
     leftmostDataField: 'itemCode',
+    lookupDataFields: ['itemCode'],
     onAppend: appendLine,
   };
 
@@ -775,7 +776,7 @@ export function SalesOrderForm({
           showBorders
           columnAutoWidth={false}
           repaintChangesOnly
-          keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'column' }}
+          keyboardNavigation={{ editOnKeyPress: true, enterKeyAction: 'moveFocus', enterKeyDirection: 'row' }}
           onEditorPreparing={(e) => {
             prepareLinesFilterEditors(e);
             attachLinesArrowOnEditorPreparing(e, linesArrowOpts);

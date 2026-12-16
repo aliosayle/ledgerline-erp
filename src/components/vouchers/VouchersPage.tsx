@@ -1104,6 +1104,9 @@ export function VouchersPage({
     () => ({
       isPosted: Boolean(form.postedJournalId),
       leftmostDataField: multiPayment ? 'accountId' : 'lineType',
+      lookupDataFields: multiPayment
+        ? ['accountId', 'currencyId', 'job', 'department', 'contact']
+        : ['lineType', 'accountId', 'currencyId'],
       onAppend: () => (multiPayment ? appendDebitLine() : appendLine()),
     }),
     [form.postedJournalId, multiPayment]
@@ -1825,6 +1828,11 @@ export function VouchersPage({
                 columnAutoWidth={false}
                 repaintChangesOnly
                 focusedRowEnabled
+                keyboardNavigation={{
+                  editOnKeyPress: true,
+                  enterKeyAction: 'moveFocus',
+                  enterKeyDirection: 'row',
+                }}
                 onEditorPreparing={(e) => {
                   prepareLinesFilterEditors(e);
                   attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
@@ -2040,6 +2048,11 @@ export function VouchersPage({
                 showBorders
                 columnAutoWidth={false}
                 repaintChangesOnly
+                keyboardNavigation={{
+                  editOnKeyPress: true,
+                  enterKeyAction: 'moveFocus',
+                  enterKeyDirection: 'row',
+                }}
                 onEditorPreparing={(e) => {
                   prepareLinesFilterEditors(e);
                   attachLinesArrowOnEditorPreparing(e, linesArrowOpts);

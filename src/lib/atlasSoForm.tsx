@@ -284,12 +284,15 @@ export function lineDeleteCancelFlag(
   }).then((ok) => !ok);
 }
 
-/** Line-grid keyboard nav — implemented in atlasLinesNav (fresh rewrite). */
+/** Line-grid keyboard — Enter Tab-like + ArrowDown-append + Tab select-on-focus (SI pattern). */
 export type { LinesArrowOpts } from './atlasLinesNav';
 export {
   navigateLinesArrow,
+  navigateLinesEnter,
   navigateLinesHorizontal,
   handleLinesArrowKey,
   attachLinesArrowOnEditorPreparing,
+  relandActiveLinesFocus,
+  scheduleRelandActiveLinesFocus,
   handleLinesArrowDown,
 } from './atlasLinesNav';

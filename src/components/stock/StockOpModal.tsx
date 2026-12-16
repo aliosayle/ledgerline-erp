@@ -394,6 +394,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
   const linesArrowOpts = useMemo(
     () => ({
       leftmostDataField: 'itemCode',
+      lookupDataFields: ['itemCode'],
       onAppend: appendLine,
     }),
     [appendLine]
@@ -941,7 +942,7 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
             keyboardNavigation={{
               editOnKeyPress: true,
               enterKeyAction: 'moveFocus',
-              enterKeyDirection: 'column',
+              enterKeyDirection: 'row',
             }}
             onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
             onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}

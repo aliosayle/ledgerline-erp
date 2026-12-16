@@ -93,6 +93,7 @@ export function StockDocumentsPage({ docType }: Props) {
   const linesArrowOpts = useMemo(
     () => ({
       leftmostDataField: 'itemCode',
+      lookupDataFields: ['itemCode'],
       onAppend: appendLine,
     }),
     [appendLine]
@@ -248,7 +249,7 @@ export function StockDocumentsPage({ docType }: Props) {
           keyboardNavigation={{
             editOnKeyPress: true,
             enterKeyAction: 'moveFocus',
-            enterKeyDirection: 'column',
+            enterKeyDirection: 'row',
           }}
           onEditorPreparing={(e) => attachLinesArrowOnEditorPreparing(e, linesArrowOpts)}
           onKeyDown={(e) => handleLinesArrowKey(e, linesArrowOpts)}

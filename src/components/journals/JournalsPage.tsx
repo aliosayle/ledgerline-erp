@@ -1150,7 +1150,7 @@ export function JournalsPage({
   const linesArrowOpts = {
     isPosted: editorsLocked,
     leftmostDataField: 'accountId',
-    // Enter opens these SelectBox/lookup columns (also auto-detected via atlasLinesNav).
+    // Same shared Enter/ArrowDown as SO/SI (early-Enter wait on Acc/Curr lookups).
     lookupDataFields: ['accountId', 'currencyCode', 'job', 'department', 'contact'],
     onAppend: appendLine,
   };
@@ -1616,7 +1616,7 @@ export function JournalsPage({
               keyboardNavigation={{
                 editOnKeyPress: true,
                 enterKeyAction: 'moveFocus',
-                enterKeyDirection: 'column',
+                enterKeyDirection: 'row',
               }}
               onContentReady={(e) => {
                 requestAnimationFrame(() => {
