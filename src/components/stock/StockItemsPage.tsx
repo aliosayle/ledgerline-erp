@@ -39,6 +39,12 @@ import {
   pinActionsToolbarOptions,
   useErpGridLayout,
 } from '../../lib/erpDataGrid';
+import {
+  masterLookupDisplay,
+  siteLookupDisplay,
+  siteLookupStore,
+  stockSourceLookupStore,
+} from '../../lib/masterLookups';
 import { subscribeStockOp, subscribeStockOpClose } from '../../lib/stockOpBus';
 import { canUpdateEntryDate, getUserTimeWindow } from '../../lib/timeWindows';
 import { StockOpModal } from './StockOpModal';
@@ -466,6 +472,33 @@ export function StockItemsPage() {
       placeholder: '',
     }),
     []
+  );
+
+  const masdarStore = useMemo(() => stockSourceLookupStore(), []);
+  const whereisStore = useMemo(() => siteLookupStore(), []);
+  const masdarEditorOptions = useMemo(
+    () => ({
+      dataSource: masdarStore,
+      valueExpr: 'id',
+      displayExpr: masterLookupDisplay,
+      searchEnabled: true,
+      searchTimeout: 200,
+      showClearButton: true,
+      placeholder: 'Source…',
+    }),
+    [masdarStore]
+  );
+  const whereisEditorOptions = useMemo(
+    () => ({
+      dataSource: whereisStore,
+      valueExpr: 'code',
+      displayExpr: siteLookupDisplay,
+      searchEnabled: true,
+      searchTimeout: 200,
+      showClearButton: true,
+      placeholder: 'Warehouse…',
+    }),
+    [whereisStore]
   );
 
   useEffect(
@@ -902,6 +935,20 @@ export function StockItemsPage() {
                   },
                 };
               }
+              if (e.dataField === 'masdar') {
+                e.editorName = 'dxSelectBox';
+                e.editorOptions = {
+                  ...e.editorOptions,
+                  ...masdarEditorOptions,
+                };
+              }
+              if (e.dataField === 'warehouse') {
+                e.editorName = 'dxSelectBox';
+                e.editorOptions = {
+                  ...e.editorOptions,
+                  ...whereisEditorOptions,
+                };
+              }
             }}
             onRowInserting={async (e) => {
               try {
@@ -1005,10 +1052,20 @@ export function StockItemsPage() {
                   <FormItem dataField="supplierCode" colSpan={1} editorOptions={{ maxLength: 64 }}>
                     <Label text="Supplier" />
                   </FormItem>
-                  <FormItem dataField="masdar" colSpan={1} editorOptions={{ maxLength: 64 }}>
+                  <FormItem
+                    dataField="masdar"
+                    editorType="dxSelectBox"
+                    editorOptions={masdarEditorOptions}
+                    colSpan={1}
+                  >
                     <Label text="MASDAR" />
                   </FormItem>
-                  <FormItem dataField="warehouse" colSpan={2} editorOptions={{ maxLength: 64 }}>
+                  <FormItem
+                    dataField="warehouse"
+                    editorType="dxSelectBox"
+                    editorOptions={whereisEditorOptions}
+                    colSpan={2}
+                  >
                     <Label text="WHEREIS" />
                   </FormItem>
                   <FormItem dataField="vatRaison" colSpan={2} editorOptions={{ maxLength: 64 }}>

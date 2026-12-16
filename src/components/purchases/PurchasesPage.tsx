@@ -41,6 +41,7 @@ import {
 } from '../../lib/erpDataGrid';
 import { syncLineDiscount } from '../../lib/lineDiscount';
 import { purchaseVerbPerms } from '../../lib/formPermissions';
+import { siteLookupStore } from '../../lib/masterLookups';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
@@ -136,6 +137,7 @@ export function PurchasesPage({
   const canPost = hasAnyPermission(purchaseVerbPerms(docType, 'post') as any);
   const label = LABELS[docType];
   const storageKey = `ledgerline-purchases-${docType}-grid-v1`;
+  const warehouseStore = useMemo(() => siteLookupStore(), []);
   const [rows, setRows] = useState<any[]>([]);
   const [mode, setMode] = useState<'list' | 'form'>(
     documentId || startNew ? 'form' : 'list'
@@ -701,10 +703,23 @@ export function PurchasesPage({
             )}
             {field(
               'Ware House',
-              <TextBox
-                value={header.warehouse}
+              <SelectBox
+                dataSource={warehouseStore}
+                value={header.warehouse || null}
+                valueExpr="code"
+                displayExpr={(s: { code?: string; name?: string } | string | null) =>
+                  typeof s === 'string'
+                    ? s
+                    : s?.name && s?.code && s.name !== s.code
+                      ? s.name
+                      : s?.name || s?.code || ''
+                }
+                searchEnabled
+                searchTimeout={200}
+                showClearButton
                 height={24}
                 stylingMode="outlined"
+                placeholder="Select warehouse…"
                 onValueChanged={(e) => setField('warehouse', e.value || '')}
               />
             )}

@@ -17,6 +17,8 @@ import {
   Contact,
   Tags,
   FolderTree,
+  Warehouse,
+  Layers,
   BookOpen,
   ArrowLeftRight,
   PlusCircle,
@@ -41,6 +43,8 @@ import {
   TransactionScopesPage,
 } from '../components/masters/VoucherMasterPage';
 import { CategoriesPage } from '../components/masters/CategoriesPage';
+import { WarehousesPage } from '../components/masters/WarehousesPage';
+import { StockSourcesPage } from '../components/masters/StockSourcesPage';
 import { SettingsPage } from '../components/settings/SettingsPage';
 import { ACCOUNT_OP_GROUPS, type AccountOpId } from './accountOperations';
 import { accountOpComponent, accountOpPath } from './accountOpNav';
@@ -205,6 +209,24 @@ export const mainNavItems: NavItem[] = [
     label: 'Categories',
     requiredPermissions: ['masters_categories:view_list', 'masters:read'],
     component: <CategoriesPage />,
+  },
+  {
+    path: '/warehouses',
+    icon: Warehouse,
+    label: 'Warehouses',
+    requiredPermissions: ['masters_warehouses:view_list', 'masters:read', 'stock:view_list'],
+    component: <WarehousesPage />,
+  },
+  {
+    path: '/stock-sources',
+    icon: Layers,
+    label: 'Sources',
+    requiredPermissions: [
+      'masters_stock_sources:view_list',
+      'masters:read',
+      'stock:view_list',
+    ],
+    component: <StockSourcesPage />,
   },
   {
     path: '/accounts',

@@ -641,6 +641,69 @@ class ApiService {
     );
   }
 
+  getWarehouseMasters(opts?: { activeOnly?: boolean }) {
+    const params = new URLSearchParams();
+    if (opts?.activeOnly) params.set('activeOnly', '1');
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/masters/warehouses${qs ? `?${qs}` : ''}`
+    );
+  }
+  createWarehouseMaster(body: any) {
+    return this.request<{ success: boolean; data: any }>(`/masters/warehouses`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+  updateWarehouseMaster(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/masters/warehouses/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+  deleteWarehouseMaster(id: string) {
+    return this.request<{ success: boolean }>(
+      `/masters/warehouses/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  }
+
+  getStockSources(opts?: { activeOnly?: boolean; q?: string }) {
+    const params = new URLSearchParams();
+    if (opts?.activeOnly) params.set('activeOnly', '1');
+    if (opts?.q) params.set('q', opts.q);
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/masters/stock-sources${qs ? `?${qs}` : ''}`
+    );
+  }
+  getStockSourceLookups(q?: string) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: { id: string; name: string; code?: string }[] }>(
+      `/masters/stock-sources/lookups${qs ? `?${qs}` : ''}`
+    );
+  }
+  createStockSource(body: any) {
+    return this.request<{ success: boolean; data: any }>(`/masters/stock-sources`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+  updateStockSource(id: string, body: any) {
+    return this.request<{ success: boolean; data: any }>(
+      `/masters/stock-sources/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  }
+  deleteStockSource(id: string) {
+    return this.request<{ success: boolean }>(
+      `/masters/stock-sources/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  }
+
   getMasters(kind: 'jobs' | 'departments' | 'contacts' | 'transaction_scopes') {
     return this.request<{ success: boolean; data: any[] }>(
       `/masters/${encodeURIComponent(kind)}`

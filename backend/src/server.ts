@@ -32,6 +32,8 @@ import userPreferenceRoutes from './routes/userPreferences';
 import roleRoutes from './routes/roles';
 import minervaSyncRoutes from './routes/minervaSync';
 import companyInfoRoutes from './routes/companyInfo';
+import warehouseRoutes from './routes/warehouses';
+import stockSourceRoutes from './routes/stockSources';
 import { ensureGridLayoutsTable } from './services/gridLayoutService';
 import { ensureCompanyInfoSchema } from './services/companyInfoService';
 import { ensureUserPreferencesTable } from './services/userPreferenceService';
@@ -107,6 +109,8 @@ app.use(`${API_PREFIX}/grid-layouts`, gridLayoutRoutes);
 app.use(`${API_PREFIX}/user-preferences`, userPreferenceRoutes);
 app.use(`${API_PREFIX}/minerva-sync`, minervaSyncRoutes);
 app.use(`${API_PREFIX}/company-info`, companyInfoRoutes);
+app.use(`${API_PREFIX}/masters/warehouses`, warehouseRoutes);
+app.use(`${API_PREFIX}/masters/stock-sources`, stockSourceRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

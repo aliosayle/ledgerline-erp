@@ -197,6 +197,18 @@ export const PERMISSION_SEED: SeedPerm[] = [
     ['edit', 'Edit categories / subcategories'],
     ['delete', 'Delete categories / subcategories'],
   ]),
+  ...verbs('masters_warehouses', [
+    ['view_list', 'List warehouses'],
+    ['create', 'Create warehouses'],
+    ['edit', 'Edit warehouses'],
+    ['delete', 'Delete warehouses'],
+  ]),
+  ...verbs('masters_stock_sources', [
+    ['view_list', 'List stock sources (MASDAR)'],
+    ['create', 'Create stock sources'],
+    ['edit', 'Edit stock sources'],
+    ['delete', 'Delete stock sources'],
+  ]),
 
   ...verbs('currencies', [
     ['read', 'View currencies (legacy)'],

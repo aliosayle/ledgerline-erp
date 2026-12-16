@@ -27,6 +27,12 @@ import {
 } from '../../lib/atlasSoForm';
 import { syncLineDiscount } from '../../lib/lineDiscount';
 import { salesVerbPerms } from '../../lib/formPermissions';
+import {
+  masterLookupDisplay,
+  masterLookupStore,
+  siteLookupStore,
+  withMasterSelectStability,
+} from '../../lib/masterLookups';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
@@ -122,6 +128,10 @@ export function SalesOrderForm({
   const [postedJournalId, setPostedJournalId] = useState<string | null>(null);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
+  const jobStore = useMemo(() => masterLookupStore('jobs'), []);
+  const contactStore = useMemo(() => masterLookupStore('contacts'), []);
+  const departmentStore = useMemo(() => masterLookupStore('departments'), []);
+  const warehouseStore = useMemo(() => siteLookupStore(), []);
   const [header, setHeader] = useState({
     docNo: '',
     refNo: '',
@@ -647,7 +657,20 @@ export function SalesOrderForm({
           <div className="atlas-so-section-label">Party / ship</div>
           {field(
             'Contact',
-            <TextBox value={header.contact} height={24} stylingMode="outlined" onValueChanged={(e) => setField('contact', e.value || '')} />
+            <SelectBox
+              {...withMasterSelectStability({
+                dataSource: contactStore,
+                value: header.contact || null,
+                valueExpr: 'id',
+                displayExpr: masterLookupDisplay,
+                searchEnabled: true,
+                searchTimeout: 200,
+                showClearButton: true,
+                height: 24,
+                stylingMode: 'outlined',
+                onValueChanged: (e: any) => setField('contact', e.value || ''),
+              })}
+            />
           )}
           {field(
             'Tel',
@@ -659,16 +682,43 @@ export function SalesOrderForm({
           )}
           {field(
             'Ware House',
-            <TextBox
-              value={header.warehouse}
-              height={24}
-              stylingMode="outlined"
-              onValueChanged={(e) => setField('warehouse', e.value || '')}
+            <SelectBox
+              {...withMasterSelectStability({
+                dataSource: warehouseStore,
+                value: header.warehouse || null,
+                valueExpr: 'code',
+                displayExpr: (s: { code?: string; name?: string } | string | null) =>
+                  typeof s === 'string'
+                    ? s
+                    : s?.name && s?.code && s.name !== s.code
+                      ? s.name
+                      : s?.name || s?.code || '',
+                searchEnabled: true,
+                searchTimeout: 200,
+                showClearButton: true,
+                height: 24,
+                stylingMode: 'outlined',
+                placeholder: 'Select warehouse…',
+                onValueChanged: (e: any) => setField('warehouse', e.value || ''),
+              })}
             />
           )}
           {field(
             'Job',
-            <TextBox value={header.job} height={24} stylingMode="outlined" onValueChanged={(e) => setField('job', e.value || '')} />
+            <SelectBox
+              {...withMasterSelectStability({
+                dataSource: jobStore,
+                value: header.job || null,
+                valueExpr: 'id',
+                displayExpr: masterLookupDisplay,
+                searchEnabled: true,
+                searchTimeout: 200,
+                showClearButton: true,
+                height: 24,
+                stylingMode: 'outlined',
+                onValueChanged: (e: any) => setField('job', e.value || ''),
+              })}
+            />
           )}
           {field(
             'Name',
@@ -728,11 +778,19 @@ export function SalesOrderForm({
           )}
           {field(
             'Depart.',
-            <TextBox
-              value={header.department}
-              height={24}
-              stylingMode="outlined"
-              onValueChanged={(e) => setField('department', e.value || '')}
+            <SelectBox
+              {...withMasterSelectStability({
+                dataSource: departmentStore,
+                value: header.department || null,
+                valueExpr: 'id',
+                displayExpr: masterLookupDisplay,
+                searchEnabled: true,
+                searchTimeout: 200,
+                showClearButton: true,
+                height: 24,
+                stylingMode: 'outlined',
+                onValueChanged: (e: any) => setField('department', e.value || ''),
+              })}
             />
           )}
           {field(
