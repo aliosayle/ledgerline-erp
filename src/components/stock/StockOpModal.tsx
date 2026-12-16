@@ -433,17 +433,16 @@ export function StockOpModal({ docType, open, onClose, onPosted, documentId = nu
             onCloseRef.current();
             return;
           }
-          if (doc.sourceId) {
-            toast.error('Imported Minerva documents are history-only and cannot be edited');
-            onCloseRef.current();
-            return;
-          }
           if (!(doc.lines || []).length) {
-            toast.error('Document has no lines to edit');
+            toast.error('Document has no lines to open');
             onCloseRef.current();
             return;
           }
           applyLoadedDoc(doc);
+          if (doc.sourceId) {
+            setReadOnly(true);
+            toast.message('Imported Minerva stock document — view only (qty came from SITES)');
+          }
         } catch (e: any) {
           if (!cancelled) {
             toast.error(e.message || 'Failed to load stock document');

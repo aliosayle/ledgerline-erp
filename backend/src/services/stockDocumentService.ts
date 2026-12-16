@@ -250,14 +250,89 @@ export async function listStockDocuments(opts: { docType?: string | null; limit?
   return rows.map((r: any) => mapHeader(r));
 }
 
+/** Build / persist stock_document_lines from linked stock_movements (Minerva headers). */
+async function hydrateStockDocumentLinesFromMovements(doc: {
+  id: string;
+  source_id?: string | null;
+  doc_no?: string | null;
+  site_from?: string | null;
+  site_to?: string | null;
+}) {
+  const src = String(doc.source_id || doc.doc_no || '').trim();
+  const moveRows = await executeQuery<{
+    item_code: string;
+    qty: number;
+    warehouse: string | null;
+    note: string | null;
+  }>(
+    `SELECT
+       m.item_code,
+       ROUND(GREATEST(SUM(m.qty_in), SUM(m.qty_out)), 4) AS qty,
+       COALESCE(
+         NULLIF(MAX(m.site_from), ''),
+         NULLIF(MAX(m.site_to), ''),
+         ?
+       ) AS warehouse,
+       MAX(NULLIF(m.note, '')) AS note
+     FROM stock_movements m
+     WHERE m.doc_id = ?
+        OR (? <> '' AND m.doc_family = 'stock' AND m.doc_no = ?)
+     GROUP BY m.item_code
+     ORDER BY MIN(m.moved_at), m.item_code`,
+    [doc.site_from || doc.site_to || null, doc.id, src, src]
+  );
+  if (!moveRows.length) return [] as any[];
+
+  let i = 0;
+  const inserted: any[] = [];
+  for (const row of moveRows) {
+    const code = String(row.item_code || '').trim();
+    if (!code) continue;
+    i += 1;
+    const lineId = uuidv4();
+    const qty = Math.abs(Number(row.qty) || 0);
+    await executeQuery(
+      `INSERT INTO stock_document_lines
+       (id, stock_document_id, line_no, item_code, description, qty, warehouse, note, sort_order)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      [
+        lineId,
+        doc.id,
+        i,
+        code,
+        null,
+        qty,
+        row.warehouse || doc.site_from || doc.site_to || null,
+        row.note || null,
+        i,
+      ]
+    );
+    inserted.push({
+      id: lineId,
+      line_no: i,
+      item_code: code,
+      description: null,
+      qty,
+      warehouse: row.warehouse || doc.site_from || doc.site_to || null,
+      note: row.note || null,
+      sort_order: i,
+    });
+  }
+  return inserted;
+}
+
 export async function getStockDocumentById(id: string) {
   await ensureStockDocumentsSchema();
   const rows = await executeQuery(`SELECT * FROM stock_documents WHERE id = ? LIMIT 1`, [id]);
   if (!rows[0]) return null;
-  const lines = await executeQuery(
+  let lines = await executeQuery(
     `SELECT * FROM stock_document_lines WHERE stock_document_id = ? ORDER BY sort_order, line_no`,
     [id]
   );
+  // Minerva stock headers were imported without lines — hydrate from STMOVE-linked movements.
+  if (!lines.length && (rows[0].source_id || rows[0].doc_no)) {
+    lines = await hydrateStockDocumentLinesFromMovements(rows[0]);
+  }
   return mapHeader(rows[0], lines);
 }
 
