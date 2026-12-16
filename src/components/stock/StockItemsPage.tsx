@@ -24,6 +24,7 @@ import type { DataGridRef } from 'devextreme-react/data-grid';
 import { Item as FormItem, Label, RequiredRule, EmptyItem, GroupItem } from 'devextreme-react/form';
 import { Popup as DxPopup } from 'devextreme-react/popup';
 import SelectBox from 'devextreme/ui/select_box';
+import CustomStore from 'devextreme/data/custom_store';
 import query from 'devextreme/data/query';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
@@ -42,6 +43,32 @@ import { subscribeStockOp, subscribeStockOpClose } from '../../lib/stockOpBus';
 import { canUpdateEntryDate, getUserTimeWindow } from '../../lib/timeWindows';
 import { StockOpModal } from './StockOpModal';
 import type { StockDocType } from './StockDocumentsPage';
+
+type SiteOpt = { id?: string; code: string; name?: string | null };
+
+function siteDisplay(s: SiteOpt | string | null | undefined) {
+  if (!s) return '';
+  if (typeof s === 'string') return s;
+  const name = String(s.name || '').trim();
+  const code = String(s.code || '').trim();
+  if (name && code && name !== code) return `${name}`;
+  return name || code;
+}
+
+function makeStatementSiteStore() {
+  return new CustomStore({
+    key: 'code',
+    byKey: async (code: string) => {
+      const rows = (await apiService.searchSites(code, 20)).data || [];
+      const hit = rows.find((r) => r.code === code) || rows[0];
+      return hit || { id: code, code, name: code };
+    },
+    load: async (opts) => {
+      const q = String(opts.searchValue ?? '').trim();
+      return (await apiService.searchSites(q, 80)).data || [];
+    },
+  });
+}
 
 const EDITABLE_STOCK_DOC_TYPES = new Set<string>([
   'stock_adjust_in',
@@ -71,13 +98,49 @@ function remountGridDims(ref: RefObject<DataGridRef | null>) {
 }
 
 const LIST_STORAGE_KEY = 'ledgerline-stock-items-grid-v1';
-const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v2';
+/** v5 — Minerva columns (Account, Carton, bal C, …) + toolbar warehouse filter. */
+const STATEMENT_STORAGE_KEY = 'ledgerline-stock-items-statement-grid-v5';
 const SITES_STORAGE_KEY = 'ledgerline-stock-items-sites-grid-v1';
 const SITE_PRICES_STORAGE_KEY = 'ledgerline-stock-items-site-prices-grid-v1';
 const PENDING_STORAGE_KEY = 'ledgerline-stock-items-pending-grid-v1';
 /** Filtered List item ids for Statement Prev/Next (same page + session backup). */
 const STATEMENT_NAV_IDS_KEY = 'ledgerline-stock-statement-nav-ids';
+/** Selected depot code for Statement; empty = all sites (no checkbox). */
+const STATEMENT_WH_KEY = 'ledgerline-stock-statement-warehouse';
 const FORCE_VISIBLE = ['itemCode', 'description', 'price', 'qty'];
+
+function readStoredWarehouseSiteCode(): string {
+  try {
+    const raw = sessionStorage.getItem(STATEMENT_WH_KEY);
+    if (!raw) {
+      // Migrate prior { only, siteCode } shape if present.
+      const legacy = sessionStorage.getItem('ledgerline-stock-statement-only-warehouse');
+      if (!legacy) return '';
+      const parsed = JSON.parse(legacy) as { only?: boolean; siteCode?: string };
+      const code = parsed?.only ? String(parsed?.siteCode || '').trim() : '';
+      if (code) sessionStorage.setItem(STATEMENT_WH_KEY, code);
+      return code;
+    }
+    // Plain string or JSON string
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw) as { siteCode?: string };
+      return String(parsed?.siteCode || '').trim();
+    }
+    return String(raw || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredWarehouseSiteCode(siteCode: string) {
+  try {
+    const code = String(siteCode || '').trim();
+    if (code) sessionStorage.setItem(STATEMENT_WH_KEY, code);
+    else sessionStorage.removeItem(STATEMENT_WH_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 type StockTab = 'list' | 'statement' | 'sites' | 'sitePrices' | 'pending';
 
@@ -206,6 +269,8 @@ export function StockItemsPage() {
   const [priceHistoryAll, setPriceHistoryAll] = useState(false);
   /** Ordered item ids from the filtered List when Statement was opened (Prev/Next). */
   const [statementNavIds, setStatementNavIds] = useState<string[]>(() => readStoredStatementNavIds());
+  const [warehouseSiteCode, setWarehouseSiteCode] = useState(() => readStoredWarehouseSiteCode());
+  const statementSiteStore = useMemo(() => makeStatementSiteStore(), []);
 
   const listRef = useRef<DataGridRef>(null);
   const statementRef = useRef<DataGridRef>(null);
@@ -278,15 +343,36 @@ export function StockItemsPage() {
     return run;
   }, []);
 
-  const loadMovements = useCallback(async (itemCode: string) => {
-    try {
-      const res = await apiService.getStockItemMovements(itemCode, 500);
-      setMovements(res.data || []);
-    } catch (e: any) {
-      toast.error(e.message || 'Failed to load statement');
-      setMovements([]);
-    }
-  }, []);
+  const loadMovements = useCallback(
+    async (itemCode: string, opts?: { siteCode?: string | null }) => {
+      const siteCode =
+        opts && 'siteCode' in opts
+          ? String(opts.siteCode || '').trim()
+          : String(warehouseSiteCode || '').trim();
+      try {
+        const res = await apiService.getStockItemMovements(itemCode, 2000, {
+          siteCode: siteCode || null,
+        });
+        setMovements(res.data || []);
+      } catch (e: any) {
+        toast.error(e.message || 'Failed to load statement');
+        setMovements([]);
+      }
+    },
+    [warehouseSiteCode]
+  );
+
+  const applyWarehouseFilter = useCallback(
+    (siteCode: string) => {
+      const code = String(siteCode || '').trim();
+      setWarehouseSiteCode(code);
+      writeStoredWarehouseSiteCode(code);
+      if (selected?.itemCode) {
+        void loadMovements(selected.itemCode, { siteCode: code });
+      }
+    },
+    [loadMovements, selected?.itemCode]
+  );
 
   const loadSites = useCallback(async (itemCode: string) => {
     try {
@@ -558,6 +644,28 @@ export function StockItemsPage() {
       onClick: () => selected?.itemCode && void loadMovements(selected.itemCode),
     }),
     [loadMovements, selected]
+  );
+
+  /** Depot filter on Statement toolbar — selecting a site = warehouse-only; clear = all. */
+  const warehouseToolbarOptions = useMemo(
+    () => ({
+      dataSource: statementSiteStore,
+      value: warehouseSiteCode || null,
+      valueExpr: 'code',
+      displayExpr: siteDisplay,
+      searchEnabled: true,
+      searchTimeout: 200,
+      showClearButton: true,
+      width: 220,
+      height: 28,
+      stylingMode: 'outlined' as const,
+      placeholder: 'Warehouse…',
+      elementAttr: { 'aria-label': 'Warehouse filter' },
+      onValueChanged: (e: { value?: string | null }) => {
+        applyWarehouseFilter(String(e.value || ''));
+      },
+    }),
+    [statementSiteStore, warehouseSiteCode, applyWarehouseFilter]
   );
 
   const prevStatementToolbar = useMemo(
@@ -1120,11 +1228,24 @@ export function StockItemsPage() {
           <DataGrid
             ref={statementRef}
             {...erpGridProps}
+            className="atlas-items-statement-grid"
             dataSource={movements}
             keyExpr="id"
             height="100%"
             onExporting={(e) => void onErpGridExporting(e, 'stock-item-statement')}
             onRowDblClick={(e) => void openStatementDocument(e.data)}
+            onRowPrepared={(e) => {
+              if (e.rowType !== 'data' || !e.data) return;
+              const fam = String(e.data.docFamily || '');
+              const dtype = String(e.data.docType || '');
+              const label = String(e.data.typeLabel || '');
+              let tone = 'neutral';
+              if (fam === 'sales' || /sales/i.test(dtype) || /^sales$/i.test(label)) tone = 'sales';
+              else if (fam === 'purchase' || /purchase/i.test(dtype)) tone = 'purchase';
+              else if (dtype === 'stock_transfer' || /^transfer$/i.test(label)) tone = 'transfer';
+              // Begining / Adjust In/Out stay white (neutral) like Minerva
+              e.rowElement?.classList.add(`atlas-stmt-row-${tone}`);
+            }}
           >
             <ErpGridChrome
               storageKey={STATEMENT_STORAGE_KEY}
@@ -1136,6 +1257,12 @@ export function StockItemsPage() {
             <Toolbar>
               <GridItem widget="dxButton" location="before" options={prevStatementToolbar} />
               <GridItem widget="dxButton" location="before" options={nextStatementToolbar} />
+              <GridItem
+                widget="dxSelectBox"
+                location="before"
+                locateInMenu="auto"
+                options={warehouseToolbarOptions}
+              />
               <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
@@ -1143,19 +1270,33 @@ export function StockItemsPage() {
               <GridItem widget="dxButton" location="after" options={statementLayout.resetToolbarOptions} />
               <GridItem widget="dxButton" location="after" options={refreshStatementToolbar} />
             </Toolbar>
-            <Column dataField="movedAt" caption="Date" dataType="datetime" width={160} allowSearch />
-            <Column dataField="docType" caption="Type" width={140} allowSearch />
-            <Column dataField="docNo" caption="Doc" width={100} allowSearch />
+            <Column dataField="partyName" caption="Account" minWidth={150} allowSearch />
+            <Column dataField="partyCode" caption="Party" width={90} allowSearch visible={false} />
+            <Column dataField="partyAccountName" caption="Party Acc" width={120} allowSearch visible={false} />
+            <Column dataField="typeLabel" caption="Type" width={100} allowSearch />
+            <Column dataField="docType" caption="Doc Type" width={120} allowSearch visible={false} />
+            <Column dataField="movedAt" caption="Date" dataType="datetime" width={140} allowSearch />
+            <Column dataField="cartonQty" caption="Carton" dataType="number" format="#,##0.###" width={70} />
+            <Column dataField="cartonBalance" caption="bal C" dataType="number" format="#,##0.###" width={70} />
+            <Column dataField="qtyIn" caption="Debit" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="qtyOut" caption="Credit" dataType="number" format="#,##0.###" width={90} />
+            <Column dataField="balance" caption="Bal Qty" dataType="number" format="#,##0.###" width={100} />
+            <Column dataField="unitPrice" caption="Price" dataType="number" format="#,##0.####" width={90} />
+            <Column dataField="discountPct" caption="Disc%" dataType="number" format="#,##0.##" width={70} />
+            <Column dataField="siteFrom" caption="Site" width={110} allowSearch />
+            <Column dataField="siteTo" caption="To" width={110} allowSearch />
+            <Column dataField="lotQty" caption="Lot" dataType="number" format="#,##0.###" width={60} />
+            <Column dataField="packQty" caption="Pack" dataType="number" format="#,##0.###" width={60} />
+            <Column dataField="vatPct" caption="Vat" dataType="number" format="#,##0.##" width={60} />
+            <Column dataField="bone" caption="Bone" width={80} allowSearch />
+            <Column dataField="invNote" caption="Inv+Note" minWidth={160} allowSearch />
+            <Column dataField="docNo" caption="Doc" width={110} allowSearch visible={false} />
             <Column dataField="docId" caption="Doc Id" visible={false} showInColumnChooser={false} />
-            <Column dataField="qtyIn" caption="In" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="qtyOut" caption="Out" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="qtyDelta" caption="Δ Qty" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="reserveDelta" caption="Δ Reserve" dataType="number" format="#,##0.###" width={100} />
-            <Column dataField="orderDelta" caption="Δ Order" dataType="number" format="#,##0.###" width={90} />
-            <Column dataField="siteFrom" caption="From" width={120} allowSearch />
-            <Column dataField="siteTo" caption="To" width={120} allowSearch />
-            <Column dataField="note" caption="Note" allowSearch />
-            <Column dataField="postedBy" caption="By" width={100} allowSearch />
+            <Column dataField="qtyDelta" caption="Δ Qty" dataType="number" format="#,##0.###" width={90} visible={false} />
+            <Column dataField="reserveDelta" caption="Δ Reserve" dataType="number" format="#,##0.###" width={100} visible={false} />
+            <Column dataField="orderDelta" caption="Δ Order" dataType="number" format="#,##0.###" width={90} visible={false} />
+            <Column dataField="note" caption="Note" allowSearch visible={false} />
+            <Column dataField="postedBy" caption="By" width={100} allowSearch visible={false} />
             <Column
               type="buttons"
               name="actions"
@@ -1184,24 +1325,6 @@ export function StockItemsPage() {
               />
               <TotalItem
                 column="qtyOut"
-                summaryType="sum"
-                valueFormat="#,##0.###"
-                displayFormat="{0}"
-              />
-              <TotalItem
-                column="qtyDelta"
-                summaryType="sum"
-                valueFormat="#,##0.###"
-                displayFormat="{0}"
-              />
-              <TotalItem
-                column="reserveDelta"
-                summaryType="sum"
-                valueFormat="#,##0.###"
-                displayFormat="{0}"
-              />
-              <TotalItem
-                column="orderDelta"
                 summaryType="sum"
                 valueFormat="#,##0.###"
                 displayFormat="{0}"

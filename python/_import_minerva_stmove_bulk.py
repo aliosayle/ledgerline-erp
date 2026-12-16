@@ -64,7 +64,8 @@ def export_tsv(path: Path, watermark: int, ftype: int | None, limit: int | None)
                 where.append("FTYPE = ?")
                 params.append(ftype)
             sql = (
-                f"SELECT ID2, ID, FTYPE, FDATE, ITEM, SITE, TSITE, DEBITQTY, CREDITQTY "
+                f"SELECT ID2, ID, FTYPE, FDATE, ITEM, SITE, TSITE, DEBITQTY, CREDITQTY, "
+                f"SID, PRICE, DISCOUNT, PACK, VAT, AUTONO "
                 f"FROM STMOVE WHERE {' AND '.join(where)} "
                 f"ORDER BY ID2 ROWS 1 TO {int(take)}"
             )
@@ -73,7 +74,23 @@ def export_tsv(path: Path, watermark: int, ftype: int | None, limit: int | None)
             if not rows:
                 break
             for r in rows:
-                id2, doc_id, ft, fdate, item, site, tsite, debit, credit = r
+                (
+                    id2,
+                    doc_id,
+                    ft,
+                    fdate,
+                    item,
+                    site,
+                    tsite,
+                    debit,
+                    credit,
+                    sid,
+                    price,
+                    disc,
+                    pack,
+                    vat,
+                    auto,
+                ) = r
                 item_s = str(item or "").strip()
                 if not item_s or id2 is None:
                     continue
@@ -85,6 +102,12 @@ def export_tsv(path: Path, watermark: int, ftype: int | None, limit: int | None)
                 fam, dtype = FTYPE_MAP.get(ft_i, ("stock", f"ftype_{ft_i}"))
                 d = float(debit or 0)
                 c = float(credit or 0)
+                auto_s = ""
+                try:
+                    if auto is not None and str(auto).strip() != "":
+                        auto_s = str(int(auto))
+                except (TypeError, ValueError):
+                    auto_s = str(auto or "")[:64]
                 w.writerow(
                     [
                         str(uuid.uuid4()),
@@ -100,6 +123,12 @@ def export_tsv(path: Path, watermark: int, ftype: int | None, limit: int | None)
                         str(tsite or "").strip()[:64],
                         "minerva STMOVE",
                         str(int(id2)),
+                        str(sid or "").strip()[:64],
+                        price if price is not None else "",
+                        disc if disc is not None else "",
+                        pack if pack is not None else "",
+                        vat if vat is not None else "",
+                        auto_s,
                     ]
                 )
                 written += 1
@@ -128,7 +157,8 @@ def load_tsv(path: Path) -> int:
     FIELDS TERMINATED BY '\\t'
     LINES TERMINATED BY '\\n'
     (id, item_code, moved_at, qty_in, qty_out, qty_delta,
-     doc_family, doc_type, doc_no, site_from, site_to, note, source_item_id)
+     doc_family, doc_type, doc_no, site_from, site_to, note, source_item_id,
+     party_account_code, unit_price, discount_pct, pack_qty, vat_pct, inv_auto_no)
     """
     # Empty strings → NULL for nullable site cols via SET
     # Keep simple; empty site becomes ''
@@ -149,6 +179,16 @@ def load_tsv(path: Path) -> int:
                 # blank sites → None
                 site_from = row[9] or None
                 site_to = row[10] or None
+
+                def num_or_none(v):
+                    s = (v or "").strip()
+                    if s == "":
+                        return None
+                    try:
+                        return float(s)
+                    except ValueError:
+                        return None
+
                 batch.append(
                     (
                         row[0],
@@ -164,6 +204,12 @@ def load_tsv(path: Path) -> int:
                         site_to,
                         row[11],
                         row[12],
+                        (row[13].strip()[:64] if len(row) > 13 and row[13].strip() else None),
+                        num_or_none(row[14] if len(row) > 14 else None),
+                        num_or_none(row[15] if len(row) > 15 else None),
+                        num_or_none(row[16] if len(row) > 16 else None),
+                        num_or_none(row[17] if len(row) > 17 else None),
+                        (row[18].strip()[:64] if len(row) > 18 and row[18].strip() else None),
                     )
                 )
                 if len(batch) >= 5000:
@@ -171,8 +217,9 @@ def load_tsv(path: Path) -> int:
                         """
                         INSERT IGNORE INTO stock_movements (
                           id, item_code, moved_at, qty_in, qty_out, qty_delta,
-                          doc_family, doc_type, doc_no, site_from, site_to, note, source_item_id
-                        ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                          doc_family, doc_type, doc_no, site_from, site_to, note, source_item_id,
+                          party_account_code, unit_price, discount_pct, pack_qty, vat_pct, inv_auto_no
+                        ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                         """,
                         batch,
                     )
@@ -185,8 +232,9 @@ def load_tsv(path: Path) -> int:
                     """
                     INSERT IGNORE INTO stock_movements (
                       id, item_code, moved_at, qty_in, qty_out, qty_delta,
-                      doc_family, doc_type, doc_no, site_from, site_to, note, source_item_id
-                    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                      doc_family, doc_type, doc_no, site_from, site_to, note, source_item_id,
+                      party_account_code, unit_price, discount_pct, pack_qty, vat_pct, inv_auto_no
+                    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                     """,
                     batch,
                 )

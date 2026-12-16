@@ -1592,3 +1592,22 @@ body {
 .atlas-confirm-ok.atlas-confirm-danger:hover {
   background: #b91c1c;
 }
+
+/* Items Statement — Minerva-like type row tones */
+.atlas-items-statement-grid .dx-datagrid-rowsview .dx-data-row.atlas-stmt-row-sales > td {
+  background-color: #fde8e8 !important;
+}
+.atlas-items-statement-grid .dx-datagrid-rowsview .dx-data-row.atlas-stmt-row-transfer > td {
+  background-color: #e5f6e8 !important;
+}
+.atlas-items-statement-grid .dx-datagrid-rowsview .dx-data-row.atlas-stmt-row-purchase > td {
+  background-color: #e3f0fb !important;
+}
+.atlas-items-statement-grid .dx-datagrid-rowsview .dx-data-row.atlas-stmt-row-neutral > td {
+  background-color: #ffffff !important;
+}
+.atlas-items-statement-grid .dx-datagrid-rowsview .dx-data-row.atlas-stmt-row-sales.dx-row-alt > td,
+.atlas-items-statement-grid .dx-datagrid-rowsview .dx-data-row.atlas-stmt-row-transfer.dx-row-alt > td,
+.atlas-items-statement-grid .dx-datagrid-rowsview .dx-data-row.atlas-stmt-row-purchase.dx-row-alt > td {
+  filter: brightness(0.98);
+}
