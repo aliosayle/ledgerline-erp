@@ -382,7 +382,8 @@ export function StockItemsPage() {
           ? String(opts.siteCode || '').trim()
           : String(warehouseSiteCode || '').trim();
       try {
-        const res = await apiService.getStockItemMovements(itemCode, 2000, {
+        // Full movement history for this item (no 2000-row cap).
+        const res = await apiService.getStockItemMovements(itemCode, null, {
           siteCode: siteCode || null,
         });
         setMovements(res.data || []);

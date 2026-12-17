@@ -416,7 +416,8 @@ function mapStockMovementRow(
 export async function listStockMovements(opts: {
   itemCode?: string | null;
   docId?: string | null;
-  limit?: number;
+  /** Omit / null / ≤0 = no LIMIT (full history for that item/filter). */
+  limit?: number | null;
   /** null = all; empty = none; Set = item_code allowlist */
   allowedItemCodes?: Set<string> | null;
   /** Inclusive lower bound on moved_at (YYYY-MM-DD); from time-window clamp. */
@@ -514,7 +515,12 @@ export async function listStockMovements(opts: {
     }
   }
 
-  const lim = Math.min(2000, Math.max(1, Number(opts.limit) || 200));
+  // No artificial ceiling (was Math.min(2000,…)). Positive limit → LIMIT n; null/≤0 → full result set.
+  const rawLim = opts.limit == null ? null : Number(opts.limit);
+  const lim =
+    rawLim == null || !Number.isFinite(rawLim) || rawLim <= 0
+      ? null
+      : Math.max(1, Math.floor(rawLim));
   // Client/Account: prefer STMOVE.SID stored on movement (party_account_code) → accounts.name.
   // SO/PO join remains a fallback (ship/contact/note). Minerva STMOVE often has doc_id NULL —
   // Statement double-click resolves the ATLAS header via /movements/resolve-document (by doc_no).
@@ -559,9 +565,9 @@ export async function listStockMovements(opts: {
     LEFT JOIN accounts pa2 ON pa2.id = po2.supplier_account_id
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY m.moved_at DESC, m.created_at DESC
-    LIMIT ?
+    ${lim != null ? 'LIMIT ?' : ''}
   `;
-  params.push(lim);
+  if (lim != null) params.push(lim);
   const rows = await executeQuery(sql, params);
 
   // Precompute site-scoped qty when Only Warehouse is on.

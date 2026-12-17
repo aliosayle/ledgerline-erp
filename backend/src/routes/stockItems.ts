@@ -110,9 +110,16 @@ router.get(
       ? await resolveStockItemScopeCodes(req.access)
       : new Set<string>();
     const { from: viewFrom, viewHistoryDays } = clampViewFrom(req.access, 'stock', null);
+    // Product Statement: no artificial cap — omit limit (or limit=0) for full history.
+    // Explicit positive ?limit= still honored (no 2000 ceiling in listStockMovements).
+    const limitRaw = req.query.limit;
+    const limit =
+      limitRaw === undefined || limitRaw === null || limitRaw === ''
+        ? null
+        : Number(limitRaw);
     const result = await listStockMovements({
       itemCode: code,
-      limit: req.query.limit ? Number(req.query.limit) : 200,
+      limit,
       allowedItemCodes,
       viewFrom,
       withRunningBalance: true,

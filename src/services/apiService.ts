@@ -490,14 +490,16 @@ class ApiService {
 
   getStockItemMovements(
     itemCode: string,
-    limit = 200,
+    /** Omit / null = full history (no LIMIT). Positive number still honored server-side. */
+    limit?: number | null,
     opts?: { siteCode?: string | null }
   ) {
     const params = new URLSearchParams();
-    params.set('limit', String(limit));
+    if (limit != null && Number(limit) > 0) params.set('limit', String(limit));
     if (opts?.siteCode) params.set('siteCode', opts.siteCode);
+    const qs = params.toString();
     return this.request<{ success: boolean; data: any[] }>(
-      `/stock-items/by-code/${encodeURIComponent(itemCode)}/movements?${params.toString()}`
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/movements${qs ? `?${qs}` : ''}`
     );
   }
 
