@@ -274,6 +274,18 @@ export interface StockSitePriceHistoryEntry {
   note?: string | null;
 }
 
+/** Item-level POS / list price (stock_items.price ← Minerva POSPRICE1). */
+export interface StockPosPriceHistoryEntry {
+  id: string;
+  itemCode: string;
+  oldPrice: number | null;
+  newPrice: number;
+  changedAt: string;
+  changedByUserId?: string | null;
+  changedByUsername?: string | null;
+  note?: string | null;
+}
+
 export interface StockIntpriceSite {
   id: string;
   siteCode: string;

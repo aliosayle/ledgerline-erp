@@ -1,6 +1,12 @@
 import { v4 as uuidv4 } from 'uuid';
 import { executeQuery, executeQuerySingle } from '../database/connection';
 import { resolveItemCategoryCodes } from './categoryMasterService';
+import {
+  ensureStockPosPriceHistorySchema,
+  posPricesDiffer,
+  recordPosPriceChange,
+  type PosPriceChangeActor,
+} from './stockPosPriceHistoryService';
 
 function n(v: unknown, fallback: number | null = null): number | null {
   if (v === undefined || v === null || v === '') return fallback;
@@ -267,6 +273,7 @@ let ensured = false;
 
 export async function ensureStockItemsSchema() {
   if (ensured) return;
+  await ensureStockPosPriceHistorySchema();
   await executeQuery(`
     CREATE TABLE IF NOT EXISTS stock_items (
       id VARCHAR(36) PRIMARY KEY,
@@ -520,7 +527,13 @@ export async function getStockItemById(id: string) {
   return rows[0] ? map(rows[0]) : null;
 }
 
-export async function createStockItem(data: StockItemWrite) {
+export type StockItemWriteOpts = {
+  actor?: PosPriceChangeActor;
+  /** Optional note for POS history when price changes. */
+  posHistoryNote?: string | null;
+};
+
+export async function createStockItem(data: StockItemWrite, opts?: StockItemWriteOpts) {
   await ensureStockItemsSchema();
   const code = String(data.itemCode || '').trim();
   if (!code) throw Object.assign(new Error('itemCode required'), { status: 400 });
@@ -548,10 +561,25 @@ export async function createStockItem(data: StockItemWrite) {
      VALUES (?, ${COLS.map(() => '?').join(', ')}, ?)`,
     [id, ...vals, code]
   );
+  const newPrice = data.price == null ? null : Number(data.price);
+  if (newPrice != null) {
+    await recordPosPriceChange({
+      itemCode: code,
+      oldPrice: null,
+      newPrice,
+      actor: opts?.actor,
+      note: opts?.posHistoryNote ?? 'Initial POS price',
+      force: true,
+    });
+  }
   return getStockItemById(id);
 }
 
-export async function updateStockItem(id: string, data: Partial<StockItemWrite>) {
+export async function updateStockItem(
+  id: string,
+  data: Partial<StockItemWrite>,
+  opts?: StockItemWriteOpts
+) {
   await ensureStockItemsSchema();
   const existing = await getStockItemById(id);
   if (!existing) throw Object.assign(new Error('Stock item not found'), { status: 404 });
@@ -569,6 +597,12 @@ export async function updateStockItem(id: string, data: Partial<StockItemWrite>)
   const pick = <K extends keyof StockItemWrite>(key: K, fallback: StockItemWrite[K]) =>
     data[key] !== undefined ? data[key]! : fallback;
 
+  const priceChanging =
+    data.price !== undefined && posPricesDiffer(existing.price, data.price);
+  // When Prix (POS) changes and Old was not explicitly sent, mirror prior POS into old_price.
+  const autoOldPrice =
+    priceChanging && data.oldPrice === undefined ? existing.price : undefined;
+
   const merged: StockItemWrite = {
     itemCode: data.itemCode ?? existing.itemCode,
     description: data.description ?? existing.description,
@@ -584,7 +618,8 @@ export async function updateStockItem(id: string, data: Partial<StockItemWrite>)
     price2: pick('price2', existing.price2),
     price3: pick('price3', existing.price3),
     price4: pick('price4', existing.price4),
-    oldPrice: pick('oldPrice', existing.oldPrice),
+    oldPrice:
+      autoOldPrice !== undefined ? autoOldPrice : pick('oldPrice', existing.oldPrice),
     profitPct: pick('profitPct', existing.profitPct),
     freeQty: pick('freeQty', existing.freeQty),
     reserveQty: pick('reserveQty', existing.reserveQty),
@@ -645,6 +680,17 @@ export async function updateStockItem(id: string, data: Partial<StockItemWrite>)
     `UPDATE stock_items SET ${COLS.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`,
     [...vals, id]
   );
+
+  if (priceChanging) {
+    await recordPosPriceChange({
+      itemCode: String(merged.itemCode),
+      oldPrice: existing.price,
+      newPrice: merged.price,
+      actor: opts?.actor,
+      note: opts?.posHistoryNote ?? null,
+    });
+  }
+
   void FIELD_MAP;
   return getStockItemById(id);
 }
@@ -655,16 +701,23 @@ export async function deleteStockItem(id: string) {
 }
 
 /** Upsert by item_code for Minerva import. */
-export async function upsertStockItemFromImport(data: StockItemWrite & { sourceItem?: string }) {
+export async function upsertStockItemFromImport(
+  data: StockItemWrite & { sourceItem?: string },
+  opts?: StockItemWriteOpts
+) {
   await ensureStockItemsSchema();
   const code = String(data.itemCode || '').trim();
   if (!code) return null;
+  const importOpts: StockItemWriteOpts = {
+    actor: opts?.actor ?? { username: 'minerva' },
+    posHistoryNote: opts?.posHistoryNote ?? 'Minerva STOCK sync',
+  };
   const existing = await executeQuerySingle<{ id: string }>(
     `SELECT id FROM stock_items WHERE item_code = ? LIMIT 1`,
     [code]
   );
   if (existing) {
-    return updateStockItem(existing.id, data);
+    return updateStockItem(existing.id, data, importOpts);
   }
   const id = uuidv4();
   const vals = valuesFromWrite({ ...data, itemCode: code });
@@ -673,5 +726,16 @@ export async function upsertStockItemFromImport(data: StockItemWrite & { sourceI
      VALUES (?, ${COLS.map(() => '?').join(', ')}, ?)`,
     [id, ...vals, data.sourceItem || code]
   );
+  const newPrice = data.price == null ? null : Number(data.price);
+  if (newPrice != null) {
+    await recordPosPriceChange({
+      itemCode: code,
+      oldPrice: null,
+      newPrice,
+      actor: importOpts.actor,
+      note: importOpts.posHistoryNote ?? 'Initial POS price',
+      force: true,
+    });
+  }
   return getStockItemById(id);
 }

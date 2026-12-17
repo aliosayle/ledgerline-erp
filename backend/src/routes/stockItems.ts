@@ -21,6 +21,7 @@ import {
   upsertIntpriceSite,
   upsertItemSitePrice,
 } from '../services/stockSitePriceService';
+import { listItemPosPriceHistory } from '../services/stockPosPriceHistoryService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
@@ -270,6 +271,20 @@ router.get(
 );
 
 router.get(
+  '/by-code/:code/pos-price-history',
+  requirePermission(...STOCK_VIEW),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const code = decodeURIComponent(req.params.code);
+    await assertStockItemCodeInScope(req.access, code);
+    const limit = req.query.limit ? Number(req.query.limit) : 500;
+    res.json({
+      success: true,
+      data: await listItemPosPriceHistory(code, { limit }),
+    });
+  })
+);
+
+router.get(
   '/',
   requirePermission(...STOCK_VIEW),
   asyncHandler(async (req: AuthRequest, res: Response) => {
@@ -329,7 +344,8 @@ router.post(
   '/',
   requirePermission(...STOCK_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
-    const row = await createStockItem(req.body);
+    const actor = { userId: req.user?.id, username: req.user?.username };
+    const row = await createStockItem(req.body, { actor });
     await writeAuditLog({
       userId: req.user?.id,
       username: req.user?.username,
@@ -350,7 +366,8 @@ router.put(
   requirePermission(...STOCK_WRITE),
   asyncHandler(async (req: AuthRequest, res: Response) => {
     await assertStockItemIdInScope(req.access, req.params.id);
-    const row = await updateStockItem(req.params.id, req.body);
+    const actor = { userId: req.user?.id, username: req.user?.username };
+    const row = await updateStockItem(req.params.id, req.body, { actor });
     await writeAuditLog({
       userId: req.user?.id,
       username: req.user?.username,

@@ -574,6 +574,15 @@ class ApiService {
     );
   }
 
+  getStockItemPosPriceHistory(itemCode: string, opts?: { limit?: number }) {
+    const params = new URLSearchParams();
+    if (opts?.limit != null) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.request<{ success: boolean; data: any[] }>(
+      `/stock-items/by-code/${encodeURIComponent(itemCode)}/pos-price-history${qs ? `?${qs}` : ''}`
+    );
+  }
+
   getStockDocuments(opts?: { docType?: string; limit?: number }) {
     const params = new URLSearchParams();
     if (opts?.docType) params.set('docType', opts.docType);

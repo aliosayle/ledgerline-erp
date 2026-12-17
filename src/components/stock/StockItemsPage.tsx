@@ -28,7 +28,12 @@ import CustomStore from 'devextreme/data/custom_store';
 import query from 'devextreme/data/query';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
-import type { StockItem, StockSitePrice, StockSitePriceHistoryEntry } from '../../types';
+import type {
+  StockItem,
+  StockPosPriceHistoryEntry,
+  StockSitePrice,
+  StockSitePriceHistoryEntry,
+} from '../../types';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -267,6 +272,9 @@ export function StockItemsPage() {
   const [priceHistoryRows, setPriceHistoryRows] = useState<StockSitePriceHistoryEntry[]>([]);
   const [priceHistoryLoading, setPriceHistoryLoading] = useState(false);
   const [priceHistoryAll, setPriceHistoryAll] = useState(false);
+  const [posPriceHistoryOpen, setPosPriceHistoryOpen] = useState(false);
+  const [posPriceHistoryRows, setPosPriceHistoryRows] = useState<StockPosPriceHistoryEntry[]>([]);
+  const [posPriceHistoryLoading, setPosPriceHistoryLoading] = useState(false);
   /** Ordered item ids from the filtered List when Statement was opened (Prev/Next). */
   const [statementNavIds, setStatementNavIds] = useState<string[]>(() => readStoredStatementNavIds());
   const [warehouseSiteCode, setWarehouseSiteCode] = useState(() => readStoredWarehouseSiteCode());
@@ -417,6 +425,44 @@ export function StockItemsPage() {
       }
     },
     [selected]
+  );
+
+  const openPosPriceHistory = useCallback(async () => {
+    if (!selected?.itemCode) {
+      toast.message('Select an item first');
+      return;
+    }
+    setPosPriceHistoryOpen(true);
+    setPosPriceHistoryLoading(true);
+    setPosPriceHistoryRows([]);
+    try {
+      const res = await apiService.getStockItemPosPriceHistory(selected.itemCode, { limit: 500 });
+      setPosPriceHistoryRows((res.data || []) as StockPosPriceHistoryEntry[]);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to load POS price history');
+    } finally {
+      setPosPriceHistoryLoading(false);
+    }
+  }, [selected]);
+
+  const posPriceEditorOptions = useMemo(
+    () => ({
+      format: '#,##0.####',
+      buttons: [
+        {
+          name: 'posHistory',
+          location: 'after' as const,
+          options: {
+            icon: 'clock',
+            stylingMode: 'text' as const,
+            hint: 'POS / list price history',
+            text: 'History',
+            onClick: () => void openPosPriceHistory(),
+          },
+        },
+      ],
+    }),
+    [openPosPriceHistory]
   );
 
   const loadPending = useCallback(async (itemCode: string) => {
@@ -829,7 +875,9 @@ export function StockItemsPage() {
                 /* ignore */
               }
             }}
-            onEditingStart={() => {
+            onEditingStart={(e) => {
+              const row = e?.data as StockItem | undefined;
+              if (row?.itemCode) setSelected(row);
               // Use warm cache for snappy open; soft-refresh after paint if TTL expired.
               window.setTimeout(() => {
                 void loadCategoryMasters();
@@ -1017,7 +1065,12 @@ export function StockItemsPage() {
                 </GroupItem>
 
                 <GroupItem caption="List prices (POS / A–F)" colCount={4} colSpan={2} cssClass="atlas-stock-form-group">
-                  <FormItem dataField="price" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
+                  <FormItem
+                    dataField="price"
+                    editorType="dxNumberBox"
+                    editorOptions={posPriceEditorOptions}
+                    cssClass="atlas-stock-pos-price-history-btn"
+                  >
                     <Label text="Prix (POS)" />
                   </FormItem>
                   <FormItem dataField="oldPrice" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
@@ -1590,6 +1643,61 @@ export function StockItemsPage() {
                 dataField="changedByUsername"
                 caption="Changed by"
                 width={120}
+                cellRender={(cell) => cell.value || '—'}
+              />
+              <Column dataField="note" caption="Note" />
+            </DataGrid>
+          )}
+        </div>
+      </DxPopup>
+
+      <DxPopup
+        visible={posPriceHistoryOpen}
+        onHiding={() => {
+          setPosPriceHistoryOpen(false);
+          setPosPriceHistoryRows([]);
+        }}
+        dragEnabled
+        showCloseButton
+        showTitle
+        title={`POS price history — ${selected?.itemCode || ''}`}
+        width={720}
+        height={480}
+        wrapperAttr={{ class: 'atlas-stock-pos-price-history-popup' }}
+      >
+        <div className="flex h-full min-h-0 flex-col gap-2 p-1">
+          {posPriceHistoryLoading ? (
+            <div className="px-2 py-4 text-sm text-muted-foreground">Loading…</div>
+          ) : posPriceHistoryRows.length === 0 ? (
+            <div className="px-2 py-4 text-sm text-muted-foreground">No POS price changes recorded.</div>
+          ) : (
+            <DataGrid
+              dataSource={posPriceHistoryRows}
+              keyExpr="id"
+              showBorders
+              columnAutoWidth
+              rowAlternationEnabled
+              height="100%"
+              paging={{ pageSize: 25 }}
+              sorting={{ mode: 'none' }}
+            >
+              <Column
+                dataField="changedAt"
+                caption="Changed at"
+                width={170}
+                cellRender={(cell) => formatChangedAt(cell.value)}
+              />
+              <Column
+                caption="Price"
+                calculateCellValue={(row: StockPosPriceHistoryEntry) =>
+                  `${formatPrice(row.oldPrice)} → ${formatPrice(row.newPrice)}`
+                }
+                width={200}
+              />
+              <Column
+                dataField="changedByUsername"
+                caption="Changed by"
+                width={140}
                 cellRender={(cell) => cell.value || '—'}
               />
               <Column dataField="note" caption="Note" />
