@@ -444,6 +444,10 @@ function valuesFromWrite(data: StockItemWrite) {
   ];
 }
 
+/**
+ * List items with qty/free derived from movement ledger (statement truth),
+ * not the editable master cache. Falls back to stock_items.qty when no moves.
+ */
 export async function listStockItems(opts?: { allowedItemIds?: Set<string> | null }) {
   await ensureStockItemsSchema();
   const allowed = opts?.allowedItemIds;
@@ -452,11 +456,30 @@ export async function listStockItems(opts?: { allowedItemIds?: Set<string> | nul
   let where = '';
   if (allowed) {
     const ids = [...allowed];
-    where = ` WHERE id IN (${ids.map(() => '?').join(',')}) `;
+    where = ` WHERE si.id IN (${ids.map(() => '?').join(',')}) `;
     params.push(...ids);
   }
   const rows = await executeQuery(
-    `SELECT * FROM stock_items${where} ORDER BY item_code ASC`,
+    `SELECT
+        si.*,
+        COALESCE(m.move_qty, si.qty) AS qty,
+        COALESCE(m.move_reserve, si.reserve_qty) AS reserve_qty,
+        COALESCE(m.move_order, si.order_qty) AS order_qty,
+        COALESCE(m.move_bqty, si.b_qty) AS b_qty,
+        GREATEST(0, COALESCE(m.move_qty, si.qty) - COALESCE(m.move_reserve, si.reserve_qty)) AS free_qty
+     FROM stock_items si
+     LEFT JOIN (
+       SELECT
+         item_code,
+         SUM(qty_delta) AS move_qty,
+         SUM(reserve_delta) AS move_reserve,
+         SUM(order_delta) AS move_order,
+         SUM(b_qty_delta) AS move_bqty
+       FROM stock_movements
+       GROUP BY item_code
+     ) m ON m.item_code = si.item_code
+     ${where}
+     ORDER BY si.item_code ASC`,
     params
   );
   return rows.map(map);
@@ -517,13 +540,60 @@ export async function getStockItemByCode(itemCode: string) {
   await ensureStockItemsSchema();
   const code = String(itemCode || '').trim();
   if (!code) return null;
-  const rows = await executeQuery(`SELECT * FROM stock_items WHERE item_code = ? LIMIT 1`, [code]);
+  const rows = await executeQuery(
+    `SELECT
+        si.*,
+        COALESCE(m.move_qty, si.qty) AS qty,
+        COALESCE(m.move_reserve, si.reserve_qty) AS reserve_qty,
+        COALESCE(m.move_order, si.order_qty) AS order_qty,
+        COALESCE(m.move_bqty, si.b_qty) AS b_qty,
+        GREATEST(0, COALESCE(m.move_qty, si.qty) - COALESCE(m.move_reserve, si.reserve_qty)) AS free_qty
+     FROM stock_items si
+     LEFT JOIN (
+       SELECT
+         item_code,
+         SUM(qty_delta) AS move_qty,
+         SUM(reserve_delta) AS move_reserve,
+         SUM(order_delta) AS move_order,
+         SUM(b_qty_delta) AS move_bqty
+       FROM stock_movements
+       WHERE item_code = ?
+       GROUP BY item_code
+     ) m ON m.item_code = si.item_code
+     WHERE si.item_code = ?
+     LIMIT 1`,
+    [code, code]
+  );
   return rows[0] ? map(rows[0]) : null;
 }
 
 export async function getStockItemById(id: string) {
   await ensureStockItemsSchema();
-  const rows = await executeQuery(`SELECT * FROM stock_items WHERE id = ? LIMIT 1`, [id]);
+  const rows = await executeQuery(
+    `SELECT
+        si.*,
+        COALESCE(m.move_qty, si.qty) AS qty,
+        COALESCE(m.move_reserve, si.reserve_qty) AS reserve_qty,
+        COALESCE(m.move_order, si.order_qty) AS order_qty,
+        COALESCE(m.move_bqty, si.b_qty) AS b_qty,
+        GREATEST(0, COALESCE(m.move_qty, si.qty) - COALESCE(m.move_reserve, si.reserve_qty)) AS free_qty
+     FROM stock_items si
+     LEFT JOIN (
+       SELECT
+         sm.item_code,
+         SUM(sm.qty_delta) AS move_qty,
+         SUM(sm.reserve_delta) AS move_reserve,
+         SUM(sm.order_delta) AS move_order,
+         SUM(sm.b_qty_delta) AS move_bqty
+       FROM stock_movements sm
+       INNER JOIN stock_items x ON x.item_code = sm.item_code
+       WHERE x.id = ?
+       GROUP BY sm.item_code
+     ) m ON m.item_code = si.item_code
+     WHERE si.id = ?
+     LIMIT 1`,
+    [id, id]
+  );
   return rows[0] ? map(rows[0]) : null;
 }
 
@@ -555,7 +625,17 @@ export async function createStockItem(data: StockItemWrite, opts?: StockItemWrit
     subcat1: data.subcat1,
     subcat1Name: data.subcat1Name,
   });
-  const vals = valuesFromWrite({ ...data, itemCode: code, ...resolved });
+  // New items start at zero balances — qty only moves via stock ledger / imports.
+  const vals = valuesFromWrite({
+    ...data,
+    itemCode: code,
+    ...resolved,
+    qty: 0,
+    freeQty: 0,
+    reserveQty: 0,
+    orderQty: 0,
+    bQty: 0,
+  });
   await executeQuery(
     `INSERT INTO stock_items (id, ${COLS.join(', ')}, source_item)
      VALUES (?, ${COLS.map(() => '?').join(', ')}, ?)`,
@@ -621,12 +701,13 @@ export async function updateStockItem(
     oldPrice:
       autoOldPrice !== undefined ? autoOldPrice : pick('oldPrice', existing.oldPrice),
     profitPct: pick('profitPct', existing.profitPct),
-    freeQty: pick('freeQty', existing.freeQty),
-    reserveQty: pick('reserveQty', existing.reserveQty),
-    qty: pick('qty', existing.qty),
+    // Balance fields are ledger-owned (stock_movements). Form/API must not overwrite them.
+    freeQty: existing.freeQty,
+    reserveQty: existing.reserveQty,
+    qty: existing.qty,
     vatPct: pick('vatPct', existing.vatPct),
-    orderQty: pick('orderQty', existing.orderQty),
-    bQty: pick('bQty', existing.bQty),
+    orderQty: existing.orderQty,
+    bQty: existing.bQty,
     salesUnit: pick('salesUnit', existing.salesUnit),
     categoryCode: pick('categoryCode', existing.categoryCode),
     categoryName: pick('categoryName', existing.categoryName),

@@ -396,6 +396,32 @@ body {
   overflow: visible !important;
   background: #f4f6f8;
 }
+.ledgerline-stock-item-popup.atlas-stock-item-form--minerva.dx-overlay-wrapper .dx-popup-content,
+.ledgerline-stock-item-popup.atlas-stock-item-form--minerva .dx-popup-content {
+  min-width: 1120px;
+  padding: 6px 10px 4px !important;
+}
+.ledgerline-stock-item-popup.atlas-stock-item-form--minerva .dx-layout-manager .dx-box {
+  gap: 6px !important;
+}
+.ledgerline-stock-item-popup.atlas-stock-item-form--minerva .atlas-stock-form-group {
+  min-height: 100%;
+}
+.ledgerline-stock-item-popup.atlas-stock-item-form--minerva .dx-field-item-label-location-left {
+  width: 92px;
+  min-width: 92px;
+  max-width: 92px;
+}
+.ledgerline-stock-item-popup.atlas-stock-item-form--minerva .dx-field-item-label {
+  background: #e8eef5 !important;
+  border-radius: 2px;
+  padding: 0 4px !important;
+}
+.ledgerline-stock-item-popup.atlas-stock-item-form--minerva .atlas-stock-qty-readonly .dx-texteditor-input {
+  background: #eef1f4 !important;
+  color: #3a4553;
+  font-weight: 600;
+}
 .ledgerline-stock-item-popup .dx-scrollable,
 .ledgerline-stock-item-popup .dx-scrollable-wrapper,
 .ledgerline-stock-item-popup .dx-scrollable-container,
