@@ -499,12 +499,19 @@ export function JournalsPage({
       const cur =
         list.find((c) => c.id === curId) ||
         list.find((c) => c.code === account.currencyCode) ||
-        resolveCurrency(list, curId);
-      const { currRate, rate2 } = ratesFromCurrency(cur, headerRef.current);
+        resolveCurrency(list, curId) ||
+        // Acc masters often have null currency — fall back so Cur still paints.
+        list.find((c) => c.isBase && c.isActive !== false) ||
+        list.find((c) => c.isActive !== false);
+      // Only stamp rate when we resolved a currency master — otherwise header rate
+      // would block the currencies-load backfill and leave Cur blank.
       rowData.currencyId = cur?.id || curId;
       rowData.currencyCode = cur?.code || account.currencyCode || '';
-      rowData.currRate = currRate;
-      rowData.rate2 = rate2;
+      if (cur) {
+        const { currRate, rate2 } = ratesFromCurrency(cur, headerRef.current);
+        rowData.currRate = currRate;
+        rowData.rate2 = rate2;
+      }
       if (!rowData.job && (account.defaultJob || headerRef.current.job)) {
         rowData.job = account.defaultJob || headerRef.current.job;
       }
@@ -515,7 +522,7 @@ export function JournalsPage({
     [prefs.default_currency_id]
   );
 
-  /** When currencies finish loading, backfill rates on lines that still lack them. */
+  /** When currencies finish loading, backfill missing Cur code and/or rates. */
   useEffect(() => {
     if (!currencies.length) return;
     const t = window.setTimeout(() => {
@@ -523,19 +530,20 @@ export function JournalsPage({
         if (!prev.length) return prev;
         let changed = false;
         const next = prev.map((l) => {
+          const hasCode = !!String(l.currencyCode || '').trim();
           const hasRate = l.currRate != null && Number(l.currRate) > 0;
-          if (hasRate) return l;
+          if (hasCode && hasRate) return l;
           const cur = resolveCurrency(currencies, l.currencyId || l.currencyCode);
           if (!cur) return l;
           const rates = ratesFromCurrency(cur, headerRef.current);
-          if (rates.currRate == null) return l;
+          if (!cur.code && rates.currRate == null) return l;
           changed = true;
           return recomputeLine(
             l,
             {
               currencyId: cur.id || l.currencyId,
               currencyCode: cur.code || l.currencyCode,
-              ...rates,
+              ...(hasRate ? {} : rates),
             },
             headerRef.current.autoExchange
           );
@@ -1069,9 +1077,32 @@ export function JournalsPage({
 
   const appendLine = () => {
     if (editorsLocked) return -1;
+    const grid = linesGridRef.current?.instance?.();
+    // Prefer the grid's last data row (includes just-committed Debit/Credit) over a stale ref.
+    let prev: JeLine | undefined = linesRef.current.length
+      ? linesRef.current[linesRef.current.length - 1]
+      : undefined;
+    try {
+      const vis = (grid?.getVisibleRows?.() || []) as any[];
+      const dataRows = vis.filter((r) => r?.rowType === 'data');
+      const last = dataRows[dataRows.length - 1]?.data as JeLine | undefined;
+      if (last) {
+        prev = prev && last.lineNo === prev.lineNo ? { ...prev, ...last } : { ...last };
+        // Keep linesRef in sync so the swapped amounts aren't lost on the next tick.
+        const idx = linesRef.current.findIndex((l) => l.lineNo === prev!.lineNo);
+        if (idx >= 0) {
+          const merged = { ...linesRef.current[idx], ...prev };
+          const synced = linesRef.current.slice();
+          synced[idx] = merged;
+          linesRef.current = synced;
+          prev = merged;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
     const cur = linesRef.current;
     const nextNo = Math.max(0, ...cur.map((l) => l.lineNo)) + 1;
-    const prev = cur.length ? cur[cur.length - 1] : undefined;
     const carried = carryForwardFromPrev(prev, headerRef.current);
     const newLine = recomputeLine(
       blankLine(nextNo, carried),
@@ -1149,7 +1180,7 @@ export function JournalsPage({
     isPosted: editorsLocked,
     leftmostDataField: 'accountId',
     // Same shared Enter/ArrowDown as SO/SI (early-Enter wait on Acc/Curr lookups).
-    lookupDataFields: ['accountId', 'currencyCode', 'job', 'department', 'contact'],
+    lookupDataFields: ['accountId', 'currencyId', 'job', 'department', 'contact'],
     onAppend: appendLine,
   };
 
@@ -1830,39 +1861,79 @@ export function JournalsPage({
                 defaultVisible={colOn('accountName')}
               />
               <Column
-                dataField="currencyId"
-                caption="Currency Id"
+                dataField="currencyCode"
+                caption="Curr Code"
                 visible={false}
                 showInColumnChooser={false}
               />
               <Column
-                dataField="currencyCode"
+                dataField="currencyId"
                 caption="Cur"
-                width={70}
+                width={88}
+                minWidth={72}
                 defaultVisible={colOn('currencyCode')}
+                // Prefer row.currencyCode; fall back to master by id (avoids blank Lookup after select).
+                calculateDisplayValue={(row: JeLine) => {
+                  const code = String(row?.currencyCode || '').trim();
+                  if (code) return code;
+                  const cur = resolveCurrency(
+                    currenciesRef.current,
+                    row?.currencyId || row?.currencyCode
+                  );
+                  return cur?.code || '';
+                }}
                 setCellValue={(rowData, value) => {
                   const rd = rowData as JeLine;
                   const cur = resolveCurrency(currenciesRef.current, value);
                   const rates = ratesFromCurrency(cur, headerRef.current);
-                  Object.assign(
+                  const next = recomputeLine(
                     rd,
-                    recomputeLine(
-                      rd,
-                      {
-                        currencyId: cur?.id || '',
-                        currencyCode: cur?.code || String(value || ''),
-                        ...rates,
-                      },
-                      headerRef.current.autoExchange
-                    )
+                    {
+                      currencyId: cur?.id || (typeof value === 'string' ? value : '') || '',
+                      currencyCode: cur?.code || '',
+                      ...(cur ? rates : { currRate: rd.currRate, rate2: rd.rate2 }),
+                    },
+                    headerRef.current.autoExchange
                   );
+                  Object.assign(rd, next);
+                  // Keep linesRef hot immediately (appendLine / ArrowDown read this).
+                  const idx = linesRef.current.findIndex((l) => l.lineNo === rd.lineNo);
+                  if (idx >= 0) {
+                    const synced = linesRef.current.slice();
+                    synced[idx] = { ...synced[idx], ...next };
+                    linesRef.current = synced;
+                  }
+                  // Defer React dataSource replace so Lookup can paint displayExpr (USD) first.
+                  // syncLine-during-edit remounted Cur and looked blank in the narrow cell.
+                  const lineNo = Number(rd.lineNo) || 0;
+                  if (lineNo) {
+                    window.setTimeout(() => {
+                      setLines((prev) => {
+                        const i = prev.findIndex((l) => l.lineNo === lineNo);
+                        if (i < 0) return prev;
+                        const merged = { ...prev[i], ...linesRef.current[i] };
+                        if (
+                          merged.currencyId === prev[i].currencyId &&
+                          merged.currencyCode === prev[i].currencyCode &&
+                          merged.currRate === prev[i].currRate
+                        ) {
+                          return prev;
+                        }
+                        const out = prev.slice();
+                        out[i] = recomputeLine(merged, {}, headerRef.current.autoExchange);
+                        linesRef.current = out;
+                        return out;
+                      });
+                    }, 0);
+                  }
                 }}
               >
                 <Lookup
                   dataSource={currencies}
-                  valueExpr="code"
+                  valueExpr="id"
                   displayExpr="code"
-                  allowClearing
+                  allowClearing={false}
+                  showClearButton={false}
                 />
               </Column>
               <Column
@@ -1891,15 +1962,19 @@ export function JournalsPage({
                   defaultVisible={colOn('debit')}
                   setCellValue={(rowData, value) => {
                     const rd = rowData as JeLine;
-                    Object.assign(
+                    const next = applyExclusiveAmount(
                       rd,
-                      applyExclusiveAmount(
-                        rd,
-                        'debit',
-                        Number(value) || 0,
-                        headerRef.current.autoExchange
-                      )
+                      'debit',
+                      Number(value) || 0,
+                      headerRef.current.autoExchange
                     );
+                    Object.assign(rd, next);
+                    const idx = linesRef.current.findIndex((l) => l.lineNo === rd.lineNo);
+                    if (idx >= 0) {
+                      const synced = linesRef.current.slice();
+                      synced[idx] = { ...synced[idx], ...next };
+                      linesRef.current = synced;
+                    }
                   }}
                 />
               ) : null}
@@ -1914,15 +1989,19 @@ export function JournalsPage({
                   defaultVisible={colOn('credit')}
                   setCellValue={(rowData, value) => {
                     const rd = rowData as JeLine;
-                    Object.assign(
+                    const next = applyExclusiveAmount(
                       rd,
-                      applyExclusiveAmount(
-                        rd,
-                        'credit',
-                        Number(value) || 0,
-                        headerRef.current.autoExchange
-                      )
+                      'credit',
+                      Number(value) || 0,
+                      headerRef.current.autoExchange
                     );
+                    Object.assign(rd, next);
+                    const idx = linesRef.current.findIndex((l) => l.lineNo === rd.lineNo);
+                    if (idx >= 0) {
+                      const synced = linesRef.current.slice();
+                      synced[idx] = { ...synced[idx], ...next };
+                      linesRef.current = synced;
+                    }
                   }}
                 />
               ) : null}
