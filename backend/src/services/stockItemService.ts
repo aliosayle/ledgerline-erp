@@ -21,6 +21,12 @@ function nz(v: unknown, maxlen?: number): string | null {
 }
 
 function map(row: any) {
+  // Minerva Stock List: Free = QTY − Reserve (PROFORMAQTY). Prefer derived Free when both present.
+  const qty = Number(row.qty ?? 0);
+  const reserveQty = Number(row.reserve_qty ?? 0);
+  const freeStored = Number(row.free_qty ?? 0);
+  const freeQty = Math.max(0, qty - reserveQty);
+  void freeStored;
   return {
     id: row.id,
     itemCode: row.item_code,
@@ -39,9 +45,9 @@ function map(row: any) {
     price4: row.price_4 != null ? Number(row.price_4) : null,
     oldPrice: row.old_price != null ? Number(row.old_price) : null,
     profitPct: row.profit_pct != null ? Number(row.profit_pct) : null,
-    freeQty: Number(row.free_qty ?? 0),
-    reserveQty: Number(row.reserve_qty ?? 0),
-    qty: Number(row.qty ?? 0),
+    freeQty,
+    reserveQty,
+    qty,
     vatPct: row.vat_pct != null ? Number(row.vat_pct) : null,
     orderQty: Number(row.order_qty ?? 0),
     bQty: Number(row.b_qty ?? 0),
@@ -445,8 +451,8 @@ function valuesFromWrite(data: StockItemWrite) {
 }
 
 /**
- * List items with qty/free derived from movement ledger (statement truth),
- * not the editable master cache. Falls back to stock_items.qty when no moves.
+ * Stock List balances match Minerva STOCK master (QTY / PROFORMAQTY→reserve / BQTY),
+ * not a live STMOVE re-sum. Statement tab remains movement-based.
  */
 export async function listStockItems(opts?: { allowedItemIds?: Set<string> | null }) {
   await ensureStockItemsSchema();
@@ -456,30 +462,11 @@ export async function listStockItems(opts?: { allowedItemIds?: Set<string> | nul
   let where = '';
   if (allowed) {
     const ids = [...allowed];
-    where = ` WHERE si.id IN (${ids.map(() => '?').join(',')}) `;
+    where = ` WHERE id IN (${ids.map(() => '?').join(',')}) `;
     params.push(...ids);
   }
   const rows = await executeQuery(
-    `SELECT
-        si.*,
-        COALESCE(m.move_qty, si.qty) AS qty,
-        COALESCE(m.move_reserve, si.reserve_qty) AS reserve_qty,
-        COALESCE(m.move_order, si.order_qty) AS order_qty,
-        COALESCE(m.move_bqty, si.b_qty) AS b_qty,
-        GREATEST(0, COALESCE(m.move_qty, si.qty) - COALESCE(m.move_reserve, si.reserve_qty)) AS free_qty
-     FROM stock_items si
-     LEFT JOIN (
-       SELECT
-         item_code,
-         SUM(qty_delta) AS move_qty,
-         SUM(reserve_delta) AS move_reserve,
-         SUM(order_delta) AS move_order,
-         SUM(b_qty_delta) AS move_bqty
-       FROM stock_movements
-       GROUP BY item_code
-     ) m ON m.item_code = si.item_code
-     ${where}
-     ORDER BY si.item_code ASC`,
+    `SELECT * FROM stock_items${where} ORDER BY item_code ASC`,
     params
   );
   return rows.map(map);
@@ -540,60 +527,13 @@ export async function getStockItemByCode(itemCode: string) {
   await ensureStockItemsSchema();
   const code = String(itemCode || '').trim();
   if (!code) return null;
-  const rows = await executeQuery(
-    `SELECT
-        si.*,
-        COALESCE(m.move_qty, si.qty) AS qty,
-        COALESCE(m.move_reserve, si.reserve_qty) AS reserve_qty,
-        COALESCE(m.move_order, si.order_qty) AS order_qty,
-        COALESCE(m.move_bqty, si.b_qty) AS b_qty,
-        GREATEST(0, COALESCE(m.move_qty, si.qty) - COALESCE(m.move_reserve, si.reserve_qty)) AS free_qty
-     FROM stock_items si
-     LEFT JOIN (
-       SELECT
-         item_code,
-         SUM(qty_delta) AS move_qty,
-         SUM(reserve_delta) AS move_reserve,
-         SUM(order_delta) AS move_order,
-         SUM(b_qty_delta) AS move_bqty
-       FROM stock_movements
-       WHERE item_code = ?
-       GROUP BY item_code
-     ) m ON m.item_code = si.item_code
-     WHERE si.item_code = ?
-     LIMIT 1`,
-    [code, code]
-  );
+  const rows = await executeQuery(`SELECT * FROM stock_items WHERE item_code = ? LIMIT 1`, [code]);
   return rows[0] ? map(rows[0]) : null;
 }
 
 export async function getStockItemById(id: string) {
   await ensureStockItemsSchema();
-  const rows = await executeQuery(
-    `SELECT
-        si.*,
-        COALESCE(m.move_qty, si.qty) AS qty,
-        COALESCE(m.move_reserve, si.reserve_qty) AS reserve_qty,
-        COALESCE(m.move_order, si.order_qty) AS order_qty,
-        COALESCE(m.move_bqty, si.b_qty) AS b_qty,
-        GREATEST(0, COALESCE(m.move_qty, si.qty) - COALESCE(m.move_reserve, si.reserve_qty)) AS free_qty
-     FROM stock_items si
-     LEFT JOIN (
-       SELECT
-         sm.item_code,
-         SUM(sm.qty_delta) AS move_qty,
-         SUM(sm.reserve_delta) AS move_reserve,
-         SUM(sm.order_delta) AS move_order,
-         SUM(sm.b_qty_delta) AS move_bqty
-       FROM stock_movements sm
-       INNER JOIN stock_items x ON x.item_code = sm.item_code
-       WHERE x.id = ?
-       GROUP BY sm.item_code
-     ) m ON m.item_code = si.item_code
-     WHERE si.id = ?
-     LIMIT 1`,
-    [id, id]
-  );
+  const rows = await executeQuery(`SELECT * FROM stock_items WHERE id = ? LIMIT 1`, [id]);
   return rows[0] ? map(rows[0]) : null;
 }
 

@@ -1079,11 +1079,35 @@ export function StockItemsPage() {
                     editorOptions={{
                       format: '#,##0.###',
                       readOnly: true,
-                      hint: 'On hand from movements (not editable on item master)',
+                      hint: 'Minerva STOCK.QTY (synced). Free = QTY − Reserve. Not editable — use stock ops / invoices.',
                     }}
                     cssClass="atlas-stock-qty-readonly"
                   >
-                    <Label text="On hand" />
+                    <Label text="QTY" />
+                  </FormItem>
+                  <FormItem
+                    dataField="freeQty"
+                    editorType="dxNumberBox"
+                    editorOptions={{ format: '#,##0.###', readOnly: true }}
+                    cssClass="atlas-stock-qty-readonly"
+                  >
+                    <Label text="Free" />
+                  </FormItem>
+                  <FormItem
+                    dataField="reserveQty"
+                    editorType="dxNumberBox"
+                    editorOptions={{ format: '#,##0.###', readOnly: true }}
+                    cssClass="atlas-stock-qty-readonly"
+                  >
+                    <Label text="Reserve" />
+                  </FormItem>
+                  <FormItem
+                    dataField="bQty"
+                    editorType="dxNumberBox"
+                    editorOptions={{ format: '#,##0.###', readOnly: true }}
+                    cssClass="atlas-stock-qty-readonly"
+                  >
+                    <Label text="BQTY" />
                   </FormItem>
                 </GroupItem>
 
