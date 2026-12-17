@@ -266,6 +266,18 @@ function applyLookupMatch(editor: any, item: any): boolean {
     else key = item?.[valueKey] ?? item?.id ?? item?.code;
     if (key == null || key === '') return false;
     editor.option('value', key);
+    try {
+      const code = itemField(item, 'code') || itemField(item, 'itemCode');
+      if (code) editor.option?.('text', code);
+    } catch {
+      /* ignore */
+    }
+    // Cur / Acc SelectBox: push value into the grid edit row (setCellValue).
+    try {
+      editor.option?.('onValueChanged')?.({ value: key, component: editor, event: null });
+    } catch {
+      /* ignore */
+    }
     forceCloseLookup(editor);
     return true;
   } catch {

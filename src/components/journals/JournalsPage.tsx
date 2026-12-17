@@ -490,19 +490,30 @@ export function JournalsPage({
     }
   }, []);
 
-  const applyCurrencyFromAccount = useCallback(
-    (rowData: Record<string, unknown>, account: Account | undefined) => {
-      if (!account) return;
-      const preferredId = prefs.default_currency_id || '';
-      const curId = account.currencyId || preferredId || '';
+  const pickCurrencyForAccount = useCallback(
+    (account: Account | undefined | null) => {
       const list = currenciesRef.current;
-      const cur =
+      if (!list.length) return undefined;
+      const preferredId = prefs.default_currency_id || '';
+      const curId = account?.currencyId || preferredId || '';
+      return (
         list.find((c) => c.id === curId) ||
-        list.find((c) => c.code === account.currencyCode) ||
+        list.find((c) => c.code === account?.currencyCode) ||
         resolveCurrency(list, curId) ||
         // Acc masters often have null currency — fall back so Cur still paints.
         list.find((c) => c.isBase && c.isActive !== false) ||
-        list.find((c) => c.isActive !== false);
+        list.find((c) => c.isActive !== false)
+      );
+    },
+    [prefs.default_currency_id]
+  );
+
+  const applyCurrencyFromAccount = useCallback(
+    (rowData: Record<string, unknown>, account: Account | undefined) => {
+      if (!account) return;
+      const cur = pickCurrencyForAccount(account);
+      const preferredId = prefs.default_currency_id || '';
+      const curId = account.currencyId || preferredId || '';
       // Only stamp rate when we resolved a currency master — otherwise header rate
       // would block the currencies-load backfill and leave Cur blank.
       rowData.currencyId = cur?.id || curId;
@@ -519,42 +530,52 @@ export function JournalsPage({
         rowData.department = account.defaultDepartment;
       }
     },
-    [prefs.default_currency_id]
+    [pickCurrencyForAccount, prefs.default_currency_id]
   );
+
+  /** Fill Cur on lines that have Acc but no currency code (runs after Acc select too). */
+  const backfillMissingLineCurrencies = useCallback(() => {
+    const list = currenciesRef.current;
+    if (!list.length) return;
+    setLines((prev) => {
+      if (!prev.length) return prev;
+      let changed = false;
+      const next = prev.map((l) => {
+        const hasCode = !!String(l.currencyCode || '').trim();
+        const hasRate = l.currRate != null && Number(l.currRate) > 0;
+        if (hasCode && hasRate) return l;
+        let cur = resolveCurrency(list, l.currencyId || l.currencyCode);
+        if (!cur && String(l.accountId || '').trim()) {
+          cur = pickCurrencyForAccount(
+            accountCacheRef.current.get(String(l.accountId)) || null
+          );
+        }
+        if (!cur) return l;
+        const rates = ratesFromCurrency(cur, headerRef.current);
+        if (!cur.code && rates.currRate == null) return l;
+        changed = true;
+        return recomputeLine(
+          l,
+          {
+            currencyId: cur.id || l.currencyId,
+            currencyCode: cur.code || l.currencyCode,
+            ...(hasRate ? {} : rates),
+          },
+          headerRef.current.autoExchange
+        );
+      });
+      if (!changed) return prev;
+      linesRef.current = next;
+      return next;
+    });
+  }, [pickCurrencyForAccount]);
 
   /** When currencies finish loading, backfill missing Cur code and/or rates. */
   useEffect(() => {
     if (!currencies.length) return;
-    const t = window.setTimeout(() => {
-      setLines((prev) => {
-        if (!prev.length) return prev;
-        let changed = false;
-        const next = prev.map((l) => {
-          const hasCode = !!String(l.currencyCode || '').trim();
-          const hasRate = l.currRate != null && Number(l.currRate) > 0;
-          if (hasCode && hasRate) return l;
-          const cur = resolveCurrency(currencies, l.currencyId || l.currencyCode);
-          if (!cur) return l;
-          const rates = ratesFromCurrency(cur, headerRef.current);
-          if (!cur.code && rates.currRate == null) return l;
-          changed = true;
-          return recomputeLine(
-            l,
-            {
-              currencyId: cur.id || l.currencyId,
-              currencyCode: cur.code || l.currencyCode,
-              ...(hasRate ? {} : rates),
-            },
-            headerRef.current.autoExchange
-          );
-        });
-        if (!changed) return prev;
-        linesRef.current = next;
-        return next;
-      });
-    }, 100);
+    const t = window.setTimeout(backfillMissingLineCurrencies, 100);
     return () => window.clearTimeout(t);
-  }, [currencies]);
+  }, [currencies, backfillMissingLineCurrencies]);
 
   const syncLinesGridDims = useCallback(() => {
     const grid = linesGridRef.current?.instance?.();
@@ -627,6 +648,8 @@ export function JournalsPage({
         department: String(rowData.department || ''),
       };
       if (lineNo) syncLine(lineNo, patch);
+      // After syncLine flushes, fill Cur if Acc has no currency master (base/default).
+      window.setTimeout(backfillMissingLineCurrencies, 40);
 
       if (cached?.code && cached.currencyId) return;
       void apiService.getAccount(id).then((r) => {
@@ -635,33 +658,44 @@ export function JournalsPage({
         accountCacheRef.current.set(String(a.id), a);
         const extras: Record<string, unknown> = {};
         applyCurrencyFromAccount(extras, a);
+        const nextCurId = String(extras.currencyId || '');
+        const nextCurCode = String(extras.currencyCode || '');
         setLines((prev) => {
-          const next = prev.map((l) =>
-            l.accountId === id || (lineNo && l.lineNo === lineNo)
-              ? recomputeLine(
-                  l,
-                  {
-                    accountId: a.id,
-                    accountCode: a.code || '',
-                    accountName: a.name || '',
-                    currencyId: String(extras.currencyId || l.currencyId || ''),
-                    currencyCode: String(extras.currencyCode || l.currencyCode || ''),
-                    currRate: (extras.currRate as number | null) ?? l.currRate,
-                    rate2: (extras.rate2 as number | null) ?? l.rate2,
-                    job: String(extras.job || l.job || ''),
-                    department: String(extras.department || l.department || ''),
-                  },
-                  headerRef.current.autoExchange
-                )
-              : l
-          );
+          const next = prev.map((l) => {
+            if (!(l.accountId === id || (lineNo && l.lineNo === lineNo))) return l;
+            // Skip no-op replaces that remount Acc/Cur editors for no reason.
+            if (
+              l.accountId === a.id &&
+              l.accountCode === (a.code || '') &&
+              String(l.currencyId || '') === nextCurId &&
+              String(l.currencyCode || '') === nextCurCode
+            ) {
+              return l;
+            }
+            return recomputeLine(
+              l,
+              {
+                accountId: a.id,
+                accountCode: a.code || '',
+                accountName: a.name || '',
+                currencyId: nextCurId || l.currencyId || '',
+                currencyCode: nextCurCode || l.currencyCode || '',
+                currRate: (extras.currRate as number | null) ?? l.currRate,
+                rate2: (extras.rate2 as number | null) ?? l.rate2,
+                job: String(extras.job || l.job || ''),
+                department: String(extras.department || l.department || ''),
+              },
+              headerRef.current.autoExchange
+            );
+          });
+          if (next.every((l, i) => l === prev[i])) return prev;
           linesRef.current = next;
           return next;
         });
         void refreshAccInfo(a);
       });
     },
-    [applyCurrencyFromAccount, refreshAccInfo, syncLine]
+    [applyCurrencyFromAccount, backfillMissingLineCurrencies, refreshAccInfo, syncLine]
   );
 
   const accountStore = useMemo(
