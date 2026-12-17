@@ -1673,9 +1673,26 @@ export function JournalsPage({
               }}
               onEditorPreparing={(e) => {
                 prepareLinesFilterEditors(e);
-                attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
-                if (e.parentType !== 'dataRow') return;
+                if (e.parentType !== 'dataRow') {
+                  attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
+                  return;
+                }
                 const field = String(e.dataField || '');
+                // SelectBox (not Lookup popup) so Cur paints the code after select.
+                if (field === 'currencyId') {
+                  e.editorName = 'dxSelectBox';
+                  e.editorOptions = {
+                    ...(e.editorOptions || {}),
+                    dataSource: currencies,
+                    valueExpr: 'id',
+                    displayExpr: 'code',
+                    searchEnabled: true,
+                    searchExpr: ['code', 'name'],
+                    searchTimeout: 200,
+                    showClearButton: true,
+                  };
+                }
+                attachLinesArrowOnEditorPreparing(e, linesArrowOpts);
                 const row = e.row?.data as JeLine | undefined;
                 if (field === 'debit' && (Number(row?.credit) || 0) > 0) {
                   e.editorOptions = { ...(e.editorOptions || {}), disabled: true, readOnly: true };
@@ -1872,7 +1889,7 @@ export function JournalsPage({
                 width={88}
                 minWidth={72}
                 defaultVisible={colOn('currencyCode')}
-                // Prefer row.currencyCode; fall back to master by id (avoids blank Lookup after select).
+                // Show code even when Lookup/Select value is UUID.
                 calculateDisplayValue={(row: JeLine) => {
                   const code = String(row?.currencyCode || '').trim();
                   if (code) return code;
@@ -1896,15 +1913,13 @@ export function JournalsPage({
                     headerRef.current.autoExchange
                   );
                   Object.assign(rd, next);
-                  // Keep linesRef hot immediately (appendLine / ArrowDown read this).
                   const idx = linesRef.current.findIndex((l) => l.lineNo === rd.lineNo);
                   if (idx >= 0) {
                     const synced = linesRef.current.slice();
                     synced[idx] = { ...synced[idx], ...next };
                     linesRef.current = synced;
                   }
-                  // Defer React dataSource replace so Lookup can paint displayExpr (USD) first.
-                  // syncLine-during-edit remounted Cur and looked blank in the narrow cell.
+                  // Defer React replace so the SelectBox can paint the code first.
                   const lineNo = Number(rd.lineNo) || 0;
                   if (lineNo) {
                     window.setTimeout(() => {
@@ -1927,15 +1942,7 @@ export function JournalsPage({
                     }, 0);
                   }
                 }}
-              >
-                <Lookup
-                  dataSource={currencies}
-                  valueExpr="id"
-                  displayExpr="code"
-                  allowClearing={false}
-                  showClearButton={false}
-                />
-              </Column>
+              />
               <Column
                 dataField="note"
                 caption="Note"

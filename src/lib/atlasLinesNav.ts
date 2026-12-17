@@ -776,7 +776,8 @@ export function navigateLinesArrow(
     return true;
   }
 
-  // Last row: append + ITEM.
+  // Last row: commit amounts first, then append + leftmost (JE copies Dr↔Cr from prev).
+  commitAndCloseEditor(grid, editor);
   let newIndex = -1;
   try {
     newIndex = opts.onAppend();
@@ -784,7 +785,6 @@ export function navigateLinesArrow(
     return false;
   }
   if (typeof newIndex !== 'number' || newIndex < 0) newIndex = rows;
-  commitAndCloseEditor(grid, editor);
   landEditCell(grid, newIndex, opts.leftmostDataField);
   return true;
 }
