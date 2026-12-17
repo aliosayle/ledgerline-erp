@@ -37,7 +37,6 @@ import type {
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import {
-  ErpActionsColumn,
   ErpGridChrome,
   erpGridProps,
   onErpGridExporting,
@@ -273,6 +272,7 @@ export function StockItemsPage() {
   const [priceHistoryLoading, setPriceHistoryLoading] = useState(false);
   const [priceHistoryAll, setPriceHistoryAll] = useState(false);
   const [posPriceHistoryOpen, setPosPriceHistoryOpen] = useState(false);
+  const [posPriceHistoryItemCode, setPosPriceHistoryItemCode] = useState('');
   const [posPriceHistoryRows, setPosPriceHistoryRows] = useState<StockPosPriceHistoryEntry[]>([]);
   const [posPriceHistoryLoading, setPosPriceHistoryLoading] = useState(false);
   /** Ordered item ids from the filtered List when Statement was opened (Prev/Next). */
@@ -427,43 +427,25 @@ export function StockItemsPage() {
     [selected]
   );
 
-  const openPosPriceHistory = useCallback(async () => {
-    if (!selected?.itemCode) {
+  const openPosPriceHistory = useCallback(async (itemCode?: string | null) => {
+    const code = String(itemCode || '').trim();
+    if (!code) {
       toast.message('Select an item first');
       return;
     }
+    setPosPriceHistoryItemCode(code);
     setPosPriceHistoryOpen(true);
     setPosPriceHistoryLoading(true);
     setPosPriceHistoryRows([]);
     try {
-      const res = await apiService.getStockItemPosPriceHistory(selected.itemCode, { limit: 500 });
+      const res = await apiService.getStockItemPosPriceHistory(code, { limit: 500 });
       setPosPriceHistoryRows((res.data || []) as StockPosPriceHistoryEntry[]);
     } catch (e: any) {
       toast.error(e.message || 'Failed to load POS price history');
     } finally {
       setPosPriceHistoryLoading(false);
     }
-  }, [selected]);
-
-  const posPriceEditorOptions = useMemo(
-    () => ({
-      format: '#,##0.####',
-      buttons: [
-        {
-          name: 'posHistory',
-          location: 'after' as const,
-          options: {
-            icon: 'clock',
-            stylingMode: 'text' as const,
-            hint: 'POS / list price history',
-            text: 'History',
-            onClick: () => void openPosPriceHistory(),
-          },
-        },
-      ],
-    }),
-    [openPosPriceHistory]
-  );
+  }, []);
 
   const loadPending = useCallback(async (itemCode: string) => {
     try {
@@ -1171,12 +1153,7 @@ export function StockItemsPage() {
 
                 {/* Col 3 — POS + weights / discounts (Minerva right) */}
                 <GroupItem caption="POS / physicals" colCount={1} cssClass="atlas-stock-form-group">
-                  <FormItem
-                    dataField="price"
-                    editorType="dxNumberBox"
-                    editorOptions={posPriceEditorOptions}
-                    cssClass="atlas-stock-pos-price-history-btn"
-                  >
+                  <FormItem dataField="price" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
                     <Label text="Pos price" />
                   </FormItem>
                   <FormItem dataField="oldPrice" editorType="dxNumberBox" editorOptions={{ format: '#,##0.####' }}>
@@ -1311,7 +1288,28 @@ export function StockItemsPage() {
             <Column dataField="masdar" caption="MASDAR" width={80} />
             <Column dataField="isActive" caption="Active" dataType="boolean" width={70} />
             <Column dataField="id" visible={false} showInColumnChooser={false} />
-            <ErpActionsColumn pinned={listLayout.pinned} />
+            <Column
+              type="buttons"
+              name="actions"
+              caption="Actions"
+              width={120}
+              fixed={listLayout.pinned}
+              fixedPosition="right"
+              allowReordering={false}
+              allowResizing={false}
+              allowHiding={false}
+              showInColumnChooser={false}
+              cssClass="atlas-stock-list-actions"
+            >
+              <GridButton name="edit" icon="edit" hint="Edit" text="" />
+              <GridButton
+                hint="POS / list price history"
+                icon="clock"
+                text=""
+                onClick={(e) => void openPosPriceHistory((e.row?.data as StockItem | undefined)?.itemCode)}
+              />
+              <GridButton name="delete" icon="trash" hint="Delete" text="" />
+            </Column>
           </DataGrid>
         )}
       </div>
@@ -1702,12 +1700,13 @@ export function StockItemsPage() {
         visible={posPriceHistoryOpen}
         onHiding={() => {
           setPosPriceHistoryOpen(false);
+          setPosPriceHistoryItemCode('');
           setPosPriceHistoryRows([]);
         }}
         dragEnabled
         showCloseButton
         showTitle
-        title={`POS price history — ${selected?.itemCode || ''}`}
+        title={`POS price history — ${posPriceHistoryItemCode || ''}`}
         width={720}
         height={480}
         wrapperAttr={{ class: 'atlas-stock-pos-price-history-popup' }}

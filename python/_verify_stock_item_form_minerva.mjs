@@ -84,18 +84,12 @@ const onHandReadonly =
 
 await page.screenshot({ path: path.join(OUT, 'atlas-stock-item-form-minerva.png'), fullPage: false });
 
-// History still works
-const clock = page.locator('.atlas-stock-pos-price-history-btn .dx-icon-clock, .atlas-stock-pos-price-history-btn .dx-button').first();
-let historyOk = false;
-if (await clock.count()) {
-  await clock.click({ force: true });
-  await page.waitForTimeout(900);
-  historyOk = (await page.getByText(`POS price history — ${ITEM}`).count()) > 0;
-  await page.screenshot({ path: path.join(OUT, 'atlas-stock-item-form-pos-history.png'), fullPage: false });
-}
+// POS History lives on the List actions column now (not inside the form).
+const formHistoryBtn = page.locator('.atlas-stock-pos-price-history-btn').first();
+const historyMovedOffForm = (await formHistoryBtn.count()) === 0;
 
 const verify = {
-  ok: Boolean(threeGroups && hasOnHand && hasPos && noReserve && noOrderQty && onHandReadonly && historyOk),
+  ok: Boolean(threeGroups && hasOnHand && hasPos && noReserve && noOrderQty && onHandReadonly && historyMovedOffForm),
   item: ITEM,
   apiQty,
   threeGroups,
@@ -104,7 +98,7 @@ const verify = {
   noReserve,
   noOrderQty,
   onHandReadonly,
-  historyOk,
+  historyMovedOffForm,
   captions,
   labels: labels.slice(0, 40),
   outDir: OUT,
