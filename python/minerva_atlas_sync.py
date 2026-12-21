@@ -1305,36 +1305,746 @@ def run_movements(dry_run: bool, since_id: int | None, state: dict[str, Any], li
         return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
 
 
-# ─── docs (incremental headers from SACCOUNT window) ───────────────────────
+# ─── docs (full INVOICE / ITEMS / voucher / journal upsert) ───────────────
+
+
+def _chunked(items: list[str], size: int):
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+def _ib_in(ids: list[str]) -> str:
+    return ",".join("'" + x.replace("'", "''") + "'" for x in ids)
+
+
+def load_currency_maps(ibc, cur) -> dict[str, tuple[Any, str]]:
+    cur.execute("SELECT id, code, source_code FROM currencies")
+    by_code: dict[str, tuple[Any, str]] = {}
+    by_source: dict[str, tuple[Any, str]] = {}
+    for i, code, source in cur.fetchall():
+        by_code[str(code).upper()] = (i, str(code).upper())
+        if source:
+            by_source[str(source).upper()] = (i, str(code).upper())
+    ibc.execute("SELECT CURRID, CURRNAME FROM CURR")
+    curr_by_id: dict[str, tuple[Any, str]] = {}
+    for cid, cname in ibc.fetchall():
+        src = s(cname).upper()
+        iso = CURR_SOURCE_TO_ISO.get(src, src)
+        hit = by_code.get(iso) or by_source.get(src)
+        if hit and s(cid):
+            curr_by_id[s(cid)] = hit
+    return curr_by_id
+
+
+def load_invoice_name_maps(ibc) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    jobs: dict[str, str] = {}
+    contacts: dict[str, str] = {}
+    prices: dict[str, str] = {}
+    try:
+        ibc.execute("SELECT ID, JOB FROM JOB")
+        for i, name in ibc.fetchall():
+            if s(i) and s(name):
+                jobs[s(i)] = s(name)
+    except Exception:
+        pass
+    try:
+        ibc.execute("SELECT ID, NAME FROM CONTACTLIST")
+        for i, name in ibc.fetchall():
+            if s(i) and s(name):
+                contacts[s(i)] = s(name)
+    except Exception:
+        pass
+    try:
+        ibc.execute("SELECT ID, ENNAME, FRNAME FROM PRICETYPE")
+        for i, en, fr in ibc.fetchall():
+            label = s(en) or s(fr)
+            if s(i) and label:
+                prices[s(i)] = label
+    except Exception:
+        pass
+    return jobs, contacts, prices
+
+
+def fetch_invoices_by_id(ibc, ids: list[str] | None = None) -> dict[str, dict[str, Any]]:
+    """Load Minerva INVOICE rows. ids=None scans FTYPE 1–4."""
+    out: dict[str, dict[str, Any]] = {}
+    sql_cols = """
+        SELECT ID, REF, AUTONO, FDATE, FIDATE, CURRID, CURRVAL, CURRVALLC,
+               JOB, CONTACT, PRICETYPE, SID, SITE, SSID, VATSID, NOTE, EXTRANOTE,
+               SUBTOTAL, DISCOUNT, VAT, OTHER, NET, ORDERNO, NAME, ADDRESS, TEL,
+               YESNO, FTYPE
+        FROM INVOICE
+    """
+    if ids is None:
+        ibc.execute(sql_cols + " WHERE FTYPE IN (1,2,3,4)")
+        cols = [d[0].upper() for d in ibc.description]
+        while True:
+            batch = ibc.fetchmany(BATCH)
+            if not batch:
+                break
+            for r in batch:
+                row = dict(zip(cols, r))
+                mid = s(row.get("ID"))
+                if mid:
+                    out[mid] = row
+        return out
+    for part in _chunked(ids, 40):
+        ibc.execute(sql_cols + f" WHERE ID IN ({_ib_in(part)})")
+        cols = [d[0].upper() for d in ibc.description]
+        for r in ibc.fetchall():
+            row = dict(zip(cols, r))
+            mid = s(row.get("ID"))
+            if mid:
+                out[mid] = row
+    return out
+
+
+def fetch_items_for_mids(ibc, mids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {m: [] for m in mids}
+    if not mids:
+        return out
+    sql = """
+        SELECT ID, MID, ITEM, QTY, FRAC, PACK, ALLQTY, PRICE, DISCOUNT, VAT,
+               TOTAL, EXTRANOTE, SITE
+        FROM ITEMS
+        WHERE MID IN ({ids})
+    """
+    for part in _chunked(mids, 40):
+        ibc.execute(sql.format(ids=_ib_in(part)))
+        cols = [d[0].upper() for d in ibc.description]
+        for r in ibc.fetchall():
+            row = dict(zip(cols, r))
+            mid = s(row.get("MID"))
+            if mid in out:
+                out[mid].append(row)
+    return out
+
+
+def amounts_from_invoice_or_lines(inv: dict[str, Any] | None, lines: list[dict[str, Any]]) -> tuple[float, float, float, float, float]:
+    if inv is not None:
+        subtotal = float(dec(inv.get("SUBTOTAL")))
+        vat_amt = float(dec(inv.get("VAT")))
+        discount = float(dec(inv.get("DISCOUNT")))
+        tax_amt = float(dec(inv.get("OTHER")))
+        net = float(dec(inv.get("NET")))
+        if net or subtotal or vat_amt:
+            return subtotal, vat_amt, discount, tax_amt, net if net else (subtotal + vat_amt)
+    subtotal = Decimal("0")
+    vat_amt = Decimal("0")
+    discount = Decimal("0")
+    for ln in lines:
+        line_total = dec(ln.get("TOTAL"))
+        subtotal += line_total
+        vat_amt += line_total * dec(ln.get("VAT")) / Decimal("100")
+        discount += dec(ln.get("DISCOUNT"))
+    net = subtotal + vat_amt
+    return float(subtotal), float(vat_amt), float(discount), 0.0, float(net)
+
+
+def pick_trade_accounts(
+    family: str,
+    inv: dict[str, Any] | None,
+    journal_lines: list[tuple[str, float, float]],
+    accounts: dict[str, Any],
+) -> tuple[str | None, str | None, str | None]:
+    """Return (party_sid, inv_sid, vat_sid). Prefer INVOICE.SID / SSID / VATSID."""
+    party = inv_sid = vat_sid = None
+    if inv:
+        party = s(inv.get("SID")) or None
+        inv_sid = s(inv.get("SSID")) or None
+        vat_sid = s(inv.get("VATSID")) or None
+    if not party or party not in accounts or (inv_sid and inv_sid == party):
+        inv_guess = vat_guess = party_guess = None
+        for sid, debit, credit in journal_lines:
+            if not sid:
+                continue
+            if sid.startswith("442") and vat_guess is None:
+                vat_guess = sid
+            elif family == "sales" and sid.startswith("7") and inv_guess is None:
+                inv_guess = sid
+            elif family == "purchase" and sid.startswith("6") and inv_guess is None:
+                inv_guess = sid
+            elif sid.startswith("4") and party_guess is None:
+                party_guess = sid
+        party = party_guess or party
+        inv_sid = inv_sid or inv_guess
+        vat_sid = vat_sid or vat_guess
+    if party and party not in accounts:
+        party = None
+    return party, inv_sid, vat_sid
+
+
+def line_description(cur, item_code: str, cache: dict[str, str | None]) -> str | None:
+    if item_code in cache:
+        return cache[item_code]
+    cur.execute("SELECT description FROM stock_items WHERE item_code=%s LIMIT 1", (item_code,))
+    row = cur.fetchone()
+    desc = nz(row[0], 500) if row else None
+    cache[item_code] = desc
+    return desc
+
+
+def insert_trade_lines(cur, family: str, atlas_id: str, lines: list[dict[str, Any]], desc_cache: dict[str, str | None]) -> int:
+    table = "sales_order_lines" if family == "sales" else "purchase_order_lines"
+    fk = "sales_order_id" if family == "sales" else "purchase_order_id"
+    cur.execute(f"DELETE FROM {table} WHERE {fk}=%s", (atlas_id,))
+    n = 0
+    for i, ln in enumerate(lines, start=1):
+        item = s(ln.get("ITEM"))
+        if not item or item.lower() in ("item", "code", "article"):
+            continue
+        qty = float(dec(ln.get("QTY")))
+        frac = float(dec(ln.get("FRAC")))
+        pack = float(dec(ln.get("PACK"), "1")) or 1.0
+        price = float(dec(ln.get("PRICE")))
+        disc = float(dec(ln.get("DISCOUNT")))
+        vatpct = float(dec(ln.get("VAT")))
+        total_qty = float(dec(ln.get("ALLQTY"))) if ln.get("ALLQTY") not in (None, "") else qty * pack + frac
+        line_total = float(dec(ln.get("TOTAL"))) if ln.get("TOTAL") not in (None, "") else total_qty * price
+        desc = nz(ln.get("EXTRANOTE"), 500) or line_description(cur, item, desc_cache)
+        n += 1
+        if family == "sales":
+            cur.execute(
+                """
+                INSERT INTO sales_order_lines (
+                  id, sales_order_id, line_no, item_code, description, qty, frac, pack, price,
+                  discount_pct, discount2_pct, total_qty, vat_pct, line_total, warehouse,
+                  sort_order, source_id
+                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,%s,%s,%s,%s,%s,%s)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    atlas_id,
+                    n,
+                    item[:64],
+                    desc,
+                    qty,
+                    frac,
+                    pack,
+                    price,
+                    disc,
+                    total_qty,
+                    vatpct,
+                    line_total,
+                    nz(ln.get("SITE"), 64),
+                    n,
+                    nz(ln.get("ID"), 64),
+                ),
+            )
+        else:
+            cur.execute(
+                """
+                INSERT INTO purchase_order_lines (
+                  id, purchase_order_id, line_no, item_code, description, qty, frac, pack, price,
+                  discount_pct, total_qty, vat_pct, line_total, warehouse, sort_order, source_id
+                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    atlas_id,
+                    n,
+                    item[:64],
+                    desc,
+                    qty,
+                    frac,
+                    pack,
+                    price,
+                    disc,
+                    total_qty,
+                    vatpct,
+                    line_total,
+                    nz(ln.get("SITE"), 64),
+                    n,
+                    nz(ln.get("ID"), 64),
+                ),
+            )
+    return n
+
+
+def pick_voucher_party_cash(
+    journal_lines: list[tuple[str, float, float]],
+) -> tuple[str | None, str | None, float]:
+    party = cash = None
+    amount = 0.0
+    for sid, debit, credit in journal_lines:
+        amt = debit if debit > 0 else credit
+        if amt > amount:
+            amount = amt
+        if not sid:
+            continue
+        if sid.startswith("5") and cash is None:
+            cash = sid
+        elif party is None and not sid.startswith("5"):
+            party = sid
+    if party is None:
+        for sid, _, _ in journal_lines:
+            if sid:
+                party = sid
+                break
+    if cash is None:
+        for sid, _, _ in journal_lines:
+            if sid and sid != party:
+                cash = sid
+                break
+    return party, cash, amount
+
+
+def enrich_voucher_from_movements(cur, accounts: dict[str, Any], atlas_id: str, trans_no: str, dry_run: bool) -> bool:
+    cur.execute(
+        """
+        SELECT account_code, debit, credit, currency_id, exchange_rate, exchange_rate2
+        FROM account_movements WHERE trans_no=%s ORDER BY id
+        """,
+        (trans_no,),
+    )
+    rows = cur.fetchall()
+    if not rows:
+        return False
+    lines = [(s(code), float(debit or 0), float(credit or 0)) for code, debit, credit, *_ in rows]
+    party, cash, amount = pick_voucher_party_cash(lines)
+    if not party or party not in accounts:
+        return False
+    curr_id = rows[0][3]
+    rate = rows[0][4]
+    rate2 = rows[0][5]
+    if dry_run:
+        return True
+    cur.execute(
+        """
+        UPDATE vouchers SET
+          party_account_id=%s, party_code=%s,
+          cash_account_id=COALESCE(%s, cash_account_id),
+          amount=IF(amount=0, %s, amount),
+          currency_id=COALESCE(currency_id, %s),
+          curr_rate=COALESCE(curr_rate, %s),
+          rate2=COALESCE(rate2, %s)
+        WHERE id=%s AND source_id IS NOT NULL
+        """,
+        (
+            accounts[party],
+            party[:32],
+            accounts.get(cash) if cash else None,
+            amount,
+            curr_id,
+            rate,
+            rate2,
+            atlas_id,
+        ),
+    )
+    return True
+
+
+def enrich_journal_lines_from_movements(cur, accounts: dict[str, Any], atlas_id: str, journal_id: int, dry_run: bool) -> int:
+    cur.execute(
+        """
+        SELECT account_id, account_code, debit, credit, note
+        FROM account_movements WHERE journal_id=%s ORDER BY id
+        """,
+        (journal_id,),
+    )
+    rows = cur.fetchall()
+    if not rows:
+        return 0
+    if dry_run:
+        return len(rows)
+    cur.execute("DELETE FROM gl_journal_lines WHERE journal_id=%s", (atlas_id,))
+    n = 0
+    for aid, acode, debit, credit, note in rows:
+        code = s(acode)
+        acc_id = aid or accounts.get(code)
+        if not acc_id or not code:
+            continue
+        n += 1
+        cur.execute(
+            """
+            INSERT INTO gl_journal_lines
+              (id, journal_id, line_no, account_id, account_code, debit, credit, note)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+            """,
+            (str(uuid.uuid4()), atlas_id, n, acc_id, code[:32], float(debit or 0), float(credit or 0), nz(note, 500)),
+        )
+    return n
+
+
+def movement_lines_for_trans(cur, trans_no: str) -> list[tuple[str, float, float]]:
+    cur.execute(
+        "SELECT account_code, debit, credit FROM account_movements WHERE trans_no=%s ORDER BY id",
+        (trans_no,),
+    )
+    return [(s(code), float(debit or 0), float(credit or 0)) for code, debit, credit in cur.fetchall()]
+
+
+def named_or_id(maps: dict[str, str], raw: Any, maxlen: int) -> str | None:
+    key = s(raw)
+    if not key:
+        return None
+    return (maps.get(key) or key)[:maxlen]
+
+
+def trade_header_fields(
+    inv: dict[str, Any] | None,
+    lines: list[dict[str, Any]],
+    accounts: dict[str, Any],
+    curr_by_id: dict[str, tuple[Any, str]],
+    jobs: dict[str, str],
+    contacts: dict[str, str],
+    prices: dict[str, str],
+    family: str,
+    journal_lines: list[tuple[str, float, float]],
+    fallback_date: str | None,
+    fallback_note: str | None,
+) -> dict[str, Any] | None:
+    party, inv_sid, vat_sid = pick_trade_accounts(family, inv, journal_lines, accounts)
+    if not party or party not in accounts:
+        return None
+    subtotal, vat_amt, discount, tax_amt, net = amounts_from_invoice_or_lines(inv, lines)
+    curr_id = rate = rate2 = None
+    if inv:
+        hit = curr_by_id.get(s(inv.get("CURRID")))
+        if hit:
+            curr_id = hit[0]
+        rate = float(dec(inv.get("CURRVAL"))) if inv.get("CURRVAL") not in (None, "") else None
+        rate2 = float(dec(inv.get("CURRVALLC"))) if inv.get("CURRVALLC") not in (None, "") else None
+    order_date = parse_date(inv.get("FDATE")) if inv else fallback_date
+    due_date = parse_date(inv.get("FIDATE")) if inv else order_date
+    site = None
+    if inv:
+        site = nz(inv.get("SITE"), 64)
+    if not site and lines:
+        site = nz(lines[0].get("SITE"), 64)
+    return {
+        "party": party,
+        "party_id": accounts[party],
+        "inv_id": accounts.get(inv_sid) if inv_sid else None,
+        "vat_id": accounts.get(vat_sid) if vat_sid else None,
+        "currency_id": curr_id,
+        "rate": rate,
+        "rate2": rate2,
+        "job": named_or_id(jobs, inv.get("JOB"), 64) if inv else None,
+        "contact": named_or_id(contacts, inv.get("CONTACT"), 255) if inv else None,
+        "address": nz(inv.get("ADDRESS"), 500) if inv else None,
+        "phone": nz(inv.get("TEL"), 50) if inv else None,
+        "warehouse": site,
+        "price_category": named_or_id(prices, inv.get("PRICETYPE"), 64) if inv else None,
+        "ship_name": nz(inv.get("NAME"), 255) if inv else None,
+        "transaction_type": nz(inv.get("YESNO"), 64) if inv else None,
+        "order_no": nz(inv.get("ORDERNO"), 64) if inv else None,
+        "ref_no": nz(inv.get("REF"), 64) if inv else None,
+        "order_date": order_date or fallback_date,
+        "due_date": due_date or order_date or fallback_date,
+        "note": nz(inv.get("NOTE"), 2000) if inv else fallback_note,
+        "extra_note": nz(inv.get("EXTRANOTE"), 2000) if inv else None,
+        "subtotal": subtotal,
+        "vat_amt": vat_amt,
+        "discount_amt": discount,
+        "tax_amt": tax_amt,
+        "net_amt": net,
+    }
+
+
+def upsert_trade_doc(
+    cur,
+    *,
+    family: str,
+    doc_type: str,
+    tn: str,
+    atype: int,
+    jid: int,
+    user: str | None,
+    fields: dict[str, Any],
+    existing_id: str | None,
+    dry_run: bool,
+) -> str | None:
+    if dry_run:
+        return existing_id or "dry-run"
+    if existing_id:
+        if family == "sales":
+            cur.execute(
+                """
+                UPDATE sales_orders SET
+                  customer_account_id=%s, customer_code=%s,
+                  currency_id=COALESCE(%s, currency_id),
+                  curr_rate=COALESCE(%s, curr_rate),
+                  rate2=COALESCE(%s, rate2),
+                  job=COALESCE(%s, job), contact=COALESCE(%s, contact),
+                  address=COALESCE(%s, address), phone=COALESCE(%s, phone),
+                  warehouse=COALESCE(%s, warehouse),
+                  price_category=COALESCE(%s, price_category),
+                  ship_name=COALESCE(%s, ship_name),
+                  inv_account_id=%s, vat_account_id=%s,
+                  transaction_type=COALESCE(%s, transaction_type),
+                  order_no=COALESCE(%s, order_no),
+                  ref_no=COALESCE(%s, ref_no),
+                  order_date=COALESCE(%s, order_date),
+                  due_date=COALESCE(%s, due_date),
+                  note=COALESCE(%s, note),
+                  extra_note=COALESCE(%s, extra_note),
+                  subtotal=%s, vat_amt=%s, discount_amt=%s, tax_amt=%s, net_amt=%s,
+                  posted_journal_id=COALESCE(%s, posted_journal_id),
+                  posted_by=COALESCE(%s, posted_by)
+                WHERE id=%s AND source_id IS NOT NULL
+                """,
+                (
+                    fields["party_id"],
+                    fields["party"][:32],
+                    fields["currency_id"],
+                    fields["rate"],
+                    fields["rate2"],
+                    fields["job"],
+                    fields["contact"],
+                    fields["address"],
+                    fields["phone"],
+                    fields["warehouse"],
+                    fields["price_category"],
+                    fields["ship_name"],
+                    fields["inv_id"],
+                    fields["vat_id"],
+                    fields["transaction_type"],
+                    fields["order_no"],
+                    fields["ref_no"],
+                    fields["order_date"],
+                    fields["due_date"],
+                    fields["note"],
+                    fields["extra_note"],
+                    fields["subtotal"],
+                    fields["vat_amt"],
+                    fields["discount_amt"],
+                    fields["tax_amt"],
+                    fields["net_amt"],
+                    jid or None,
+                    user,
+                    existing_id,
+                ),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE purchase_orders SET
+                  supplier_account_id=%s, supplier_code=%s,
+                  currency_id=COALESCE(%s, currency_id),
+                  curr_rate=COALESCE(%s, curr_rate),
+                  warehouse=COALESCE(%s, warehouse),
+                  inv_account_id=%s, vat_account_id=%s,
+                  ref_no=COALESCE(%s, ref_no),
+                  order_date=COALESCE(%s, order_date),
+                  due_date=COALESCE(%s, due_date),
+                  note=COALESCE(%s, note),
+                  subtotal=%s, vat_amt=%s, discount_amt=%s, tax_amt=%s, net_amt=%s,
+                  posted_journal_id=COALESCE(%s, posted_journal_id),
+                  posted_by=COALESCE(%s, posted_by)
+                WHERE id=%s AND source_id IS NOT NULL
+                """,
+                (
+                    fields["party_id"],
+                    fields["party"][:32],
+                    fields["currency_id"],
+                    fields["rate"],
+                    fields["warehouse"],
+                    fields["inv_id"],
+                    fields["vat_id"],
+                    fields["ref_no"],
+                    fields["order_date"],
+                    fields["due_date"],
+                    fields["note"],
+                    fields["subtotal"],
+                    fields["vat_amt"],
+                    fields["discount_amt"],
+                    fields["tax_amt"],
+                    fields["net_amt"],
+                    jid or None,
+                    user,
+                    existing_id,
+                ),
+            )
+        return existing_id
+
+    atlas_id = str(uuid.uuid4())
+    if not fields["order_date"]:
+        return None
+    if family == "sales":
+        cur.execute(
+            """
+            INSERT INTO sales_orders (
+              id, doc_type, status, doc_no, ref_no, order_date, due_date,
+              customer_account_id, customer_code, currency_id, curr_rate, rate2,
+              job, contact, address, phone, warehouse, price_category, ship_name,
+              inv_account_id, vat_account_id, transaction_type, order_no, note, extra_note,
+              subtotal, vat_amt, discount_amt, tax_amt, net_amt,
+              source_id, source_ftype, posted_journal_id, posted_by, created_by
+            ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'minerva-sync')
+            """,
+            (
+                atlas_id,
+                doc_type,
+                tn[:32],
+                fields["ref_no"],
+                fields["order_date"],
+                fields["due_date"],
+                fields["party_id"],
+                fields["party"][:32],
+                fields["currency_id"],
+                fields["rate"],
+                fields["rate2"],
+                fields["job"],
+                fields["contact"],
+                fields["address"],
+                fields["phone"],
+                fields["warehouse"],
+                fields["price_category"],
+                fields["ship_name"],
+                fields["inv_id"],
+                fields["vat_id"],
+                fields["transaction_type"],
+                fields["order_no"],
+                fields["note"],
+                fields["extra_note"],
+                fields["subtotal"],
+                fields["vat_amt"],
+                fields["discount_amt"],
+                fields["tax_amt"],
+                fields["net_amt"],
+                tn,
+                atype,
+                jid or None,
+                user,
+            ),
+        )
+    else:
+        cur.execute(
+            """
+            INSERT INTO purchase_orders (
+              id, doc_type, status, doc_no, ref_no, order_date, due_date,
+              supplier_account_id, supplier_code, currency_id, curr_rate,
+              inv_account_id, vat_account_id, warehouse, note,
+              subtotal, vat_amt, discount_amt, tax_amt, net_amt,
+              source_id, source_ftype, posted_journal_id, posted_by, created_by
+            ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'minerva-sync')
+            """,
+            (
+                atlas_id,
+                doc_type,
+                tn[:32],
+                fields["ref_no"],
+                fields["order_date"],
+                fields["due_date"],
+                fields["party_id"],
+                fields["party"][:32],
+                fields["currency_id"],
+                fields["rate"],
+                fields["inv_id"],
+                fields["vat_id"],
+                fields["warehouse"],
+                fields["note"],
+                fields["subtotal"],
+                fields["vat_amt"],
+                fields["discount_amt"],
+                fields["tax_amt"],
+                fields["net_amt"],
+                tn,
+                atype,
+                jid or None,
+                user,
+            ),
+        )
+    return atlas_id
 
 
 def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: int | None) -> SliceResult:
-    """Upsert trade/voucher/journal *headers* for TRANSNOs seen after watermark.
+    """Upsert full trade/voucher/journal docs for new TRANSNOs and enrich stubs.
 
-    Lines / ITEMS are not fully replayed (2M+ rows). Uses source_id=TRANSNO
-    (journals also accept JID string). Skips rows that already exist; never
-    touches ATLAS docs with NULL source_id.
+    Trade docs take party from INVOICE.SID, Inv Account from INVOICE.SSID,
+    Vat Acc from INVOICE.VATSID, plus currency/rate/warehouse/party fields and
+    ITEMS lines. Existing imported rows are updated, not skipped. Never touches
+    ATLAS docs with NULL source_id.
     """
     t0 = time.time()
     name = "docs"
+    ib = None
+    cn = None
     try:
         cn = atlas_connect()
         cur = cn.cursor()
         wm = resolve_movements_watermark(cur, since_id, state)
-        log(f"[{name}] watermark since_id={wm} (header-only, no full ITEMS scan)")
-
-        existing: dict[str, set[str]] = {}
-        for table in ("sales_orders", "purchase_orders", "vouchers", "gl_journals"):
-            try:
-                cur.execute(f"SELECT source_id FROM {table} WHERE source_id IS NOT NULL")
-                existing[table] = {str(r[0]) for r in cur.fetchall()}
-            except Exception:
-                existing[table] = set()
+        log(f"[{name}] watermark since_id={wm} (full INVOICE + ITEMS; enrich stubs)")
 
         cur.execute("SELECT id, code FROM accounts")
         accounts = {str(code): i for i, code in cur.fetchall()}
 
-        ib = connect_readonly(timeout=180)
+        existing_trade: dict[str, dict[str, Any]] = {"sales": {}, "purchase": {}}
+        cur.execute(
+            """
+            SELECT so.id, so.source_id, so.doc_type, so.customer_code, so.inv_account_id,
+                   so.vat_account_id, so.net_amt, COUNT(l.id)
+            FROM sales_orders so
+            LEFT JOIN sales_order_lines l ON l.sales_order_id = so.id
+            WHERE so.source_id IS NOT NULL
+            GROUP BY so.id
+            """
+        )
+        for atlas_id, src, doc_type, party, inv_id, vat_id, net, line_n in cur.fetchall():
+            existing_trade["sales"][str(src)] = {
+                "id": atlas_id,
+                "doc_type": doc_type,
+                "party": s(party),
+                "inv_id": inv_id,
+                "vat_id": vat_id,
+                "net": float(net or 0),
+                "lines": int(line_n or 0),
+            }
+        cur.execute(
+            """
+            SELECT po.id, po.source_id, po.doc_type, po.supplier_code, po.inv_account_id,
+                   po.vat_account_id, po.net_amt, COUNT(l.id)
+            FROM purchase_orders po
+            LEFT JOIN purchase_order_lines l ON l.purchase_order_id = po.id
+            WHERE po.source_id IS NOT NULL
+            GROUP BY po.id
+            """
+        )
+        for atlas_id, src, doc_type, party, inv_id, vat_id, net, line_n in cur.fetchall():
+            existing_trade["purchase"][str(src)] = {
+                "id": atlas_id,
+                "doc_type": doc_type,
+                "party": s(party),
+                "inv_id": inv_id,
+                "vat_id": vat_id,
+                "net": float(net or 0),
+                "lines": int(line_n or 0),
+            }
+
+        existing_vouchers: dict[str, dict[str, Any]] = {}
+        cur.execute(
+            """
+            SELECT id, source_id, amount, cash_account_id, party_code
+            FROM vouchers WHERE source_id IS NOT NULL
+            """
+        )
+        for atlas_id, src, amount, cash_id, party in cur.fetchall():
+            existing_vouchers[str(src)] = {
+                "id": atlas_id,
+                "amount": float(amount or 0),
+                "cash_id": cash_id,
+                "party": s(party),
+            }
+
+        existing_journals: dict[str, dict[str, Any]] = {}
+        cur.execute(
+            """
+            SELECT j.id, j.source_id, j.posted_journal_id, COUNT(l.id)
+            FROM gl_journals j
+            LEFT JOIN gl_journal_lines l ON l.journal_id = j.id
+            WHERE j.source_id IS NOT NULL
+            GROUP BY j.id
+            """
+        )
+        for atlas_id, src, jid, line_n in cur.fetchall():
+            existing_journals[str(src)] = {
+                "id": atlas_id,
+                "jid": int(jid) if jid else 0,
+                "lines": int(line_n or 0),
+            }
+
+        ib = connect_readonly(timeout=300)
         ibc = ib.cursor()
         ibc.execute(
             """
@@ -1379,172 +2089,297 @@ def run_docs(dry_run: bool, since_id: int | None, state: dict[str, Any], limit: 
                         "note": nz(row.get("NOTE"), 2000),
                         "user": nz(row.get("USER_"), 100),
                         "sids": [],
+                        "lines": [],
                     }
                     g = groups[tn]
                 sid = s(row.get("SID"))
                 if sid:
                     g["sids"].append(sid)
+                g["lines"].append((sid, float(dec(row.get("SDEBIT"))), float(dec(row.get("SCREDIT")))))
             if limit and len(groups) >= limit:
                 break
 
-        ib.close()
         log(f"[{name}] distinct TRANSNOs in window: {len(groups)}")
+
+        def trade_needs_enrich(family: str, rec: dict[str, Any]) -> bool:
+            party = rec["party"]
+            if rec["lines"] == 0 or not rec["inv_id"]:
+                return True
+            if family == "sales" and party.startswith("7"):
+                return True
+            if family == "purchase" and party.startswith("6"):
+                return True
+            return False
+
+        enrich_sales = [tn for tn, rec in existing_trade["sales"].items() if trade_needs_enrich("sales", rec)]
+        enrich_purchase = [
+            tn for tn, rec in existing_trade["purchase"].items() if trade_needs_enrich("purchase", rec)
+        ]
+        new_trade = [
+            tn
+            for tn, g in groups.items()
+            if g["atype"] in ATYPE_TRADE
+            and tn not in existing_trade[ATYPE_TRADE[g["atype"]][1]]
+        ]
+        trade_ids = list(dict.fromkeys(new_trade + enrich_sales + enrich_purchase))
+        if limit:
+            trade_ids = trade_ids[:limit]
+
+        curr_by_id = load_currency_maps(ibc, cur)
+        jobs, contacts, prices = load_invoice_name_maps(ibc)
+        invoices: dict[str, dict[str, Any]] = {}
+        if trade_ids:
+            # Full scan is cheaper than tens of thousands of IN lookups when backfilling.
+            if len(trade_ids) > 200:
+                log(f"[{name}] scanning INVOICE FTYPE 1-4 for {len(trade_ids)} trade docs")
+                invoices = fetch_invoices_by_id(ibc, None)
+            else:
+                invoices = fetch_invoices_by_id(ibc, trade_ids)
+        missing_inv = [tn for tn in trade_ids if tn not in invoices]
+        if missing_inv:
+            invoices.update(fetch_invoices_by_id(ibc, missing_inv))
+
+        need_lines = []
+        for tn in trade_ids:
+            rec = existing_trade["sales"].get(tn) or existing_trade["purchase"].get(tn)
+            if rec is None or rec["lines"] == 0:
+                need_lines.append(tn)
+        items_by_mid = fetch_items_for_mids(ibc, need_lines) if need_lines else {}
+        ib.close()
+        ib = None
+        log(f"[{name}] invoices loaded={len(invoices)} line-docs={len(need_lines)}")
 
         stats = {
             "sales_insert": 0,
+            "sales_update": 0,
+            "sales_lines": 0,
             "purchase_insert": 0,
+            "purchase_update": 0,
+            "purchase_lines": 0,
             "voucher_insert": 0,
+            "voucher_update": 0,
             "journal_insert": 0,
+            "journal_lines": 0,
             "skipped_existing": 0,
             "skipped_no_date": 0,
+            "skipped_no_party": 0,
+            "skipped_no_invoice": 0,
         }
+        desc_cache: dict[str, str | None] = {}
+        processed = 0
 
-        for tn, g in groups.items():
-            atype = g["atype"]
-            order_date = g["date"]
-            if not order_date:
+        ftype_to_trade = {1: (1, "sales_invoice", "sales"), 2: (2, "sales_return", "sales"),
+                          3: (3, "purchase_invoice", "purchase"), 4: (4, "purchase_return", "purchase")}
+
+        for tn in trade_ids:
+            rec = existing_trade["sales"].get(tn) or existing_trade["purchase"].get(tn)
+            g = groups.get(tn) or {}
+            inv = invoices.get(tn)
+            if g.get("atype") in ATYPE_TRADE:
+                atype = g["atype"]
+                doc_type, family = ATYPE_TRADE[atype]
+            elif inv and int(inv.get("FTYPE") or 0) in ftype_to_trade:
+                atype, doc_type, family = ftype_to_trade[int(inv.get("FTYPE"))]
+            elif rec:
+                family = "sales" if tn in existing_trade["sales"] else "purchase"
+                doc_type = rec["doc_type"]
+                atype = 1 if family == "sales" else 3
+            else:
+                stats["skipped_no_invoice"] += 1
+                continue
+            journal_lines = g.get("lines") or movement_lines_for_trans(cur, tn)
+            lines = items_by_mid.get(tn) or []
+            fields = trade_header_fields(
+                inv,
+                lines,
+                accounts,
+                curr_by_id,
+                jobs,
+                contacts,
+                prices,
+                family,
+                journal_lines,
+                g.get("date"),
+                g.get("note"),
+            )
+            if not fields:
+                stats["skipped_no_party"] += 1
+                continue
+            if not fields["order_date"] and not rec:
                 stats["skipped_no_date"] += 1
                 continue
-            jid = g["jid"]
-            party = next((x for x in g["sids"] if x in accounts), g["sids"][0] if g["sids"] else None)
-            acct_id = accounts.get(party) if party else None
+            existing_id = rec["id"] if rec else None
+            atlas_id = upsert_trade_doc(
+                cur,
+                family=family,
+                doc_type=doc_type,
+                tn=tn,
+                atype=atype,
+                jid=int(g.get("jid") or 0),
+                user=g.get("user"),
+                fields=fields,
+                existing_id=existing_id,
+                dry_run=dry_run,
+            )
+            if not atlas_id:
+                stats["skipped_no_date"] += 1
+                continue
+            if existing_id:
+                stats[f"{family}_update"] += 1
+            else:
+                stats[f"{family}_insert"] += 1
+                existing_trade[family][tn] = {"id": atlas_id, "lines": 0, "party": fields["party"],
+                                              "inv_id": fields["inv_id"], "vat_id": fields["vat_id"],
+                                              "net": fields["net_amt"], "doc_type": doc_type}
+            should_lines = (not rec) or rec["lines"] == 0
+            if should_lines and lines and not dry_run:
+                nlines = insert_trade_lines(cur, family, atlas_id, lines, desc_cache)
+                stats[f"{family}_lines"] += nlines
+            elif should_lines and lines and dry_run:
+                stats[f"{family}_lines"] += len(lines)
+            processed += 1
+            if not dry_run and processed % 500 == 0:
+                cn.commit()
+                log(f"[{name}] trade progress {processed}/{len(trade_ids)}")
 
-            if atype in ATYPE_TRADE:
-                doc_type, family = ATYPE_TRADE[atype]
-                table = "sales_orders" if family == "sales" else "purchase_orders"
-                if tn in existing[table]:
-                    stats["skipped_existing"] += 1
-                    continue
-                if dry_run:
-                    stats[f"{family}_insert" if family == "sales" else "purchase_insert"] += 1
-                    continue
-                atlas_id = str(uuid.uuid4())
-                if family == "sales":
-                    cur.execute(
-                        """
-                        INSERT INTO sales_orders (
-                          id, doc_type, status, doc_no, order_date, due_date,
-                          customer_account_id, customer_code, note,
-                          subtotal, vat_amt, discount_amt, tax_amt, net_amt,
-                          source_id, source_ftype, posted_journal_id, posted_by, created_by
-                        ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,0,0,0,0,0,%s,%s,%s,%s,'minerva-sync')
-                        """,
-                        (
-                            atlas_id,
-                            doc_type,
-                            tn[-16:],
-                            order_date,
-                            order_date,
-                            acct_id,
-                            party,
-                            g["note"],
-                            tn,
-                            atype,
-                            jid or None,
-                            g["user"],
-                        ),
-                    )
-                    stats["sales_insert"] += 1
-                else:
-                    cur.execute(
-                        """
-                        INSERT INTO purchase_orders (
-                          id, doc_type, status, doc_no, order_date, due_date,
-                          supplier_account_id, supplier_code, note,
-                          subtotal, vat_amt, discount_amt, tax_amt, net_amt,
-                          source_id, source_ftype, posted_journal_id, posted_by, created_by
-                        ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,0,0,0,0,0,%s,%s,%s,%s,'minerva-sync')
-                        """,
-                        (
-                            atlas_id,
-                            doc_type,
-                            tn[-16:],
-                            order_date,
-                            order_date,
-                            acct_id,
-                            party,
-                            g["note"],
-                            tn,
-                            atype,
-                            jid or None,
-                            g["user"],
-                        ),
-                    )
-                    stats["purchase_insert"] += 1
-                existing[table].add(tn)
-
-            elif atype in ATYPE_VOUCHER:
-                if tn in existing["vouchers"]:
-                    stats["skipped_existing"] += 1
-                    continue
-                if dry_run:
-                    stats["voucher_insert"] += 1
-                    continue
-                cur.execute(
-                    """
-                    INSERT INTO vouchers (
-                      id, doc_type, status, doc_no, voucher_date,
-                      party_account_id, party_code, note,
-                      amount, source_id, source_atype, posted_journal_id, posted_by, created_by
-                    ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,0,%s,%s,%s,%s,'minerva-sync')
-                    """,
-                    (
-                        str(uuid.uuid4()),
-                        ATYPE_VOUCHER[atype],
-                        tn[-16:],
-                        order_date,
-                        acct_id,
-                        party,
-                        g["note"],
-                        tn,
-                        atype,
-                        jid or None,
-                        g["user"],
-                    ),
-                )
+        # Vouchers: insert new watermark docs, then enrich amount=0 / missing cash.
+        for tn, g in groups.items():
+            atype = g["atype"]
+            if atype not in ATYPE_VOUCHER:
+                continue
+            if tn in existing_vouchers:
+                continue
+            if not g["date"]:
+                stats["skipped_no_date"] += 1
+                continue
+            party, cash, amount = pick_voucher_party_cash(g["lines"])
+            if not party or party not in accounts:
+                stats["skipped_no_party"] += 1
+                continue
+            if dry_run:
                 stats["voucher_insert"] += 1
-                existing["vouchers"].add(tn)
+                continue
+            atlas_id = str(uuid.uuid4())
+            cur.execute(
+                """
+                INSERT INTO vouchers (
+                  id, doc_type, status, doc_no, voucher_date,
+                  party_account_id, party_code, cash_account_id, note,
+                  amount, source_id, source_atype, posted_journal_id, posted_by, created_by
+                ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'minerva-sync')
+                """,
+                (
+                    atlas_id,
+                    ATYPE_VOUCHER[atype],
+                    tn[:32],
+                    g["date"],
+                    accounts[party],
+                    party[:32],
+                    accounts.get(cash) if cash else None,
+                    g["note"],
+                    amount,
+                    tn,
+                    atype,
+                    g["jid"] or None,
+                    g["user"],
+                ),
+            )
+            stats["voucher_insert"] += 1
+            existing_vouchers[tn] = {"id": atlas_id, "amount": amount, "cash_id": accounts.get(cash) if cash else None, "party": party}
 
-            elif atype in ATYPE_JOURNAL:
-                # Prefer JID string as source_id (matches prior import); fall back to TRANSNO
-                src = str(jid) if jid else tn
-                if src in existing["gl_journals"] or tn in existing["gl_journals"]:
-                    stats["skipped_existing"] += 1
-                    continue
-                if dry_run:
-                    stats["journal_insert"] += 1
-                    continue
-                cur.execute(
-                    """
-                    INSERT INTO gl_journals (
-                      id, doc_type, status, doc_no, journal_date, note,
-                      source_id, source_atype, posted_journal_id, posted_by, created_by
-                    ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,%s,'minerva-sync')
-                    """,
-                    (
-                        str(uuid.uuid4()),
-                        ATYPE_JOURNAL[atype],
-                        (tn or src)[-16:],
-                        order_date,
-                        g["note"],
-                        src,
-                        atype,
-                        jid or None,
-                        g["user"],
-                    ),
-                )
+        voucher_enrich = [
+            (src, rec)
+            for src, rec in existing_vouchers.items()
+            if rec["amount"] == 0 or not rec["cash_id"]
+        ]
+        if limit:
+            voucher_enrich = voucher_enrich[:limit]
+        for src, rec in voucher_enrich:
+            if enrich_voucher_from_movements(cur, accounts, rec["id"], src, dry_run):
+                stats["voucher_update"] += 1
+            processed += 1
+            if not dry_run and processed % 500 == 0:
+                cn.commit()
+
+        journal_by_src = existing_journals
+        for tn, g in groups.items():
+            atype = g["atype"]
+            if atype not in ATYPE_JOURNAL:
+                continue
+            src = str(g["jid"]) if g["jid"] else tn
+            if src in journal_by_src or tn in journal_by_src:
+                continue
+            if not g["date"]:
+                stats["skipped_no_date"] += 1
+                continue
+            if dry_run:
                 stats["journal_insert"] += 1
-                existing["gl_journals"].add(src)
+                continue
+            atlas_id = str(uuid.uuid4())
+            cur.execute(
+                """
+                INSERT INTO gl_journals (
+                  id, doc_type, status, doc_no, journal_date, note,
+                  source_id, source_atype, posted_journal_id, posted_by, created_by
+                ) VALUES (%s,%s,'posted',%s,%s,%s,%s,%s,%s,%s,'minerva-sync')
+                """,
+                (
+                    atlas_id,
+                    ATYPE_JOURNAL[atype],
+                    (tn or src)[:32],
+                    g["date"],
+                    g["note"],
+                    src,
+                    atype,
+                    g["jid"] or None,
+                    g["user"],
+                ),
+            )
+            stats["journal_insert"] += 1
+            nlines = enrich_journal_lines_from_movements(cur, accounts, atlas_id, int(g["jid"] or 0), dry_run)
+            stats["journal_lines"] += nlines
+            journal_by_src[src] = {"id": atlas_id, "jid": int(g["jid"] or 0), "lines": nlines}
+
+        journal_enrich = [(src, rec) for src, rec in journal_by_src.items() if rec["lines"] == 0]
+        if limit:
+            journal_enrich = journal_enrich[:limit]
+        for src, rec in journal_enrich:
+            jid = rec["jid"]
+            if not jid:
+                try:
+                    jid = int(src)
+                except Exception:
+                    jid = 0
+            if not jid:
+                continue
+            nlines = enrich_journal_lines_from_movements(cur, accounts, rec["id"], jid, dry_run)
+            if nlines:
+                stats["journal_lines"] += nlines
+                rec["lines"] = nlines
+            processed += 1
+            if not dry_run and processed % 200 == 0:
+                cn.commit()
+                log(f"[{name}] journal-line progress")
 
         if not dry_run:
             cn.commit()
-        cur.close()
-        cn.close()
         stats["groups"] = len(groups)
+        stats["trade_ids"] = len(trade_ids)
         stats["dry_run"] = dry_run
         return SliceResult(name=name, ok=True, stats=stats, elapsed_s=time.time() - t0)
     except Exception as e:
         return SliceResult(name=name, ok=False, error=str(e), elapsed_s=time.time() - t0)
+    finally:
+        if ib is not None:
+            try:
+                ib.close()
+            except Exception:
+                pass
+        if cn is not None:
+            try:
+                cn.close()
+            except Exception:
+                pass
 
 
 # ─── CLI ───────────────────────────────────────────────────────────────────
