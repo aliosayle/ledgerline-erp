@@ -10,7 +10,7 @@ import Chart, {
 } from 'devextreme-react/chart';
 import { toast } from 'sonner';
 import apiService from '../../services/apiService';
-import { erpGridProps } from '../../lib/erpDataGrid';
+import { ErpGridChrome, erpGridProps } from '../../lib/erpDataGrid';
 import type { CoaViewId } from '../../lib/coaCategories';
 
 type Props = {
@@ -90,6 +90,12 @@ export function CoaAccountViewPanel({ accountId, accountCode, accountName, view 
           height="100%"
           noDataText={loading ? 'Loading…' : '<No data to display>'}
         >
+          <ErpGridChrome
+            storageKey={`ledgerline-coa-${view}-grid`}
+            defaultPageSize={100}
+            pageSizes={[50, 100, 200, 500, 1000]}
+            searchPanelVisible={false}
+          />
           {view === 'dues' ? (
             <>
               <Column dataField="docType" caption="Type" width={130} />

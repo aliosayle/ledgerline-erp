@@ -1,10 +1,12 @@
 import DataGrid, { Column } from 'devextreme-react/data-grid';
-import { erpGridProps } from '../../lib/erpDataGrid';
+import { ErpGridChrome, erpGridProps } from '../../lib/erpDataGrid';
 
-/** Minerva CoA statement grid with no account selected. */
+const STORAGE_KEY = 'ledgerline-coa-empty-statement-grid';
+
+/** CoA statement grid with no account selected — same column filters as a live statement. */
 export function CoaEmptyStatementGrid() {
   return (
-    <div className="coa-minerva-empty-grid h-full">
+    <div className="coa-minerva-empty-grid coa-minerva-stmt-grid h-full erp-grid-host">
       <DataGrid
         {...erpGridProps}
         dataSource={[]}
@@ -13,6 +15,12 @@ export function CoaEmptyStatementGrid() {
         showBorders
         columnAutoWidth
       >
+        <ErpGridChrome
+          storageKey={STORAGE_KEY}
+          defaultPageSize={100}
+          pageSizes={[50, 100, 200, 500, 1000]}
+          searchPanelVisible={false}
+        />
         <Column dataField="docTypeLabel" caption="Type" width={90} />
         <Column dataField="entryDate" caption="Date" width={100} />
         <Column dataField="valueDate" caption="Due" width={100} />
