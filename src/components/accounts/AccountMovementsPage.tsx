@@ -695,7 +695,7 @@ export function AccountMovementsPage({
               storageKey={STORAGE_KEY}
               defaultPageSize={100}
               pageSizes={[50, 100, 200, 500, 1000]}
-              searchPanelVisible={false}
+              searchPlaceholder="Search statement…"
               stateStoringProps={stateStoringProps}
             />
             <Toolbar>
@@ -705,6 +705,7 @@ export function AccountMovementsPage({
                   <GridItem widget="dxButton" location="before" options={nextAccountToolbar} />
                 </>
               ) : null}
+              <GridItem name="searchPanel" />
               <GridItem name="exportButton" />
               <GridItem name="columnChooserButton" />
               <GridItem widget="dxButton" location="after" options={saveToolbarOptions} />
