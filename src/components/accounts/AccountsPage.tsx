@@ -27,7 +27,6 @@ import { CoaMinervaChrome } from './CoaMinervaChrome';
 import { CoaEmptyStatementGrid } from './CoaEmptyStatementGrid';
 import {
   accountMatchesCoaCategory,
-  isCoaStatementView,
   type CoaCategoryId,
   type CoaViewId,
 } from '../../lib/coaCategories';
@@ -690,23 +689,6 @@ export function AccountsPage() {
       onCategory={setCoaCategory}
       view={coaView}
       onView={applyCoaView}
-      accounts={displayRows}
-      selected={selectedAccount}
-      onSelect={(row) => {
-        setSelectedAccount(row);
-        syncActiveFromRow(row);
-        if (row && isCoaStatementView(coaView)) setView('movements');
-      }}
-      onStatement={() => {
-        if (!selectedAccount) {
-          toast.message('Select an account first');
-          return;
-        }
-        openMovements(selectedAccount);
-      }}
-      showMainAccounts={!hideMainAccounts}
-      onToggleShowMain={() => void toggleHideMainAccounts()}
-      currencyLabel={selectedAccount?.currencyCode || 'LC'}
     />
   );
 
