@@ -12,6 +12,7 @@ import {
   getMovementStats,
   listAccountMovements,
 } from '../services/accountMovementService';
+import { getCoaAccountView } from '../services/coaAccountViewService';
 import { buildAccountStatementPdf } from '../services/accountStatementPdfService';
 import { writeAuditLog } from '../services/auditService';
 import { authenticateToken, requirePermission, AuthRequest } from '../middleware/auth';
@@ -146,6 +147,42 @@ router.get(
         viewHistoryDays: clamped.viewHistoryDays,
       },
     });
+  })
+);
+
+router.get(
+  '/:id/coa-view',
+  requirePermission(
+    'account_movements:view_list',
+    'account_movements:view_detail',
+    'account_movements:view_history'
+  ),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    if (!req.access) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+    const inScope = await assertEntityInScope(req.access, 'account', req.params.id);
+    if (!inScope) {
+      res.status(403).json({
+        success: false,
+        error: 'Account out of scope',
+        code: 'SCOPE_DENIED',
+      });
+      return;
+    }
+    const view = typeof req.query.view === 'string' ? req.query.view : '';
+    try {
+      const data = await getCoaAccountView(req.params.id, view);
+      if (!data) {
+        res.status(404).json({ success: false, error: 'Account not found' });
+        return;
+      }
+      res.json({ success: true, ...data });
+    } catch (err: any) {
+      const status = Number(err?.status) || 500;
+      res.status(status).json({ success: false, error: err?.message || 'Failed to load view' });
+    }
   })
 );
 

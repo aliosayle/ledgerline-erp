@@ -25,14 +25,15 @@ import type { Account, Currency } from '../../types';
 import { AccountMovementsPage } from './AccountMovementsPage';
 import { CoaMinervaChrome } from './CoaMinervaChrome';
 import { CoaEmptyStatementGrid } from './CoaEmptyStatementGrid';
+import { CoaAccountViewPanel, CoaNeedAccount } from './CoaAccountViewPanel';
 import {
   accountMatchesCoaCategory,
+  isCoaAccountDataView,
+  isCoaStatementView,
   type CoaCategoryId,
   type CoaViewId,
 } from '../../lib/coaCategories';
 import { subscribeCoaAction } from '../../lib/coaActionBus';
-import { AuditLogsPage } from '../admin/AuditLogsPage';
-import { useTabs } from '../../contexts/TabContext';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -170,7 +171,6 @@ export function AccountsPage() {
   const [view, setView] = useState<AccountsView>('movements');
   const [coaCategory, setCoaCategory] = useState<CoaCategoryId>('customers');
   const [coaView, setCoaView] = useState<CoaViewId>('statement');
-  const { addTab } = useTabs();
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   /** Ordered account ids from the filtered CoA when Statement was opened (Prev/Next). */
   const [statementNavIds, setStatementNavIds] = useState<string[]>(() => readStoredStatementNavIds());
@@ -607,33 +607,14 @@ export function AccountsPage() {
     [hideMainAccounts, toggleHideMainAccounts]
   );
 
-  const applyCoaView = useCallback(
-    (next: CoaViewId) => {
-      setCoaView(next);
-      if (next === 'list') {
-        setView('accounts');
-        return;
-      }
-      if (next === 'audit') {
-        addTab({
-          title: 'Audit Logs',
-          path: '/audit-logs',
-          component: <AuditLogsPage />,
-          closable: true,
-        });
-        return;
-      }
-      if (next === 'graph' || next === 'bonds') {
-        toast.message(
-          next === 'graph'
-            ? 'Graph is visual only — showing the account statement'
-            : 'Bonds is visual only — showing the account statement'
-        );
-      }
-      setView('movements');
-    },
-    [addTab]
-  );
+  const applyCoaView = useCallback((next: CoaViewId) => {
+    setCoaView(next);
+    if (next === 'list') {
+      setView('accounts');
+      return;
+    }
+    setView('movements');
+  }, []);
 
   useEffect(() => {
     return subscribeCoaAction((action) => {
@@ -693,7 +674,9 @@ export function AccountsPage() {
   );
 
   const showAccounts = view === 'accounts' || coaView === 'list';
-  const showMovements = !showAccounts;
+  const showStatement = !showAccounts && isCoaStatementView(coaView);
+  const showDataView = !showAccounts && isCoaAccountDataView(coaView);
+  const showMovements = showStatement || showDataView;
 
   // Nested keep-alive: CoA grid stays mounted when opening movements so DX search/filters
   // remain the live session — not a remount that reloads a stale stateStoring snapshot.
@@ -1252,7 +1235,18 @@ export function AccountsPage() {
         {...(!showMovements ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
         aria-hidden={!showMovements}
       >
-        {selectedAccount ? (
+        {showDataView ? (
+          selectedAccount ? (
+            <CoaAccountViewPanel
+              accountId={selectedAccount.id}
+              accountCode={selectedAccount.code}
+              accountName={selectedAccount.name}
+              view={coaView}
+            />
+          ) : (
+            <CoaNeedAccount view={coaView} />
+          )
+        ) : selectedAccount ? (
           <AccountMovementsPage
             embedded
             minerva

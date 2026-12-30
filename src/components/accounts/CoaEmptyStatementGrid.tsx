@@ -25,7 +25,6 @@ export function CoaEmptyStatementGrid() {
         <Column dataField="jobId" caption="Job" width={80} />
         <Column dataField="postedBy" caption="User" width={90} />
         <Column dataField="qty" caption="Qty" width={70} />
-        <Column dataField="depart" caption="Depart" width={80} />
         <Column dataField="contactId" caption="Contact" width={90} />
         <Column dataField="transactionType" caption="Trans." width={80} />
       </DataGrid>

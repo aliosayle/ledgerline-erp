@@ -33,7 +33,6 @@ export type CoaViewId =
   | 'items'
   | 'audit'
   | 'graph'
-  | 'bonds'
   | 'orders'
   | 'open_invoices';
 
@@ -45,10 +44,20 @@ export const COA_VIEW_FILTERS: { id: CoaViewId; label: string }[] = [
   { id: 'items', label: 'Items' },
   { id: 'audit', label: 'Audit' },
   { id: 'graph', label: 'Graph' },
-  { id: 'bonds', label: 'Bonds' },
   { id: 'orders', label: 'Orders' },
   { id: 'open_invoices', label: 'Open Invoices' },
 ];
+
+export function isCoaAccountDataView(view: CoaViewId) {
+  return (
+    view === 'dues' ||
+    view === 'items' ||
+    view === 'orders' ||
+    view === 'open_invoices' ||
+    view === 'graph' ||
+    view === 'audit'
+  );
+}
 
 function startsWithAny(code: string, prefixes: string[]) {
   return prefixes.some((p) => code === p || code.startsWith(p));
@@ -83,5 +92,5 @@ export function accountMatchesCoaCategory(account: Pick<Account, 'code'>, catego
 }
 
 export function isCoaStatementView(view: CoaViewId) {
-  return view !== 'list' && view !== 'audit';
+  return view === 'statement' || view === 'monthly';
 }

@@ -78,18 +78,6 @@ function filterMovementsForView(rows: AccountMovement[], view: CoaViewId): Accou
     const prefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     return rows.filter((r) => ymdOf(r.entryDate).startsWith(prefix));
   }
-  if (view === 'dues') {
-    return rows.filter((r) => Boolean(r.valueDate));
-  }
-  if (view === 'items') {
-    return rows.filter((r) => r.qty != null && Number(r.qty) !== 0);
-  }
-  if (view === 'orders') {
-    return rows.filter((r) => r.docType === 12 || r.docType === 13);
-  }
-  if (view === 'open_invoices') {
-    return rows.filter((r) => r.docType === 1 || r.docType === 3);
-  }
   return rows;
 }
 
@@ -818,7 +806,6 @@ export function AccountMovementsPage({
             <Column dataField="postedBy" caption={minerva ? 'User' : 'Posted by'} width={100} />
             <Column dataField="note2" caption="Note 2" visible={false} />
             <Column dataField="qty" caption="Qty" dataType="number" visible={minerva} />
-            {minerva ? <Column dataField="depart" caption="Depart" width={80} /> : null}
             {minerva ? <Column dataField="contactId" caption="Contact" width={90} /> : null}
             {minerva ? (
               <Column dataField="transactionType" caption="Trans." width={80} />

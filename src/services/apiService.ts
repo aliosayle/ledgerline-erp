@@ -320,6 +320,18 @@ class ApiService {
     }>(`/accounts/${encodeURIComponent(accountId)}/movements${qs ? `?${qs}` : ''}`);
   }
 
+  getCoaAccountView(accountId: string, view: string) {
+    const params = new URLSearchParams({ view });
+    return this.request<{
+      success: boolean;
+      account: { id: string; code: string; name: string };
+      view: string;
+      rows: any[];
+      totalCount: number;
+      truncated?: boolean;
+    }>(`/accounts/${encodeURIComponent(accountId)}/coa-view?${params.toString()}`);
+  }
+
   getMovementStats() {
     return this.request<{
       success: boolean;
