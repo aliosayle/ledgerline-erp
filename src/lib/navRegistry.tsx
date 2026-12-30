@@ -161,7 +161,7 @@ export const mainNavItems: NavItem[] = [
   {
     path: '/dashboard',
     icon: LayoutDashboard,
-    label: 'Home',
+    label: 'Dashboard',
     component: <Dashboard />,
   },
   {
@@ -209,7 +209,7 @@ export const mainNavItems: NavItem[] = [
   {
     path: '/accounts',
     icon: Landmark,
-    label: 'Chart Of Accounts',
+    label: 'Accounts',
     // Parent visible if CoA or any common form family is allowed
     requiredPermissions: [
       'accounts:view_list',

@@ -11,7 +11,7 @@
   --brand-mist: #e6e9ee;
   --brand-paper: #f4f5f7;
   --brand-line: #d5dae2;
-  --shell-sidebar: 13.5rem;
+  --shell-sidebar: 16rem;
 }
 
 html,
@@ -1783,47 +1783,4 @@ body {
 .coa-minerva-stmt-grid .dx-datagrid-nodata {
   color: #666;
   font-size: 13px;
-}
-
-/* Minerva-like sidebar */
-.atlas-sidebar-minerva {
-  background: #b7b3a6;
-  color: #1c1c1c;
-  border-right: 1px solid #6f6b60;
-}
-.atlas-sidebar-minerva .atlas-sb-brand {
-  background: #9e9a8d;
-  border-bottom: 1px solid #6f6b60;
-  color: #111;
-}
-.atlas-sidebar-minerva .atlas-sb-search {
-  background: #fff;
-  border: 1px solid #7a766c;
-  color: #111;
-}
-.atlas-sidebar-minerva .atlas-sb-item {
-  color: #1a1a1a;
-  border: 1px solid transparent;
-  border-radius: 0;
-}
-.atlas-sidebar-minerva .atlas-sb-item:hover {
-  background: #cfcbbe;
-}
-.atlas-sidebar-minerva .atlas-sb-item.is-active {
-  background: #efece3;
-  border-color: #7a766c;
-  font-weight: 600;
-}
-.atlas-sidebar-minerva .atlas-sb-group {
-  color: #1a1a1a;
-}
-.atlas-sidebar-minerva .atlas-sb-plus {
-  margin-left: auto;
-  width: 14px;
-  height: 14px;
-  border: 1px solid #5c584e;
-  background: #d8d4c8;
-  font-size: 11px;
-  line-height: 12px;
-  text-align: center;
 }

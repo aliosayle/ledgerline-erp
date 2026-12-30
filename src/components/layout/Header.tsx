@@ -174,7 +174,7 @@ export function Header() {
     <header
       className={cn(
         'fixed top-0 right-0 z-30 h-12 border-b border-brand-line bg-white/95 transition-all duration-300',
-        isCollapsed ? 'left-16' : 'left-[13.5rem]'
+        isCollapsed ? 'left-16' : 'left-64'
       )}
     >
       <div className="flex h-full items-center justify-between gap-3 px-4">
