@@ -32,7 +32,7 @@ import type { CoaViewId } from '../../lib/coaCategories';
 
 /** v2: Edit action column fixed on the right (open linked ATLAS doc). */
 const STORAGE_KEY = 'ledgerline-account-movements-grid-v2';
-const MINERVA_STORAGE_KEY = 'ledgerline-account-movements-grid-v3-minerva';
+const MINERVA_STORAGE_KEY = 'ledgerline-account-movements-grid-v4-minerva';
 const FORCE_VISIBLE = ['entryDate', 'debit', 'credit'];
 /** Cap for one-shot account ledger fetch (matches API max). */
 const FULL_TAKE = 250_000;
@@ -760,7 +760,7 @@ export function AccountMovementsPage({
               width={110}
               visible={includeChildren}
             />
-            <Column dataField="note" caption={minerva ? 'Note' : 'Narration'} minWidth={180} />
+            {!minerva ? <Column dataField="note" caption="Narration" minWidth={180} /> : null}
             <Column dataField="currencyCode" caption="CCY" width={64} visible={!minerva} />
             <Column
               dataField="debit"
@@ -789,6 +789,7 @@ export function AccountMovementsPage({
               allowHeaderFiltering={false}
               allowSearch={false}
             />
+            {minerva ? <Column dataField="note" caption="Note" minWidth={180} /> : null}
             <Column
               dataField="debitLc"
               caption="Debit LC"

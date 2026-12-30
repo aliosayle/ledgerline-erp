@@ -1683,8 +1683,10 @@ body {
   background: linear-gradient(#f7f5ef, #d9d5c9);
   color: #1a1a1a;
   font-size: 12px;
-  padding: 2px 8px;
+  padding: 2px 7px;
   min-height: 22px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .coa-minerva-code,
 .coa-minerva-name,
@@ -1766,7 +1768,8 @@ body {
 }
 .coa-minerva-views {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   gap: 2px;
   padding: 3px 6px 5px;
   background: #cfcbbe;
