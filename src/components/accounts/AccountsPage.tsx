@@ -23,6 +23,17 @@ import { toast } from 'sonner';
 import apiService from '../../services/apiService';
 import type { Account, Currency } from '../../types';
 import { AccountMovementsPage } from './AccountMovementsPage';
+import { CoaMinervaChrome } from './CoaMinervaChrome';
+import { CoaEmptyStatementGrid } from './CoaEmptyStatementGrid';
+import {
+  accountMatchesCoaCategory,
+  isCoaStatementView,
+  type CoaCategoryId,
+  type CoaViewId,
+} from '../../lib/coaCategories';
+import { subscribeCoaAction } from '../../lib/coaActionBus';
+import { AuditLogsPage } from '../admin/AuditLogsPage';
+import { useTabs } from '../../contexts/TabContext';
 import {
   ErpGridChrome,
   erpGridProps,
@@ -157,7 +168,10 @@ export function AccountsPage() {
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [accountCategories, setAccountCategories] = useState<{ id: string; name: string }[]>([]);
   const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
-  const [view, setView] = useState<AccountsView>('accounts');
+  const [view, setView] = useState<AccountsView>('movements');
+  const [coaCategory, setCoaCategory] = useState<CoaCategoryId>('customers');
+  const [coaView, setCoaView] = useState<CoaViewId>('statement');
+  const { addTab } = useTabs();
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   /** Ordered account ids from the filtered CoA when Statement was opened (Prev/Next). */
   const [statementNavIds, setStatementNavIds] = useState<string[]>(() => readStoredStatementNavIds());
@@ -182,9 +196,10 @@ export function AccountsPage() {
   }, [rows]);
 
   const displayRows = useMemo(() => {
-    if (!hideMainAccounts) return rows;
-    return rows.filter((r) => !isMainAccount(r, parentIds));
-  }, [rows, hideMainAccounts, parentIds]);
+    const scoped = rows.filter((r) => accountMatchesCoaCategory(r, coaCategory));
+    if (!hideMainAccounts) return scoped;
+    return scoped.filter((r) => !isMainAccount(r, parentIds));
+  }, [rows, hideMainAccounts, parentIds, coaCategory]);
 
   const syncActiveFromRow = useCallback(
     (row: Account | null) => {
@@ -281,6 +296,7 @@ export function AccountsPage() {
       captureStatementNavFromList(row.id);
       setSelectedAccount(row);
       syncActiveFromRow(row);
+      setCoaView('statement');
       setView('movements');
     },
     [syncActiveFromRow, captureStatementNavFromList]
@@ -592,42 +608,110 @@ export function AccountsPage() {
     [hideMainAccounts, toggleHideMainAccounts]
   );
 
-  const tabStrip = (
-    <div className="accounts-view-tabs flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200/80 bg-white px-2 py-1.5 text-sm">
-      <button
-        type="button"
-        onClick={() => setView('accounts')}
-        className={cn(
-          'rounded px-2 py-1',
-          view === 'accounts' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
-        )}
-      >
-        Accounts
-      </button>
-      <button
-        type="button"
-        onClick={() => openMovements(selectedAccount)}
-        title={
-          selectedAccount
-            ? `Statement for ${selectedAccount.code}`
-            : 'Select an account (or double-click a row)'
-        }
-        className={cn(
-          'max-w-[min(28rem,55vw)] truncate rounded px-2 py-1',
-          view === 'movements'
-            ? 'bg-slate-800 text-white'
-            : selectedAccount
-              ? 'text-slate-600 hover:bg-slate-100'
-              : 'cursor-not-allowed text-slate-400'
-        )}
-      >
-        {statementTabLabel}
-      </button>
-    </div>
+  const applyCoaView = useCallback(
+    (next: CoaViewId) => {
+      setCoaView(next);
+      if (next === 'list') {
+        setView('accounts');
+        return;
+      }
+      if (next === 'audit') {
+        addTab({
+          title: 'Audit Logs',
+          path: '/audit-logs',
+          component: <AuditLogsPage />,
+          closable: true,
+        });
+        return;
+      }
+      if (next === 'graph' || next === 'bonds') {
+        toast.message(
+          next === 'graph'
+            ? 'Graph is visual only — showing the account statement'
+            : 'Bonds is visual only — showing the account statement'
+        );
+      }
+      setView('movements');
+    },
+    [addTab]
   );
 
-  const showAccounts = view === 'accounts';
-  const showMovements = view === 'movements' && Boolean(selectedAccount);
+  useEffect(() => {
+    return subscribeCoaAction((action) => {
+      setCoaView('list');
+      setView('accounts');
+      window.setTimeout(() => {
+        const grid = gridRef.current?.instance?.();
+        if (!grid) return;
+        if (action === 'new') {
+          if (!canEditAccount) {
+            toast.error('Insufficient permissions to create accounts');
+            return;
+          }
+          grid.addRow();
+          return;
+        }
+        if (!selectedAccount?.id) {
+          toast.message('Select an account first');
+          return;
+        }
+        if (action === 'edit') {
+          if (!canEditAccount) {
+            toast.error('Insufficient permissions to edit accounts');
+            return;
+          }
+          const idx = grid.getRowIndexByKey(selectedAccount.id);
+          if (idx >= 0) grid.editRow(idx);
+          return;
+        }
+        if (action === 'delete') {
+          if (!canDeleteAccount) {
+            toast.error('Insufficient permissions to delete accounts');
+            return;
+          }
+          const idx = grid.getRowIndexByKey(selectedAccount.id);
+          if (idx >= 0) grid.deleteRow(idx);
+        }
+      }, 60);
+    });
+  }, [canEditAccount, canDeleteAccount, selectedAccount?.id]);
+
+  useEffect(() => {
+    if (!selectedAccount) return;
+    if (!accountMatchesCoaCategory(selectedAccount, coaCategory)) {
+      setSelectedAccount(null);
+      clearActiveAccount();
+    }
+  }, [coaCategory, selectedAccount, clearActiveAccount]);
+
+  const tabStrip = (
+    <CoaMinervaChrome
+      category={coaCategory}
+      onCategory={setCoaCategory}
+      view={coaView}
+      onView={applyCoaView}
+      accounts={displayRows}
+      selected={selectedAccount}
+      onSelect={(row) => {
+        setSelectedAccount(row);
+        syncActiveFromRow(row);
+        if (row && isCoaStatementView(coaView)) setView('movements');
+      }}
+      onStatement={() => {
+        if (!selectedAccount) {
+          toast.message('Select an account first');
+          return;
+        }
+        openMovements(selectedAccount);
+      }}
+      showMainAccounts={!hideMainAccounts}
+      onToggleShowMain={() => void toggleHideMainAccounts()}
+      currencyLabel={selectedAccount?.currencyCode || 'LC'}
+    />
+  );
+
+  const showAccounts = view === 'accounts' || coaView === 'list';
+  const showMovements = !showAccounts;
 
   // Nested keep-alive: CoA grid stays mounted when opening movements so DX search/filters
   // remain the live session — not a remount that reloads a stale stateStoring snapshot.
@@ -1180,15 +1264,17 @@ export function AccountsPage() {
         )}
       </div>
 
-      {selectedAccount ? (
-        <div
-          className={cn('min-h-0 flex-1 flex flex-col', !showMovements && 'hidden')}
-          hidden={!showMovements}
-          {...(!showMovements ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
-          aria-hidden={!showMovements}
-        >
+      <div
+        className={cn('min-h-0 flex-1 flex flex-col', !showMovements && 'hidden')}
+        hidden={!showMovements}
+        {...(!showMovements ? ({ inert: '' } as HTMLAttributes<HTMLDivElement>) : {})}
+        aria-hidden={!showMovements}
+      >
+        {selectedAccount ? (
           <AccountMovementsPage
             embedded
+            minerva
+            viewFilter={coaView}
             accountId={selectedAccount.id}
             accountCode={selectedAccount.code}
             accountName={selectedAccount.name}
@@ -1202,8 +1288,10 @@ export function AccountsPage() {
                 : undefined
             }
           />
-        </div>
-      ) : null}
+        ) : (
+          <CoaEmptyStatementGrid />
+        )}
+      </div>
 
       <DxPopup
         visible={Boolean(statementAccount)}

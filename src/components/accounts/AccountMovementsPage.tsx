@@ -23,13 +23,16 @@ import { useTabs } from '../../contexts/TabContext';
 import { useTabWeight } from '../../contexts/TabPanelContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPreferences } from '../../contexts/UserPreferencesContext';
+import { cn } from '../../lib/utils';
 import {
   journalDocumentComponent,
   journalDocumentTabMeta,
 } from '../../lib/openJournalDocument';
+import type { CoaViewId } from '../../lib/coaCategories';
 
 /** v2: Edit action column fixed on the right (open linked ATLAS doc). */
 const STORAGE_KEY = 'ledgerline-account-movements-grid-v2';
+const MINERVA_STORAGE_KEY = 'ledgerline-account-movements-grid-v3-minerva';
 const FORCE_VISIBLE = ['entryDate', 'debit', 'credit'];
 /** Cap for one-shot account ledger fetch (matches API max). */
 const FULL_TAKE = 250_000;
@@ -63,6 +66,31 @@ function downloadBlob(blob: Blob, filename: string) {
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function ymdOf(value: string | null | undefined): string {
+  return String(value || '').slice(0, 10);
+}
+
+function filterMovementsForView(rows: AccountMovement[], view: CoaViewId): AccountMovement[] {
+  if (view === 'monthly') {
+    const now = new Date();
+    const prefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    return rows.filter((r) => ymdOf(r.entryDate).startsWith(prefix));
+  }
+  if (view === 'dues') {
+    return rows.filter((r) => Boolean(r.valueDate));
+  }
+  if (view === 'items') {
+    return rows.filter((r) => r.qty != null && Number(r.qty) !== 0);
+  }
+  if (view === 'orders') {
+    return rows.filter((r) => r.docType === 12 || r.docType === 13);
+  }
+  if (view === 'open_invoices') {
+    return rows.filter((r) => r.docType === 1 || r.docType === 3);
+  }
+  return rows;
 }
 
 function withRunningBalance(rows: AccountMovement[]): AccountMovement[] {
@@ -295,6 +323,8 @@ export function AccountMovementsPage({
   prevAccountDisabled = false,
   nextAccountDisabled = false,
   accountNavHint,
+  minerva = false,
+  viewFilter = 'statement',
 }: {
   accountId: string;
   accountCode?: string;
@@ -307,6 +337,9 @@ export function AccountMovementsPage({
   prevAccountDisabled?: boolean;
   nextAccountDisabled?: boolean;
   accountNavHint?: string;
+  /** Minerva CoA statement columns and empty text. */
+  minerva?: boolean;
+  viewFilter?: CoaViewId;
 }) {
   const { hasAnyPermission, isAdmin } = useAuth();
   const { addTab } = useTabs();
@@ -368,7 +401,9 @@ export function AccountMovementsPage({
     stateStoringProps,
     saveToolbarOptions,
     resetToolbarOptions,
-  } = useErpGridLayout(STORAGE_KEY, gridRef, false, { forceVisibleFields: FORCE_VISIBLE });
+  } = useErpGridLayout(minerva ? MINERVA_STORAGE_KEY : STORAGE_KEY, gridRef, false, {
+    forceVisibleFields: FORCE_VISIBLE,
+  });
 
   const loadAll = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -387,7 +422,7 @@ export function AccountMovementsPage({
           `Loaded ${FULL_TAKE.toLocaleString()} of ${res.totalCount.toLocaleString()} lines — narrow with grid filters`
         );
       }
-      const next = withRunningBalance(res.rows || []);
+      const next = filterMovementsForView(withRunningBalance(res.rows || []), viewFilter);
       // In-place replace so ArrayStore / DataGrid keep the same dataSource identity.
       storeDataRef.current.splice(0, storeDataRef.current.length, ...next);
       setRowCount(next.length);
@@ -422,7 +457,7 @@ export function AccountMovementsPage({
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [accountId, includeChildren]);
+  }, [accountId, includeChildren, viewFilter]);
 
   useEffect(() => {
     if (includeSeededRef.current || !prefsReady) return;
@@ -595,7 +630,8 @@ export function AccountMovementsPage({
   }
 
   return (
-    <div className="h-full erp-grid-host flex flex-col">
+    <div className={cn('h-full erp-grid-host flex flex-col', minerva && 'coa-minerva-stmt-grid')}>
+      {!minerva ? (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-brand-line bg-brand-mist/50 px-3 py-1.5">
         <div className="min-w-0 flex-1">
           {!embedded && (
@@ -636,6 +672,7 @@ export function AccountMovementsPage({
           <span className="text-slate-500">LC {summary ? money(summary.balanceLc) : '—'}</span>
         </div>
       </div>
+      ) : null}
 
       <div className="min-h-0 flex-1">
         {/* Mount grid once after first fetch so the initial dataSource bind is the full set
@@ -652,6 +689,7 @@ export function AccountMovementsPage({
             // Fully client-side — filter row / header filter / sort stay on the loaded set.
             remoteOperations={false}
             height="100%"
+            noDataText="<No data to display>"
             repaintChangesOnly
             onRowDblClick={(e) => void openDocument(e.data as AccountMovement)}
             onExporting={(e) =>
@@ -693,6 +731,7 @@ export function AccountMovementsPage({
               ) : null}
             </Toolbar>
 
+            {minerva ? <Column dataField="docTypeLabel" caption="Type" width={110} /> : null}
             <Column
               dataField="entryDate"
               caption="Date"
@@ -702,18 +741,27 @@ export function AccountMovementsPage({
               sortOrder="asc"
               allowHiding={false}
             />
-            <Column dataField="transNo" caption="Trans no" width={140} />
-            <Column dataField="docTypeLabel" caption="Type" width={120} />
+            {minerva ? (
+              <Column
+                dataField="valueDate"
+                caption="Due"
+                dataType="date"
+                format={dateFmt}
+                width={100}
+              />
+            ) : null}
+            <Column dataField="transNo" caption={minerva ? 'No.' : 'Trans no'} width={140} />
+            {!minerva ? <Column dataField="docTypeLabel" caption="Type" width={120} /> : null}
             <Column dataField="journalId" caption="Journal" width={100} visible={false} />
-            <Column dataField="refNo" caption="Ref" width={90} visible={false} />
+            <Column dataField="refNo" caption={minerva ? 'Ref.' : 'Ref'} width={90} visible={!minerva ? false : true} />
             <Column
               dataField="accountCode"
               caption="Account"
               width={110}
               visible={includeChildren}
             />
-            <Column dataField="note" caption="Narration" minWidth={180} />
-            <Column dataField="currencyCode" caption="CCY" width={64} />
+            <Column dataField="note" caption={minerva ? 'Note' : 'Narration'} minWidth={180} />
+            <Column dataField="currencyCode" caption="CCY" width={64} visible={!minerva} />
             <Column
               dataField="debit"
               caption="Debit"
@@ -765,11 +813,17 @@ export function AccountMovementsPage({
               width={90}
               visible={false}
             />
-            <Column dataField="postedBy" caption="Posted by" width={100} />
+            {minerva ? <Column dataField="jobId" caption="Job" width={90} /> : null}
+            <Column dataField="postedBy" caption={minerva ? 'User' : 'Posted by'} width={100} />
             <Column dataField="note2" caption="Note 2" visible={false} />
-            <Column dataField="qty" caption="Qty" dataType="number" visible={false} />
+            <Column dataField="qty" caption="Qty" dataType="number" visible={minerva} />
+            {minerva ? <Column dataField="depart" caption="Depart" width={80} /> : null}
+            {minerva ? <Column dataField="contactId" caption="Contact" width={90} /> : null}
+            {minerva ? (
+              <Column dataField="transactionType" caption="Trans." width={80} />
+            ) : null}
             <Column dataField="autoNo" caption="Auto no" visible={false} />
-            <Column dataField="jobId" caption="Job" visible={false} />
+            {!minerva ? <Column dataField="jobId" caption="Job" visible={false} /> : null}
             <Column
               dataField="isClosing"
               caption="Closing"

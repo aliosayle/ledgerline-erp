@@ -170,6 +170,8 @@ export interface AccountMovement {
   qty?: number | null;
   postedBy?: string | null;
   jobId?: string | null;
+  contactId?: string | null;
+  transactionType?: string | null;
   isClosing?: boolean;
   edited?: string | null;
   serverAt?: string | null;

@@ -11,7 +11,7 @@
   --brand-mist: #e6e9ee;
   --brand-paper: #f4f5f7;
   --brand-line: #d5dae2;
-  --shell-sidebar: 16rem;
+  --shell-sidebar: 13.5rem;
 }
 
 html,
@@ -1636,4 +1636,191 @@ body {
 .atlas-items-statement-grid .dx-datagrid-rowsview .dx-data-row.atlas-stmt-row-transfer.dx-row-alt > td,
 .atlas-items-statement-grid .dx-datagrid-rowsview .dx-data-row.atlas-stmt-row-purchase.dx-row-alt > td {
   filter: brightness(0.98);
+}
+
+/* Minerva-like Chart of Accounts chrome */
+.coa-minerva-chrome {
+  background: #d8d4c8;
+  border-bottom: 1px solid #8a8678;
+}
+.coa-minerva-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  background: #2c2c2c;
+  padding: 3px 4px 0;
+}
+.coa-minerva-cat {
+  border: 1px solid #1a1a1a;
+  border-bottom: 0;
+  background: #3a3a3a;
+  color: #f3f3f3;
+  font-size: 12px;
+  padding: 4px 10px;
+  line-height: 1.2;
+}
+.coa-minerva-cat.is-active {
+  background: #f4f1ea;
+  color: #111;
+  font-weight: 600;
+}
+.coa-minerva-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  background: #eceae3;
+  position: relative;
+}
+.coa-minerva-listpick {
+  position: relative;
+}
+.coa-minerva-listbtn,
+.coa-minerva-stmt,
+.coa-minerva-view {
+  border: 1px solid #7a766c;
+  background: linear-gradient(#f7f5ef, #d9d5c9);
+  color: #1a1a1a;
+  font-size: 12px;
+  padding: 2px 8px;
+  min-height: 22px;
+}
+.coa-minerva-code,
+.coa-minerva-name,
+.coa-minerva-listfind {
+  border: 1px solid #7a766c;
+  background: #fff;
+  font-size: 12px;
+  height: 22px;
+  padding: 0 4px;
+}
+.coa-minerva-code {
+  width: 7.5rem;
+}
+.coa-minerva-name {
+  flex: 1 1 14rem;
+  min-width: 10rem;
+}
+.coa-minerva-showmain {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #222;
+  white-space: nowrap;
+}
+.coa-minerva-ccy {
+  margin-left: auto;
+  font-weight: 700;
+  color: #1d4ed8;
+  font-size: 18px;
+  padding-right: 8px;
+}
+.coa-minerva-listdrop {
+  position: absolute;
+  z-index: 20;
+  top: 24px;
+  left: 0;
+  width: 22rem;
+  background: #fff;
+  border: 1px solid #7a766c;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+.coa-minerva-listfind {
+  width: calc(100% - 8px);
+  margin: 4px;
+}
+.coa-minerva-listrows {
+  max-height: 16rem;
+  overflow: auto;
+}
+.coa-minerva-listrow {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  text-align: left;
+  padding: 3px 8px;
+  font-size: 12px;
+  background: #fff;
+}
+.coa-minerva-listrow:hover,
+.coa-minerva-listrow.is-active {
+  background: #dbe7f5;
+}
+.coa-minerva-listcode {
+  width: 6.5rem;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.coa-minerva-listname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coa-minerva-listempty {
+  padding: 8px;
+  font-size: 12px;
+  color: #666;
+}
+.coa-minerva-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px 6px 5px;
+  background: #cfcbbe;
+}
+.coa-minerva-view.is-active {
+  background: #4a4a4a;
+  color: #fff;
+  border-color: #222;
+}
+.coa-minerva-empty-grid .dx-datagrid-nodata,
+.coa-minerva-stmt-grid .dx-datagrid-nodata {
+  color: #666;
+  font-size: 13px;
+}
+
+/* Minerva-like sidebar */
+.atlas-sidebar-minerva {
+  background: #b7b3a6;
+  color: #1c1c1c;
+  border-right: 1px solid #6f6b60;
+}
+.atlas-sidebar-minerva .atlas-sb-brand {
+  background: #9e9a8d;
+  border-bottom: 1px solid #6f6b60;
+  color: #111;
+}
+.atlas-sidebar-minerva .atlas-sb-search {
+  background: #fff;
+  border: 1px solid #7a766c;
+  color: #111;
+}
+.atlas-sidebar-minerva .atlas-sb-item {
+  color: #1a1a1a;
+  border: 1px solid transparent;
+  border-radius: 0;
+}
+.atlas-sidebar-minerva .atlas-sb-item:hover {
+  background: #cfcbbe;
+}
+.atlas-sidebar-minerva .atlas-sb-item.is-active {
+  background: #efece3;
+  border-color: #7a766c;
+  font-weight: 600;
+}
+.atlas-sidebar-minerva .atlas-sb-group {
+  color: #1a1a1a;
+}
+.atlas-sidebar-minerva .atlas-sb-plus {
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+  border: 1px solid #5c584e;
+  background: #d8d4c8;
+  font-size: 11px;
+  line-height: 12px;
+  text-align: center;
 }
