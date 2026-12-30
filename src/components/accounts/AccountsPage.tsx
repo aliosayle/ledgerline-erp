@@ -169,8 +169,8 @@ export function AccountsPage() {
   const [accountCategories, setAccountCategories] = useState<{ id: string; name: string }[]>([]);
   const [priceCategories, setPriceCategories] = useState<{ id: string; name: string }[]>([]);
   const [view, setView] = useState<AccountsView>('movements');
-  const [coaCategory, setCoaCategory] = useState<CoaCategoryId>('customers');
-  const [coaView, setCoaView] = useState<CoaViewId>('statement');
+  const [coaCategory, setCoaCategory] = useState<CoaCategoryId>('all');
+  const [coaView, setCoaView] = useState<CoaViewId>('list');
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   /** Ordered account ids from the filtered CoA when Statement was opened (Prev/Next). */
   const [statementNavIds, setStatementNavIds] = useState<string[]>(() => readStoredStatementNavIds());

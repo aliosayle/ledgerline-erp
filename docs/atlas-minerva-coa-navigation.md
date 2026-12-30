@@ -1,10 +1,10 @@
 # ATLAS Chart of Accounts — real filters
 
-**When:** 2026-12-30 ~10:07 Africa/Lagos  
+**When:** 2026-12-30 ~10:22 Africa/Lagos  
 **Host:** DESKTOP-PDTR5PI  
 **Repo:** `C:\Users\User\projects\ledgerline-erp`  
-**Branch:** `cursor/atlas-coa-statement-global-search-d553`  
-**Commits:** `6540676` CoA chrome, `3d7be77` filter-row / column order, `5bd08ab` restore previous ATLAS sidebar, `ccb18f3` remove the CoA List/search/Statement/Show Main Account/LC row, `a17410b` real CoA filters; Bonds and Depart removed, `611704a` restore statement column search and restyle CoA bars to the ATLAS palette, `f0e96a1` restore statement global search  
+**Branch:** `cursor/atlas-coa-default-all-d553`  
+**Commits:** `6540676` CoA chrome, `3d7be77` filter-row / column order, `5bd08ab` restore previous ATLAS sidebar, `ccb18f3` remove the CoA List/search/Statement/Show Main Account/LC row, `a17410b` real CoA filters; Bonds and Depart removed, `611704a` restore statement column search and restyle CoA bars to the ATLAS palette, `f0e96a1` restore statement global search, Chart of Accounts now opens on All  
 **Base checkout:** dirty tree on `cursor/atlas-si-sync-lines-accounts-836d` (`105dcda`) — `master` was not checked out  
 **Remote:** pushed to `fork` (`aliosayle/ledgerline-erp`). Compare: https://github.com/aliosayle/ledgerline-erp/compare/cursor/atlas-si-sync-lines-accounts-836d...cursor/atlas-minerva-coa-nav-d553  
 **Production 192.168.10.85:** not touched
@@ -13,7 +13,9 @@
 
 The previous ATLAS sidebar is unchanged. The Chart of Accounts row with List, the long search box, Statement, Show Main Account, and LC stays removed.
 
-Ali meant the statement **global search**, the toolbar box that searches every statement column. That box is back, labeled **Search statement…**, the same control used on the stock statement. Column filter row, header filters, and Create Filter stay on the statement grid.
+When Chart of Accounts opens, the **All** category tab is selected and List shows every account. Customers is no longer the default.
+
+The statement toolbar still has **Search statement…**, the same global search used on the stock statement. Column filter row, header filters, and Create Filter stay on the statement grid.
 
 Typing `SI100003` in the 4110002 statement global search leaves that one invoice line and hides the other five movements.
 
@@ -27,7 +29,7 @@ Select an account on List first for Statement, Monthly, Dues, Items, Audit, Grap
 
 | Control | Real ATLAS source |
 |---------|-------------------|
-| Category tabs | Account codes (`41*`, `40*`, `53*`, `51*`/`52*`, `2*`/`3*`, `7*`, `6*`, `42*`/`43*`, `1*`, All) |
+| Category tabs | Account codes (`41*`, `40*`, `53*`, `51*`/`52*`, `2*`/`3*`, `7*`, `6*`, `42*`/`43*`, `1*`, All). Default is All. |
 | List | CoA account grid with debit/credit |
 | Statement | `account_movements` for the selected account |
 | Monthly | Same ledger, current calendar month only |
@@ -58,10 +60,11 @@ Login: usual ATLAS admin user.
 
 | Shot | Path |
 |------|------|
+| Chart of Accounts opens on All, List shows every account | Project store `media/atlas-erp/atlas-coa-default-all.png` |
 | Statement global search `SI100003` on 4110002 | Project store `media/atlas-erp/atlas-coa-statement-global-search.png` |
 | ATLAS palette category + filter bars, statement column filters | Project store `media/atlas-erp/atlas-coa-palette-bars.png` |
 | Statement No. column filter `SI100003` on 4110002 | Project store `media/atlas-erp/atlas-coa-statement-search.png` |
 | Dues for 4115074 | Project store `media/atlas-erp/atlas-coa-real-filters.png` |
 | Restored ATLAS sidebar | Project store `media/atlas-erp/atlas-coa-old-sidebar.png` |
 
-Browser check (2026-12-30 ~10:07 Africa/Lagos): old sidebar, no CoA search row, ink/mist bars, statement toolbar **Search statement…** filters 4110002 to SI100003, column filter row still present.
+Browser check (2026-12-30 ~10:22 Africa/Lagos): fresh Chart of Accounts open selects All, List starts at capital accounts (`1010001`) and shows 12,727 rows, Customers is not selected, old sidebar, no CoA search row, statement global search still filters 4110002 to SI100003.
