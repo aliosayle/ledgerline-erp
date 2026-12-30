@@ -4,7 +4,7 @@
 **Host:** DESKTOP-PDTR5PI  
 **Repo:** `C:\Users\User\projects\ledgerline-erp`  
 **Branch:** `cursor/atlas-coa-statement-global-search-d553`  
-**Commits:** `6540676` CoA chrome, `3d7be77` filter-row / column order, `5bd08ab` restore previous ATLAS sidebar, `ccb18f3` remove the CoA List/search/Statement/Show Main Account/LC row, `a17410b` real CoA filters; Bonds and Depart removed, `611704a` restore statement column search and restyle CoA bars to the ATLAS palette, statement global search restored on `cursor/atlas-coa-statement-global-search-d553`  
+**Commits:** `6540676` CoA chrome, `3d7be77` filter-row / column order, `5bd08ab` restore previous ATLAS sidebar, `ccb18f3` remove the CoA List/search/Statement/Show Main Account/LC row, `a17410b` real CoA filters; Bonds and Depart removed, `611704a` restore statement column search and restyle CoA bars to the ATLAS palette, `f0e96a1` restore statement global search  
 **Base checkout:** dirty tree on `cursor/atlas-si-sync-lines-accounts-836d` (`105dcda`) — `master` was not checked out  
 **Remote:** pushed to `fork` (`aliosayle/ledgerline-erp`). Compare: https://github.com/aliosayle/ledgerline-erp/compare/cursor/atlas-si-sync-lines-accounts-836d...cursor/atlas-minerva-coa-nav-d553  
 **Production 192.168.10.85:** not touched
